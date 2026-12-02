@@ -355,6 +355,10 @@ class ApiApplication
             ['Version1', 'PropertyValue', 'Generic', 'createAction', 'create_property_value']
         );
 
+        $collection->addRoute('PUT', '/v1/verkaufspreise/{id:\d+}/gueltigkeit',
+            ['Version1', 'SalesPrice', 'SalesPrice', 'validityAction', 'edit_sales_price_validity']
+        );
+
         // Artikelbaum-Zuordnungen (Shopkategorien)
         $collection->addRoute('GET', '/v1/artikelbaum_artikel',
             ['Version1', 'ArticleTreeArticle', 'Generic', 'listAction', 'list_article_tree_assignments']

@@ -498,6 +498,7 @@ if (!function_exists('getallheaders')) {
           'standard_preiseedit',
           'list_articles', // /v1/artikel - GET
           'view_article', // /v1/artikel/{id:\d+} - GET
+          'edit_sales_price_validity', // /v1/verkaufspreise/{id}/gueltigkeit - PUT
         ],
         'article_categories' => [
           'standard_artikelkategorienlist',
