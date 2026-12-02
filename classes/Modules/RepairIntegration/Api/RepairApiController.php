@@ -73,6 +73,8 @@ final class RepairApiController
         'text/html' => 'html',
     ]; // @php83: add type array
 
+    private ?bool $dateiProtectedColumn = null;
+
     public function __construct(
         private readonly Database $db,
         private readonly RepairApiAuth $auth,
@@ -1258,9 +1260,15 @@ final class RepairApiController
         }
 
         try {
+            // datei.geschuetzt ist NOT NULL ohne Default; unter Strict SQL
+            // (Live-MariaDB) scheitert der INSERT sonst. Spalte nur setzen,
+            // wenn sie im Schema existiert (aeltere Staende kennen sie nicht).
+            $protectedColumn = $this->hasDateiProtectedColumn();
             $this->db->perform(
-                "INSERT INTO `datei` (`titel`, `beschreibung`, `nummer`, `geloescht`, `firma`)
-                 VALUES (:titel, :beschreibung, :nummer, 0, :firma)",
+                "INSERT INTO `datei` (`titel`, `beschreibung`, `nummer`, `geloescht`, `firma`"
+                . ($protectedColumn ? ', `geschuetzt`' : '') . ")
+                 VALUES (:titel, :beschreibung, :nummer, 0, :firma"
+                . ($protectedColumn ? ', 0' : '') . ")",
                 [
                     'titel' => $fileName,
                     'beschreibung' => $beschreibung,
@@ -1331,6 +1339,22 @@ final class RepairApiController
             }
             throw $e;
         }
+    }
+
+    /**
+     * Prueft per information_schema, ob datei.geschuetzt existiert
+     * (gleiche Pruefung wie RepairImageExchangeService). Pro Request gecacht.
+     */
+    private function hasDateiProtectedColumn(): bool
+    {
+        if ($this->dateiProtectedColumn === null) {
+            $this->dateiProtectedColumn = (int)$this->db->fetchValue(
+                "SELECT COUNT(*) FROM information_schema.COLUMNS
+                  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'datei' AND COLUMN_NAME = 'geschuetzt'"
+            ) > 0;
+        }
+
+        return $this->dateiProtectedColumn;
     }
 
     /**
