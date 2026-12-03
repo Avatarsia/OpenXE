@@ -37,8 +37,11 @@ $tests = [
         expect(true, str_contains($html, 'data-command="toggle_onrequest"'));
         expect(false, assignmentCommand($page, 'toggle_shop', ['enabled' => 1])['ok']);
         expect(true, assignmentCommand($page, 'toggle_soldout', ['enabled' => 1])['ok']);
-        expect(true, assignmentCommand($page, 'toggle_onrequest', ['enabled' => 1])['ok']);
         expect(1, $db->article['ausverkauft']);
+        // The exclusion of both delivery flags applies to variants as well.
+        expect(['ok' => true, 'error' => null, 'article' => 9, 'cleared' => 'toggle_soldout'],
+            assignmentCommand($page, 'toggle_onrequest', ['enabled' => 1]));
+        expect(0, $db->article['ausverkauft']);
         expect(true, $store->isOnRequest(9));
     },
     'variant_note_links_the_main_article_row_in_this_list_and_rows_link_to_the_article' => function (): void {
@@ -55,7 +58,7 @@ $tests = [
         $store->assign(6, [$hotends]);
         $html = (new AssignmentPage(assignmentFixtureApp($db, ['inactive' => 1, 'category' => $hotends])))->render();
         expect([6, 9], assignmentRowIds($html));
-        $target = 'index.php?module=artikel&amp;action=woocommerce&amp;shop=7&amp;inactive=1&amp;nostock=1&amp;category=' . $hotends
+        $target = 'index.php?module=artikel&amp;action=woocommerce&amp;shop=7&amp;inactive=1&amp;nostock=1&amp;category=all'
             . '&amp;q_nr=1000004#wc-article-6';
         expect(true, str_contains($html, 'folgt Hauptartikel <a href="' . $target . '" title="Volcano Duese"'
             . ' aria-label="Hauptartikel 1000004 in dieser Liste anzeigen">1000004</a>'));
@@ -174,12 +177,46 @@ $tests = [
         expect(true, assignmentCommand($page, 'toggle_soldout')['ok']);
         expect(0, $db->article['ausverkauft']);
     },
-    'both_boxes_allowed_and_stored' => function (): void {
+    'soldout_and_onrequest_exclude_each_other' => function (): void {
         [$page, $db, $store] = assignmentSetup();
-        expect(true, assignmentCommand($page, 'toggle_soldout', ['enabled' => '1'])['ok']);
-        expect(true, assignmentCommand($page, 'toggle_onrequest', ['enabled' => '1'])['ok']);
+        $db->assignment = ['aktiv' => 1, 'last_article_hash' => 'old'];
+        expect(['ok' => true, 'error' => null, 'article' => 9], assignmentCommand($page, 'toggle_onrequest', ['enabled' => '1']));
+        // Setting "nicht mehr lieferbar" clears "auf Nachfrage lieferbar" in the same transaction.
+        expect(['ok' => true, 'error' => null, 'article' => 9, 'cleared' => 'toggle_onrequest'],
+            assignmentCommand($page, 'toggle_soldout', ['enabled' => '1']));
         expect(1, $db->article['ausverkauft']);
+        expect(false, $store->isOnRequest(9));
+        expect('', $db->assignment['last_article_hash']);
+        // And the other way round.
+        expect(['ok' => true, 'error' => null, 'article' => 9, 'cleared' => 'toggle_soldout'],
+            assignmentCommand($page, 'toggle_onrequest', ['enabled' => '1']));
+        expect(0, $db->article['ausverkauft']);
         expect(true, $store->isOnRequest(9));
+        // Switching one off leaves the other alone; "im Shop" plus "nicht mehr lieferbar" stays allowed.
+        expect(['ok' => true, 'error' => null, 'article' => 9], assignmentCommand($page, 'toggle_soldout', ['enabled' => '0']));
+        expect(true, $store->isOnRequest(9));
+        expect(['ok' => true, 'error' => null, 'article' => 9, 'cleared' => 'toggle_onrequest'],
+            assignmentCommand($page, 'toggle_soldout', ['enabled' => '1']));
+        expect(['ok' => true, 'error' => null, 'article' => 9], assignmentCommand($page, 'toggle_soldout', ['enabled' => '0']));
+        expect(false, $store->isOnRequest(9));
+        expect(0, $db->article['ausverkauft']);
+        expect(1, $db->assignment['aktiv']);
+    },
+    'mutual_exclusion_rolls_back_both_flags_on_failure' => function (): void {
+        [$page, $db, $store] = assignmentSetup();
+        expect(true, assignmentCommand($page, 'toggle_onrequest', ['enabled' => '1'])['ok']);
+        // The second write fails: neither flag may change.
+        $db->failWrite = static fn (string $sql, array $params): bool => str_contains($params['wert'] ?? '', '"onRequest":false');
+        $result = assignmentCommand($page, 'toggle_soldout', ['enabled' => '1']);
+        expect(false, $result['ok']);
+        expect(0, $db->article['ausverkauft']);
+        expect(true, $store->isOnRequest(9));
+        $db->failWrite = null;
+        expect(true, assignmentCommand($page, 'toggle_soldout', ['enabled' => '1'])['ok']);
+        $db->failWrite = static fn (string $sql, array $params): bool => str_starts_with($sql, 'UPDATE artikel SET ausverkauft') && $params['enabled'] === 0;
+        expect(false, assignmentCommand($page, 'toggle_onrequest', ['enabled' => '1'])['ok']);
+        expect(1, $db->article['ausverkauft']);
+        expect(false, $store->isOnRequest(9));
     },
     'category_commands_require_token' => function (): void {
         [$page, $db] = assignmentSetup();
@@ -226,7 +263,7 @@ $tests = [
         expect([$second], $store->categoriesOf(9));
     },
     'empty_tree_opens_category_creator_and_populated_tree_adds_row_assign_select' => function (): void {
-        [$page, , $store] = assignmentSetup();
+        [$page, $db, $store] = assignmentSetup();
         $emptyHtml = $page->render();
         expect(true, str_contains($emptyHtml, '<details class="wc-assignment-panel" open>'));
         expect(true, str_contains($emptyHtml, '+ Neue Kategorie'));
@@ -234,7 +271,7 @@ $tests = [
 
         $parent = $store->create('Ersatzteile');
         $child = $store->create('Hotends', $parent);
-        $populatedHtml = $page->render();
+        $populatedHtml = assignmentRender($db, ['category' => '0']);
         expect(false, str_contains($populatedHtml, '<details class="wc-assignment-panel" open>'));
         expect(true, str_contains($populatedHtml, 'Kategorie zuordnen'));
         expect(true, str_contains($populatedHtml, 'class="wc-assignment-category-select" data-command="cat_assign"'));
@@ -244,8 +281,8 @@ $tests = [
         [$page, $db] = assignmentSetup();
         $db->addStock(9, 1, '7.0000');
         $html = $page->render();
-        expect(true, str_contains($html, '<th scope="col" class="wc-col-name"><a class="wc-sort" href="index.php?module=artikel&amp;action=woocommerce&amp;shop=7&amp;category=0&amp;sort=name&amp;dir=asc">Name</a></th>'
-            . '<th scope="col" class="wc-col-stock"><a class="wc-sort" href="index.php?module=artikel&amp;action=woocommerce&amp;shop=7&amp;category=0&amp;sort=stock&amp;dir=asc">Lagerbestand</a></th>'));
+        expect(true, str_contains($html, '<th scope="col" class="wc-col-name"><a class="wc-sort" href="index.php?module=artikel&amp;action=woocommerce&amp;shop=7&amp;category=all&amp;sort=name&amp;dir=asc">Name</a></th>'
+            . '<th scope="col" class="wc-col-stock"><a class="wc-sort" href="index.php?module=artikel&amp;action=woocommerce&amp;shop=7&amp;category=all&amp;sort=stock&amp;dir=asc">Lagerbestand</a></th>'));
         expect(true, str_contains($html, '<form class="wc-stock-inline" data-command="stock_set">'));
         expect(true, str_contains($html, 'data-place="1" data-expected="7.0000" value="7"'));
         expect(false, str_contains($html, 'data-stock-dialog'));
@@ -465,13 +502,13 @@ $tests = [
         $db->addStock(1, 1, '2.0000');
         $html = assignmentRender($db, []);
         expect([2, 1, 3], assignmentRowIds($html));
-        expect(true, str_contains($html, '<th scope="col" class="wc-col-number" aria-sort="ascending"><a class="wc-sort" href="index.php?module=artikel&amp;action=woocommerce&amp;shop=7&amp;category=0&amp;sort=nr&amp;dir=desc">Nr. <span aria-hidden="true">&#9650;</span></a></th>'));
+        expect(true, str_contains($html, '<th scope="col" class="wc-col-number" aria-sort="ascending"><a class="wc-sort" href="index.php?module=artikel&amp;action=woocommerce&amp;shop=7&amp;category=all&amp;sort=nr&amp;dir=desc">Nr. <span aria-hidden="true">&#9650;</span></a></th>'));
         expect(true, str_contains(end($db->articleQueries)[0], ' ORDER BY a.nummer, a.id'));
         expect([3, 1, 2], assignmentRowIds(assignmentRender($db, ['sort' => 'nr', 'dir' => 'desc'])));
         expect([3, 2, 1], assignmentRowIds(assignmentRender($db, ['sort' => 'name'])));
         $html = assignmentRender($db, ['sort' => 'name', 'dir' => 'desc']);
         expect([1, 2, 3], assignmentRowIds($html));
-        expect(true, str_contains($html, '<th scope="col" class="wc-col-name" aria-sort="descending"><a class="wc-sort" href="index.php?module=artikel&amp;action=woocommerce&amp;shop=7&amp;category=0&amp;sort=name&amp;dir=asc">Name <span aria-hidden="true">&#9660;</span></a></th>'));
+        expect(true, str_contains($html, '<th scope="col" class="wc-col-name" aria-sort="descending"><a class="wc-sort" href="index.php?module=artikel&amp;action=woocommerce&amp;shop=7&amp;category=all&amp;sort=name&amp;dir=asc">Name <span aria-hidden="true">&#9660;</span></a></th>'));
         expect([3, 1, 2], assignmentRowIds(assignmentRender($db, ['sort' => 'stock', 'dir' => 'desc'])));
         expect([1, 2, 3], assignmentRowIds(assignmentRender($db, ['sort' => 'shop', 'dir' => 'desc'])));
         expect([2, 1, 3], assignmentRowIds(assignmentRender($db, ['sort' => 'soldout', 'dir' => 'desc'])));
@@ -497,7 +534,8 @@ $tests = [
             $db->catalog[$id] = assignmentArticle($id, sprintf('P%03d', $id));
         }
         $state = '&amp;q_nr=P&amp;f_soldout=0&amp;sort=name&amp;dir=desc';
-        $html = assignmentRender($db, ['q_nr' => 'P', 'f_soldout' => '0', 'sort' => 'name', 'dir' => 'desc', 'inactive' => 1, 'page' => 2]);
+        // Explicit category=0 keeps the "ohne Kategorie" view.
+        $html = assignmentRender($db, ['q_nr' => 'P', 'f_soldout' => '0', 'sort' => 'name', 'dir' => 'desc', 'inactive' => 1, 'page' => 2, 'category' => '0']);
         $base = 'index.php?module=artikel&amp;action=woocommerce&amp;shop=7&amp;inactive=1';
         expect(true, str_contains($html, 'data-url="' . $base . $state . '"'));
         expect(true, str_contains($html, 'Seite 2 von 3'));
@@ -689,23 +727,27 @@ $tests = [
         expect(range(1, 250), assignmentRowIds($html));
         expect(true, str_contains($html, 'Seite 1 von 2'));
         expect(true, str_contains($html, 'data-url="' . $base . $state . '"'));
-        expect(true, str_contains($html, 'href="' . $base . $state . '&amp;category=0&amp;page=2">Weiter</a>'));
+        // Default view "Alle" (category=all) carries the state like every other view.
+        expect(true, str_contains($html, 'href="' . $base . $state . '&amp;category=all&amp;page=2">Weiter</a>'));
         expect(true, str_contains($html, 'href="' . $base . $state . '&amp;category=' . $parts . '"'));
-        expect(true, str_contains($html, 'href="' . $base . $state . '&amp;category=0&amp;unassigned=1"'));
-        expect(true, str_contains($html, 'href="index.php?module=artikel&amp;action=woocommerce&amp;shop=7&amp;category=0&amp;inactive=1&amp;nostock=1' . $state . '">Inaktive Artikel einblenden</a>'));
-        expect(true, str_contains($html, 'href="index.php?module=artikel&amp;action=woocommerce&amp;shop=7&amp;category=0' . $state . '">Artikel ohne Lagerf&uuml;hrung ausblenden</a>'));
-        expect(true, str_contains($html, 'href="' . $base . '&amp;q_nr=P&amp;category=0&amp;sort=name&amp;dir=asc&amp;per_page=250"'));
-        expect(true, str_contains($html, 'href="' . $base . '&amp;category=0&amp;per_page=250">Filter zur&uuml;cksetzen</a>'));
+        expect(true, str_contains($html, 'href="' . $base . $state . '&amp;category=0"'));
+        expect(true, str_contains($html, 'href="' . $base . $state . '&amp;category=all&amp;unassigned=1"'));
+        expect(true, str_contains($html, 'href="index.php?module=artikel&amp;action=woocommerce&amp;shop=7&amp;category=all&amp;inactive=1&amp;nostock=1' . $state . '">Inaktive Artikel einblenden</a>'));
+        expect(true, str_contains($html, 'href="index.php?module=artikel&amp;action=woocommerce&amp;shop=7&amp;category=all' . $state . '">Artikel ohne Lagerf&uuml;hrung ausblenden</a>'));
+        expect(true, str_contains($html, 'href="' . $base . '&amp;q_nr=P&amp;category=all&amp;sort=name&amp;dir=asc&amp;per_page=250"'));
+        expect(true, str_contains($html, 'href="' . $base . '&amp;category=all&amp;per_page=250">Filter zur&uuml;cksetzen</a>'));
+        expect(true, str_contains($html, '<input type="hidden" name="category" value="all">'));
+        expect(true, str_contains($html, 'data-category="all"'));
         expect(true, str_contains($html, '<input type="hidden" name="nostock" value="1"><button type="submit"'));
         $html = assignmentRender($db, ['per_page' => '250', 'q_nr' => 'P', 'nostock' => 1, 'page' => 2]);
         expect([...range(251, 300), 401], assignmentRowIds($html));
-        expect(true, str_contains($html, 'href="' . $base . $state . '&amp;category=0&amp;page=1">Zur&uuml;ck</a>'));
+        expect(true, str_contains($html, 'href="' . $base . $state . '&amp;category=all&amp;page=1">Zur&uuml;ck</a>'));
         // The main article of variant 401 is not visible here (project 5), so the note has no link.
         expect(true, str_contains($html, '<td class="wc-col-flag wc-flag-variant">folgt Hauptartikel</td>'));
         $db->catalog[400]['projekt'] = 4;
         $html = assignmentRender($db, ['per_page' => '100', 'q_nr' => 'P999']);
         expect([400, 401], assignmentRowIds($html));
-        expect(true, str_contains($html, '&amp;category=0&amp;q_nr=1000004&amp;per_page=100#wc-article-400"'));
+        expect(true, str_contains($html, '&amp;category=all&amp;q_nr=1000004&amp;per_page=100#wc-article-400"'));
     },
     'groups_are_not_split_with_a_larger_page_size' => function (): void {
         [, $db] = assignmentSetup();
@@ -722,6 +764,79 @@ $tests = [
         expect(true, str_contains($html, 'Seite 1 von 2'));
         expect(101, $db->fetchValue($db->articleQueries[0][0], $db->articleQueries[0][1]));
         expect([600], assignmentRowIds(assignmentRender($db, ['per_page' => '100', 'page' => 2])));
+    },
+    'all_categories_is_the_default_view_and_lists_every_category' => function (): void {
+        [, $db, $store] = assignmentSetup();
+        $hotends = $store->create('Hotends');
+        $spares = $store->create('Ersatzteile');
+        $db->catalog = [
+            1 => assignmentArticle(1, 'A1', ['name_de' => 'Duese']),
+            2 => assignmentArticle(2, 'A2', ['name_de' => 'Block']),
+            3 => assignmentArticle(3, 'A3', ['name_de' => 'Schraube']),
+            4 => assignmentArticle(4, 'A4', ['name_de' => 'Heizpatrone']),
+            5 => assignmentArticle(5, 'M5', ['name_de' => 'Hotend', 'in_shop' => 1]),
+            6 => assignmentArticle(6, '0006', ['name_de' => 'Hotend 0.4', 'variante' => 1, 'variante_von' => 5, 'in_shop' => 1, 'main_nummer' => 'M5']),
+        ];
+        $store->assign(1, [$hotends]);
+        $store->assign(2, [$spares]);
+        $store->assign(4, [$hotends, $spares]);
+        $store->assign(5, [$hotends]);
+        $html = assignmentRender($db, []);
+        expect([1, 2, 3, 4, 5, 6], assignmentRowIds($html));
+        expect(true, str_contains($html, '<h2>Alle Artikel</h2>'));
+        expect(true, str_contains($html, '<div class="wc-assignment-tree-root"><a href="index.php?module=artikel&amp;action=woocommerce&amp;shop=7&amp;category=all" aria-current="page">Alle Kategorien</a></div>'
+            . '<div class="wc-assignment-tree-root"><a href="index.php?module=artikel&amp;action=woocommerce&amp;shop=7&amp;category=0">ohne Kategorie</a></div>'));
+        expect(true, str_contains($html, '<th scope="col" class="wc-col-category">Kategorie</th>'));
+        // Category names of the group root, a select for further categories, the assign select without categories.
+        expect(true, str_contains($html, '<tr data-article="1" id="wc-article-1">'));
+        expect(1, preg_match('#<tr data-article="1"[^>]*>.*?<td class="wc-col-category"><span class="wc-assignment-category-names">Hotends</span> <select class="wc-assignment-category-select" data-command="cat_assign" aria-label="Weitere Kategorie f&uuml;r A1 zuordnen"><option value="">\+ weitere Kategorie &hellip;</option><option value="' . $spares . '">Ersatzteile</option></select></td></tr>#', $html));
+        expect(1, preg_match('#<tr data-article="4"[^>]*>.*?<td class="wc-col-category"><span class="wc-assignment-category-names">Hotends, Ersatzteile</span></td></tr>#', $html));
+        expect(1, preg_match('#<tr data-article="3"[^>]*>.*?<td class="wc-col-category"><select class="wc-assignment-category-select" data-command="cat_assign" aria-label="Kategorie f&uuml;r A3 zuordnen"><option value="">Kategorie w&auml;hlen &hellip;</option>#', $html));
+        expect(1, preg_match('#<tr data-article="6"[^>]*>.*?<td class="wc-col-category wc-flag-variant">folgt Hauptartikel</td></tr>#', $html));
+        // Category edits and "+ Artikel zuordnen" are hidden; creating a category stays.
+        foreach (['data-command="cat_rename"', 'data-command="cat_move"', 'data-command="cat_delete"', 'wc-assignment-assign-form', 'data-command="cat_unassign"'] as $control) {
+            expect(false, str_contains($html, $control));
+        }
+        expect(true, str_contains($html, '+ Neue Kategorie'));
+        expect($html, assignmentRender($db, ['category' => 'all']));
+        // Explicit category=0 and unknown values keep "ohne Kategorie".
+        foreach (['0', '999', 'abc', '-1'] as $value) {
+            $other = assignmentRender($db, ['category' => $value]);
+            expect([3], assignmentRowIds($other));
+            expect(true, str_contains($other, '<h2>Artikel ohne Kategorie</h2>'));
+        }
+        // Filters, sorting and grouping work in "Alle".
+        expect([5, 6], assignmentRowIds(assignmentRender($db, ['q_name' => 'Hotend'])));
+        expect([3, 5, 6, 4, 1, 2], assignmentRowIds(assignmentRender($db, ['sort' => 'name', 'dir' => 'desc'])));
+        expect([5, 6], assignmentRowIds(assignmentRender($db, ['q_nr' => '0006'])));
+        expect(true, str_contains(assignmentRender($db, ['q_nr' => '0006']), 'wc-row-main wc-row-context'));
+        $count = $db->articleQueries[count($db->articleQueries) - 3];
+        expect(false, isset($count[1]['category_id']));
+        expect(false, str_contains($count[0], 'JSON_LENGTH(grp_wc.wert'));
+    },
+    'category_commands_return_the_new_cell_for_an_in_place_update' => function (): void {
+        [$page, $db, $store] = assignmentSetup();
+        $hotends = $store->create('Hotends');
+        $spares = $store->create('Ersatzteile');
+        // From "Alle": the row stays, its cell lists the category and offers the remaining one.
+        $result = assignmentCommand($page, 'cat_assign', ['category' => $hotends, 'view' => 'all']);
+        expect(true, $result['ok']);
+        expect([$hotends], $store->categoriesOf(9));
+        expect('<td class="wc-col-category"><span class="wc-assignment-category-names">Hotends</span> <select class="wc-assignment-category-select"'
+            . ' data-command="cat_assign" aria-label="Weitere Kategorie f&uuml;r ERP-ARTICLE zuordnen"><option value="">+ weitere Kategorie &hellip;</option>'
+            . '<option value="' . $spares . '">Ersatzteile</option></select></td>', $result['cell']);
+        // From "ohne Kategorie" the same cell (the JS marks the row instead of removing it).
+        $result = assignmentCommand($page, 'cat_assign', ['category' => $spares, 'view' => '0']);
+        expect('<td class="wc-col-category"><span class="wc-assignment-category-names">Hotends, Ersatzteile</span></td>', $result['cell']);
+        // In a category view: unassigning marks the row as removed, assigning (by number) offers removal.
+        $result = assignmentCommand($page, 'cat_unassign', ['category' => $hotends, 'view' => (string) $hotends]);
+        expect('<td class="wc-col-category"><small class="wc-flag-note">aus Kategorie entfernt</small></td>', $result['cell']);
+        expect([$spares], $store->categoriesOf(9));
+        $result = assignmentCommand($page, 'cat_assign', ['category' => $hotends, 'number' => 'ERP-ARTICLE', 'article' => '', 'view' => (string) $hotends]);
+        expect(9, $result['article']);
+        expect(true, str_contains($result['cell'], 'data-command="cat_unassign"'));
+        // Toggles return no cell and never need a reload.
+        expect(['ok' => true, 'error' => null, 'article' => 9], assignmentCommand($page, 'toggle_shop', ['enabled' => '1']));
     },
     'stock_set_reports_partial_failure_text' => function (): void {
         [$page, $db, , $app] = assignmentSetup();
