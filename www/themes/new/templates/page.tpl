@@ -12,7 +12,7 @@ SPDX-License-Identifier: LicenseRef-EGPL-3.1
     <script src="./themes/[THEME]/js/colorscheme.js?v=1"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' 'unsafe-eval' [ADDITIONALCSPHEADER][LOGOIMAGECSP];">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' 'unsafe-eval' [ADDITIONALCSPHEADER];">
     <title>[HTMLTITLE]</title>
     <link rel="stylesheet" href="./themes/[THEME]/css/normalize.min.css?v=6">
     <link rel="stylesheet" href="./themes/[THEME]/css/[COLORCSSFILE]?v=9">
