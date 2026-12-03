@@ -41,6 +41,37 @@ $tests = [
         expect(1, $db->article['ausverkauft']);
         expect(true, $store->isOnRequest(9));
     },
+    'variant_note_links_the_main_article_and_rows_link_to_the_article' => function (): void {
+        [$page, $db] = assignmentSetup();
+        $db->article = array_replace($db->article, ['variante' => 1, 'variante_von' => 6,
+            'main_nummer' => '1000004', 'main_name' => 'Volcano Duese']);
+        $html = $page->render();
+        expect(true, str_contains($html, 'folgt Hauptartikel <a href="index.php?module=artikel&amp;action=edit&amp;id=6" title="Volcano Duese">1000004</a>'));
+        expect(true, str_contains($html, '<a href="index.php?module=artikel&amp;action=edit&amp;id=9">ERP-ARTICLE</a>'));
+        expect(true, str_contains($html, '<a href="index.php?module=artikel&amp;action=edit&amp;id=9">Heizblock V1</a>'));
+    },
+    'inactive_articles_and_variants_of_inactive_main_articles_are_hidden_by_default' => function (): void {
+        [, $db] = assignmentSetup();
+        $db->catalog = [
+            1 => ['id' => 1, 'nummer' => 'A1', 'name_de' => 'Aktiv', 'projekt' => 4, 'ausverkauft' => 0, 'variante' => 0, 'in_shop' => 0, 'inaktiv' => 0],
+            2 => ['id' => 2, 'nummer' => 'A2', 'name_de' => 'Inaktiv', 'projekt' => 4, 'ausverkauft' => 0, 'variante' => 0, 'in_shop' => 0, 'inaktiv' => 1],
+            3 => ['id' => 3, 'nummer' => 'A3', 'name_de' => 'Variante', 'projekt' => 4, 'ausverkauft' => 0, 'variante' => 1, 'variante_von' => 2,
+                'in_shop' => 0, 'inaktiv' => 0, 'main_inaktiv' => 1],
+        ];
+        $html = (new AssignmentPage(assignmentFixtureApp($db, [])))->render();
+        preg_match_all('/<tr data-article="(\d+)">/', $html, $rows);
+        expect([1], array_map('intval', $rows[1]));
+        expect(true, str_contains($html, 'Inaktive Artikel einblenden'));
+        expect(true, str_contains($html, 'data-url="index.php?module=artikel&amp;action=woocommerce&amp;shop=7"'));
+
+        $html = (new AssignmentPage(assignmentFixtureApp($db, ['inactive' => 1])))->render();
+        preg_match_all('/<tr data-article="(\d+)">/', $html, $rows);
+        expect([1, 2, 3], array_map('intval', $rows[1]));
+        expect(true, str_contains($html, 'Inaktive Artikel ausblenden'));
+        expect(true, str_contains($html, '<small class="wc-flag-note">inaktiv</small>'));
+        // The view state survives navigation and AJAX reloads.
+        expect(true, str_contains($html, 'data-url="index.php?module=artikel&amp;action=woocommerce&amp;shop=7&amp;inactive=1"'));
+    },
     'category_project_and_shop_filters_apply_before_sql_pagination' => function (): void {
         [, $db, $store] = assignmentSetup();
         $category = $store->create('Parts');
