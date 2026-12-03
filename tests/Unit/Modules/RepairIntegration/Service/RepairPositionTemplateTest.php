@@ -21,9 +21,9 @@ final class RepairPositionTemplateTest extends TestCase
     public function testOfferUsesCustomerBlocksAndPlannedWork(): void
     {
         $text = RepairPositionTemplate::render(RepairPositionTemplate::defaults()['reparatur'], $this->details(), 'T42');
-        self::assertStringContainsString('Geraet: Bambu Lab X1C', $text);
-        self::assertStringContainsString("Eingangsdiagnose:\n- Sichtpruefung", $text);
-        self::assertStringContainsString("Geplante Reparatur- und Wartungsarbeiten:\n- Fehlerbehebung TH Board", $text);
+        self::assertStringContainsString("Ger\u{00E4}t: Bambu Lab X1C | Fehlerbild:", $text);
+        self::assertStringContainsString("- Eingangsdiagnose: - Sichtpruefung", $text);
+        self::assertStringContainsString("- Geplante Arbeiten: - Fehlerbehebung TH Board", $text);
         self::assertStringNotContainsString('VERTRAULICH', $text);
         self::assertStringNotContainsString('INTERN', $text);
     }
@@ -31,15 +31,15 @@ final class RepairPositionTemplateTest extends TestCase
     public function testInvoiceHasCompletedWorkAndNoExtraKvaPrice(): void
     {
         $text = RepairPositionTemplate::render(RepairPositionTemplate::defaults()['reparatur_rechnung'], $this->details(), 'T42');
-        self::assertStringContainsString('Durchgefuehrte Reparatur- und Wartungsarbeiten:', $text);
-        self::assertStringContainsString("Endkontrolle:\n- Testdruck", $text);
-        self::assertStringNotContainsString('KVA-Gebuehr', $text);
+        self::assertStringContainsString("- Durchgef\u{00FC}hrte Arbeiten:", $text);
+        self::assertStringContainsString("- Endkontrolle: - Testdruck", $text);
+        self::assertStringNotContainsString('KVA-Geb', $text);
     }
 
     public function testFeeOnlyHasDiagnosisWithoutRepairOrFinalCheck(): void
     {
         $text = RepairPositionTemplate::render(RepairPositionTemplate::defaults()['fee'], $this->details(), 'T42');
-        self::assertStringContainsString('Keine Reparatur durchgefuehrt', $text);
+        self::assertStringContainsString("Keine Reparatur durchgef\u{00FC}hrt", $text);
         self::assertStringNotContainsString('Wechsel Messer', $text);
         self::assertStringNotContainsString('Endkontrolle:', $text);
     }
@@ -50,15 +50,15 @@ final class RepairPositionTemplateTest extends TestCase
         $text = RepairPositionTemplate::render(RepairPositionTemplate::defaults()['wartung'], $details, 'T42');
         self::assertStringContainsString('Y-Achse pruefen', $text);
         self::assertStringContainsString('Vollwartung', $text);
-        self::assertStringContainsString("Eingangsdiagnose:\n- Sichtpruefung", $text);
-        self::assertStringContainsString("Endkontrolle:\n- Testdruck", $text);
+        self::assertStringContainsString("- Eingangsdiagnose: - Sichtpruefung", $text);
+        self::assertStringContainsString("- Endkontrolle: - Testdruck", $text);
         self::assertStringNotContainsString('TH Board <script>', $text);
     }
 
     public function testNewRepairAndMaintenanceUseReferenceChecklistsWithoutPredefinedWork(): void
     {
-        $diagnosis = "- Sichtpr\u{00FC}fung auf mechanische Besch\u{00E4}digungen und Verschlei\u{00DF}\n- Pr\u{00FC}fung von Verkabelung, Steckverbindungen und Elektronik\n- Kontrolle von Hotend, Extruder und Filamentf\u{00FC}hrung\n- Pr\u{00FC}fung von Achsen, F\u{00FC}hrungen und Riemenspannung\n- Kontrolle von Firmware und Druckereinstellungen";
-        $finalCheck = "- Reinigung und Schmierung der Achsen und F\u{00FC}hrungen\n- Kalibrierung\n- Funktionstest aller Komponenten\n- Qualit\u{00E4}tskontrolle mit Testdruck\n- Endreinigung des Ger\u{00E4}ts";
+        $diagnosis = 'Mechanik, Verkabelung/Elektronik, Hotend/Extruder, Achsen/Riemen, Firmware';
+        $finalCheck = 'Reinigung, Schmierung, Kalibrierung, Funktionstest & Testdruck';
         foreach (['reparatur', 'wartung'] as $type) {
             $values = RepairPositionTemplate::values(['service_type' => $type, 'public_diagnosis' => null, 'final_check' => null], 'T42');
             self::assertSame($diagnosis, $values['eingangsdiagnose']);

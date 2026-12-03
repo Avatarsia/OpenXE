@@ -18,14 +18,14 @@ final class RepairPositionTemplate
 
     public static function defaults(): array
     {
-        $device = "Geraet: {hersteller} {modell}\nFehlerbild: {fehlerbeschreibung}\n\nEingangsdiagnose:\n{eingangsdiagnose}";
+        $device = "Ger\u{00E4}t: {hersteller} {modell} | Fehlerbild: {fehlerbeschreibung}";
         return [
-            'reparatur' => $device . "\n\nGeplante Reparatur- und Wartungsarbeiten:\n{reparaturarbeiten}\n\nVorgesehene Endkontrolle:\n{endkontrolle}",
-            'reparatur_rechnung' => $device . "\n\nDurchgefuehrte Reparatur- und Wartungsarbeiten:\n{reparaturarbeiten}\n\nEndkontrolle:\n{endkontrolle}",
-            'fee' => $device . "\n\nDiagnose und Erstellung des Kostenvoranschlags. Keine Reparatur durchgefuehrt. Abrechnung der vereinbarten KVA-Gebuehr.",
-            'wartung' => "Geraet: {hersteller} {modell}\nWartungspaket: {wartungspaket}\nKundenhinweise: {kundenhinweise}\n\nEingangsdiagnose:\n{eingangsdiagnose}\n\nLeistungsumfang:\n{leistungsbeschreibung}\n\nEndkontrolle:\n{endkontrolle}",
-            'reverse_engineering' => "Anforderung: {fehlerbeschreibung}\n\nLeistungsumfang:\n{leistungsbeschreibung}\n\nVorgang: {vorgangsnummer}",
-            'individualisierung' => "Anforderung: {fehlerbeschreibung}\n\nLeistungsumfang:\n{leistungsbeschreibung}\n\nVorgang: {vorgangsnummer}",
+            'reparatur' => $device . "\n\n- Eingangsdiagnose: {eingangsdiagnose}\n- Geplante Arbeiten: {reparaturarbeiten}\n- Endkontrolle: {endkontrolle}",
+            'reparatur_rechnung' => $device . "\n\n- Eingangsdiagnose: {eingangsdiagnose}\n- Durchgef\u{00FC}hrte Arbeiten: {reparaturarbeiten}\n- Endkontrolle: {endkontrolle}",
+            'fee' => $device . "\n\n- Eingangsdiagnose: {eingangsdiagnose}\n- Diagnose und Erstellung des Kostenvoranschlags. Keine Reparatur durchgef\u{00FC}hrt. Abrechnung der vereinbarten KVA-Geb\u{00FC}hr.",
+            'wartung' => "Ger\u{00E4}t: {hersteller} {modell} | Wartungspaket: {wartungspaket}\nKundenhinweise: {kundenhinweise}\n\n- Eingangsdiagnose: {eingangsdiagnose}\n- Leistungsumfang: {leistungsbeschreibung}\n- Endkontrolle: {endkontrolle}",
+            'reverse_engineering' => "Anforderung: {fehlerbeschreibung}\n\nLeistungsumfang: {leistungsbeschreibung}\nVorgang: {vorgangsnummer}",
+            'individualisierung' => "Anforderung: {fehlerbeschreibung}\n\nLeistungsumfang: {leistungsbeschreibung}\nVorgang: {vorgangsnummer}",
         ];
     }
 
@@ -33,8 +33,8 @@ final class RepairPositionTemplate
     {
         if (!in_array($serviceType, ['reparatur', 'wartung'], true)) return [];
         return [
-            'public_diagnosis' => "- Sichtpr\u{00FC}fung auf mechanische Besch\u{00E4}digungen und Verschlei\u{00DF}\n- Pr\u{00FC}fung von Verkabelung, Steckverbindungen und Elektronik\n- Kontrolle von Hotend, Extruder und Filamentf\u{00FC}hrung\n- Pr\u{00FC}fung von Achsen, F\u{00FC}hrungen und Riemenspannung\n- Kontrolle von Firmware und Druckereinstellungen",
-            'final_check' => "- Reinigung und Schmierung der Achsen und F\u{00FC}hrungen\n- Kalibrierung\n- Funktionstest aller Komponenten\n- Qualit\u{00E4}tskontrolle mit Testdruck\n- Endreinigung des Ger\u{00E4}ts",
+            'public_diagnosis' => 'Mechanik, Verkabelung/Elektronik, Hotend/Extruder, Achsen/Riemen, Firmware',
+            'final_check' => 'Reinigung, Schmierung, Kalibrierung, Funktionstest & Testdruck',
         ];
     }
 
