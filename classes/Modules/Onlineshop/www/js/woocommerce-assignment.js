@@ -74,6 +74,13 @@
                         var $row = $control.closest('tr');
                         var articleNumber = $.trim($row.find('th').first().text());
                         var targetLabel = $.trim($control.find('option:selected').text());
+                        if ($row.hasClass('wc-row-main')) {
+                            // The variants follow the main article into the category; reload the grouped page.
+                            navigating = true;
+                            window.location.href = url + '&category=0'
+                                + (onlyUnassigned ? '&unassigned=1' : '');
+                            return;
+                        }
                         $row.remove();
                         if ($page.find('.wc-assignment-table tbody tr').length === 0) {
                             navigating = true;
@@ -173,6 +180,16 @@
                     article: $select.closest('[data-article]').attr('data-article'),
                     category: targetCategory
                 });
+            });
+
+            // Filter selects in the table head submit the GET filter form (no data-command, no AJAX).
+            $page.on('change', 'select[form="wc-assignment-filter"]', function () {
+                var form = document.getElementById('wc-assignment-filter');
+                if (form.requestSubmit) {
+                    form.requestSubmit();
+                } else {
+                    form.submit();
+                }
             });
 
             $page.on('click', 'button[data-command]', function () {
