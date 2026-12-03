@@ -6176,6 +6176,7 @@ Die Gesamtsumme stimmt nicht mehr mit urspr&uuml;nglich festgelegten Betrag '.
       $xmlrechnung = (string)$this->app->DB->Select("SELECT xmlrechnung FROM rechnung WHERE id='$rechnung' LIMIT 1");
       if(($autodruckrechnungstufe1=='1' || $exportdruckrechnungstufe1) && $rechnung > 0 &&!$xmlrechnung)
       {
+        $this->app->erp->RechnungLagerErneutBuchen((int)$rechnung);
         $this->app->DB->Update("UPDATE rechnung SET status='versendet', versendet='1',schreibschutz='1' WHERE id='$rechnung' LIMIT 1");
         $druckercode = $this->app->erp->Projektdaten($projekt,'druckerlogistikstufe1');
         $this->app->erp->BriefpapierHintergrundDisable($druckercode);

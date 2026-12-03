@@ -84211,6 +84211,17 @@
                     "Comment": ""
                 },
                 {
+                    "Field": "lager_neubuchung",
+                    "Type": "tinyint(1)",
+                    "Collation": null,
+                    "Null": "NO",
+                    "Key": "",
+                    "Default": "0",
+                    "Extra": "",
+                    "Privileges": "select,insert,update,references",
+                    "Comment": ""
+                },
+                {
                     "Field": "schreibschutz",
                     "Type": "int(1)",
                     "Collation": null,
