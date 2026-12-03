@@ -11,6 +11,83 @@
             var category = $page.attr('data-category');
             var onlyUnassigned = $page.attr('data-unassigned') === '1';
             var busy = false;
+            var scrollKey = 'wc-assignment-scroll';
+            var labels = {
+                toggle_shop: 'im Shop',
+                toggle_soldout: 'nicht mehr lieferbar',
+                toggle_onrequest: 'auf Nachfrage lieferbar'
+            };
+
+            // Restore scroll position and focused row after a reload triggered by this page.
+            try {
+                var saved = JSON.parse(window.sessionStorage.getItem(scrollKey) || 'null');
+                window.sessionStorage.removeItem(scrollKey);
+                if (saved && window.location.href.indexOf(saved.url) !== -1) {
+                    window.scrollTo(0, saved.y);
+                    var focusTarget = saved.article
+                        ? $page.find('tr[data-article="' + saved.article + '"] :input:visible')[0] : null;
+                    if (focusTarget) {
+                        focusTarget.focus({preventScroll: true});
+                    }
+                }
+            } catch (ignore) {
+                // Without storage the page simply starts at the top.
+            }
+
+            function reload(target) {
+                try {
+                    window.sessionStorage.setItem(scrollKey, JSON.stringify({
+                        url: target,
+                        y: window.scrollY,
+                        article: $(document.activeElement).closest('tr[data-article]').attr('data-article') || ''
+                    }));
+                } catch (ignore) {
+                    // Storage may be unavailable (private mode); reload without restoring.
+                }
+                window.location.href = target;
+            }
+
+            // A main article row together with the variant rows directly below it.
+            function groupRows($row) {
+                return $row.add($row.nextUntil('tr:not(.wc-row-variant)'));
+            }
+
+            function rowNumber($row) {
+                return $.trim($row.find('th').first().text());
+            }
+
+            function updateToggle(cmd, response, $checkbox) {
+                var $row = $checkbox.closest('tr');
+                var message = 'Gespeichert.';
+                if (response.cleared) {
+                    // "nicht mehr lieferbar" and "auf Nachfrage lieferbar" exclude each other.
+                    $row.find(':checkbox[data-command="' + response.cleared + '"]').prop('checked', false);
+                    message += ' "' + labels[response.cleared] + '" wurde entfernt.';
+                }
+                if (cmd === 'toggle_shop' && onlyUnassigned) {
+                    // The row stays in the "nicht im Shop" list so nothing shifts; it is only marked.
+                    groupRows($row).toggleClass('wc-row-in-shop', $checkbox.prop('checked'));
+                    if ($checkbox.prop('checked')) {
+                        message = 'Artikel ' + rowNumber($row) + ' ist jetzt im Shop.';
+                    }
+                }
+                $status.text(message).prop('hidden', false);
+            }
+
+            function updateCategoryCell(cmd, response, $control) {
+                var $row = $page.find('tr[data-article="' + response.article + '"]');
+                var label = $control.is('select') ? $.trim($control.find('option:selected').text()) : '';
+                var $cell = $(response.cell);
+                $row.children('td.wc-col-category').replaceWith($cell);
+                // The row (and its variants) leaves "ohne Kategorie" resp. the selected category: mark it, keep it in place.
+                if ((cmd === 'cat_assign' && category === '0') || (cmd === 'cat_unassign' && category !== '0' && category !== 'all')) {
+                    groupRows($row).addClass('wc-row-changed');
+                }
+                $status.text(cmd === 'cat_assign'
+                    ? 'Artikel ' + rowNumber($row) + (label ? ' der Kategorie "' + label + '"' : '') + ' zugeordnet.'
+                    : 'Artikel ' + rowNumber($row) + ' aus der Kategorie entfernt.').prop('hidden', false);
+                $cell.find(':input').first().trigger('focus');
+            }
 
             function showError(message) {
                 $error.text(message).prop('hidden', false).attr('tabindex', '-1').trigger('focus');
@@ -58,7 +135,9 @@
                     data: $.extend({
                         csrf_token: $page.attr('data-token'),
                         shop: $page.attr('data-shop'),
-                        category: category
+                        category: category,
+                        // The listed view, so cat_assign/cat_unassign can render the row's new category cell.
+                        view: category
                     }, data)
                 }).done(function (response) {
                     if (!response || response.ok !== true) {
@@ -70,32 +149,20 @@
                         $status.text('Gespeichert.').prop('hidden', false);
                         // The focused control was replaced; keep keyboard users in the same cell.
                         $cell.find('input[data-place], [data-stock-dialog]').first().trigger('focus');
-                    } else if (select && category === '0') {
-                        var $row = $control.closest('tr');
-                        var articleNumber = $.trim($row.find('th').first().text());
-                        var targetLabel = $.trim($control.find('option:selected').text());
-                        if ($row.hasClass('wc-row-main')) {
-                            // The variants follow the main article into the category; reload the grouped page.
-                            navigating = true;
-                            window.location.href = url + '&category=0'
-                                + (onlyUnassigned ? '&unassigned=1' : '');
-                            return;
-                        }
-                        $row.remove();
-                        if ($page.find('.wc-assignment-table tbody tr').length === 0) {
-                            navigating = true;
-                            window.location.href = url + '&category=0'
-                                + (onlyUnassigned ? '&unassigned=1' : '');
-                        } else {
-                            $status.text('Artikel ' + articleNumber + ' der Kategorie \u201e' + targetLabel + '\u201c zugeordnet.').prop('hidden', false);
-                        }
-                    } else if (!checkbox || (cmd === 'toggle_shop' && onlyUnassigned)) {
-                        var next = response.category === undefined ? category : response.category;
-                        navigating = true;
-                        window.location.href = url + '&category=' + encodeURIComponent(next)
-                            + (onlyUnassigned ? '&unassigned=1' : '');
+                    } else if (response.cell !== undefined && $page.find('tr[data-article="' + response.article + '"]').length) {
+                        updateCategoryCell(cmd, response, $control);
+                    } else if (checkbox) {
+                        // Checkbox toggles never reload the page.
+                        updateToggle(cmd, response, $control);
                     } else {
-                        $status.text('Gespeichert.').prop('hidden', false);
+                        // Tree edits (and assigning an article that is not listed) need the server-rendered page.
+                        var next = response.category === undefined ? category : response.category;
+                        // Stay on the current page when the view itself does not change.
+                        var current = /[?&]page=(\d+)/.exec(window.location.search);
+                        navigating = true;
+                        reload(url + '&category=' + encodeURIComponent(next)
+                            + (onlyUnassigned ? '&unassigned=1' : '')
+                            + (String(next) === String(category) && current ? '&page=' + current[1] : ''));
                     }
                 }).fail(function () {
                     failed();

@@ -36,6 +36,8 @@ final class AssignmentFixtureDatabase
     public bool $rejectAssignmentWritesAfterTreeLock = false;
     public bool $failAssignmentWrites = false;
     public ?Closure $concurrentConfigWrite = null;
+    /** Returns true for the write (sql, params) that should fail. */
+    public ?Closure $failWrite = null;
     public array $advisoryLocks = [];
     private bool $treeLocked = false;
     public ?array $assignment = null;
@@ -187,7 +189,9 @@ final class AssignmentFixtureDatabase
             }
             $root = $main !== null && empty($main['variante_von']) && $visibleProject($main) ? (int) $main['id'] : $id;
             $categories = json_decode($this->config[$params['group_prefix'] . $root] ?? '{}', true)['categories'] ?? [];
-            if (isset($params['category_id']) ? !in_array((int) $params['category_id'], $categories, true) : $categories !== []) {
+            // "Alle Kategorien" has neither condition.
+            if (isset($params['category_id']) ? !in_array((int) $params['category_id'], $categories, true)
+                : str_contains($sql, "JSON_LENGTH(grp_wc.wert, '$.categories'), 0) = 0") && $categories !== []) {
                 continue;
             }
             $article['filter_match'] = $this->matchesFilters($article, $sql, $params) ? '1' : '0';
@@ -311,6 +315,9 @@ final class AssignmentFixtureDatabase
 
     public function perform(string $sql, array $params): void
     {
+        if ($this->failWrite !== null && ($this->failWrite)($sql, $params)) {
+            throw new RuntimeException('Write failed.');
+        }
         if (str_starts_with($sql, 'DELETE FROM konfiguration')) {
             if (($this->config[$params['name']] ?? null) === $params['revision']) {
                 unset($this->config[$params['name']]);
