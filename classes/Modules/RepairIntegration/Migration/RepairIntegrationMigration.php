@@ -9,7 +9,7 @@ final class RepairIntegrationMigration
 {
     private const CONFIG_NAMESPACE = 'repair_integration'; // @php83: add type string
     private const SCHEMA_VERSION_KEY = 'schema_version'; // @php83: add type string
-    private const SCHEMA_VERSION = '1.12.0'; // @php83: add type string
+    private const SCHEMA_VERSION = '1.13.0'; // @php83: add type string
 
     /**
      * Explizite Upgrade-Kette: gespeicherte Version => auszufuehrender Schritt.
@@ -35,6 +35,7 @@ final class RepairIntegrationMigration
         '1.9.0' => ['sql' => 'wertgarantie', 'to' => '1.10.0'],
         '1.10.0' => ['sql' => 'shipping_feedback', 'to' => '1.11.0'],
         '1.11.0' => ['sql' => '012_status_model.sql', 'to' => '1.12.0'],
+        '1.12.0' => ['sql' => '013_mobile.sql', 'to' => '1.13.0'],
     ];
 
     public function __construct(
@@ -57,6 +58,7 @@ final class RepairIntegrationMigration
         $this->ensureShippingFeedbackField();
         $this->ensureQuoteDecisionField();
         $this->executeSqlFile(__DIR__ . '/sql/012_status_model.sql');
+        $this->executeSqlFile(__DIR__ . '/sql/013_mobile.sql');
         $this->setVersion(self::SCHEMA_VERSION);
     }
 

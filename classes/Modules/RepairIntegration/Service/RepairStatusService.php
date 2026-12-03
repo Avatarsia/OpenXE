@@ -35,7 +35,7 @@ final class RepairStatusService
     /**
      * MCP-compatible: returns structured array, no side effects beyond DB write.
      */
-    public function changeStatus(int $ticketId, string $newStatus): array
+    public function changeStatus(int $ticketId, string $newStatus, ?int $mobileNoteId = null): array
     {
         $statusConfig = $this->statusConfigGateway->getBySlug($newStatus);
         if ($statusConfig === null) {
@@ -54,7 +54,7 @@ final class RepairStatusService
 
         $exchange = new RepairStatusExchangeService($this->db, new RepairConfigService($this->db), $this->statusConfigGateway);
         if ($exchange->isEnabled()) {
-            $exchange->changeLocalStatus($ticketId, $newStatus);
+            $exchange->changeLocalStatus($ticketId, $newStatus, $mobileNoteId);
         } else {
             $this->db->perform(
                 'UPDATE `ticket` SET `status` = :status WHERE `id` = :id',

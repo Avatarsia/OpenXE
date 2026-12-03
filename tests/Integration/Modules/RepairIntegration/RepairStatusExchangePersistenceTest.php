@@ -60,6 +60,64 @@ final class RepairStatusExchangePersistenceTest extends TestCase
             'event_id' => '00112233-4455-4677-8899-aabbccddeeff', 'origin' => 'wp', 'changed_at_utc' => $time, 'revision' => 0];
     }
 
+    public function testMobileSnapshotNotesStatusRotationAndRevocation(): void
+    {
+        $config = new RepairConfigService(self::$db);
+        $statuses = new RepairStatusConfigGateway(self::$db);
+        $mobile = new \Xentral\Modules\RepairIntegration\Service\RepairMobileService(
+            self::$db, new \Xentral\Modules\RepairIntegration\Service\RepairImageExchangeService(self::$db,$config), $statuses,
+            new RepairStatusService(self::$db,$statuses,new RepairDetailsGateway(self::$db)), $this->exchange
+        );
+        $token = bin2hex(random_bytes(16));
+        $snapshot = ['request_number'=>'202610200001','revision'=>1,'token_hash'=>hash('sha256',$token),'ack_note_ids'=>[],
+            'history'=>[['id'=>11,'ts'=>'2026-10-19T10:00:00Z','entry_type'=>'note','text'=>'Backfill']],
+            'detail'=>['id'=>81,'request_number'=>'202610200001','status'=>'in_progress','status_label'=>'In Arbeit',
+                'available_status_transitions'=>[['key'=>'completed','label'=>'Fertig']], 'images'=>[],
+                'notes'=>[['id'=>12,'ts'=>'2026-10-20T10:00:00Z','entry_type'=>'note','text'=>'WP-Notiz <test>']]]];
+        self::assertSame(['success'=>true,'notes'=>[]],$mobile->sync($snapshot));
+        $mobile->sync($snapshot);
+        self::assertSame(2,(int)self::$db->fetchValue('SELECT COUNT(*) FROM ticket_protokoll'));
+        self::assertSame(2,(int)self::$db->fetchValue('SELECT COUNT(*) FROM repair_mobile_note WHERE protocol_id IS NOT NULL'));
+        self::assertSame(1,$mobile->identify($token));
+        self::assertSame(81,$mobile->authorize(1,$token)['id']);
+        self::assertSame(0,$mobile->identify(bin2hex(random_bytes(16))));
+
+        self::$db->beginTransaction();
+        $note = $mobile->addNote(1,'Werkstatt');
+        $mobile->changeStatus(1,$snapshot['detail'],['new_status'=>'completed','note'=>'Fertig']);
+        self::$db->commit();
+        $detail = $mobile->detail(1,$snapshot['detail']);
+        self::assertSame('completed',$detail['status']);
+        self::assertCount(3,$detail['notes']);
+        self::assertSame('completed',$this->exchange->getSnapshot(1)['status_event']['status']);
+        self::assertSame(1,(int)self::$db->fetchValue('SELECT COUNT(*) FROM repair_sync_queue'));
+        $event = json_decode(self::$db->fetchValue('SELECT payload FROM repair_sync_queue'),true);
+        $batch = $mobile->sync($snapshot);
+        self::assertSame($batch['notes'][1]['id'],$event['mobile_note_id']);
+        self::assertCount(2,$batch['notes']);
+        self::assertSame(-$note['id'],$batch['notes'][0]['id']);
+        $snapshot['revision']++;
+        $snapshot['ack_note_ids'] = array_column($batch['notes'],'id');
+        $snapshot['detail']['notes'][] = ['id'=>15,'openxe_note_id'=>-$note['id'],'ts'=>$note['ts'],'entry_type'=>'note','text'=>'Werkstatt'];
+        self::assertSame([],$mobile->sync($snapshot)['notes']);
+        self::assertSame(4,(int)self::$db->fetchValue('SELECT COUNT(*) FROM ticket_protokoll'));
+
+        $revoked = ['revision'=>3,'token_hash'=>null,'detail'=>null,'request_number'=>'202610200001'];
+        $mobile->sync($revoked);
+        $mobile->sync($snapshot);
+        self::assertSame(0,$mobile->identify($token));
+        $snapshot['revision']=4;
+        $snapshot['token_hash']=hash('sha256',$newToken=bin2hex(random_bytes(16)));
+        $mobile->sync($snapshot);
+        self::assertSame(1,$mobile->identify($newToken));
+        self::assertSame(0,$mobile->identify($token));
+        self::$db->perform('UPDATE ticket_repair_details SET anonymized_at=NOW() WHERE ticket_id=1');
+        self::assertSame(0,$mobile->identify($newToken));
+        $snapshot['revision']=5;
+        $mobile->sync($snapshot);
+        self::assertSame(4,(int)self::$db->fetchValue('SELECT revision FROM repair_mobile_token'));
+    }
+
     public function testReceiveIsAtomicIdempotentAndReturnsCanonicalRevision(): void
     {
         $result = $this->exchange->receive($this->event());
@@ -317,7 +375,7 @@ final class RepairStatusExchangePersistenceTest extends TestCase
         self::$db->perform("UPDATE systemconfig SET value='1.9.0' WHERE namespace='repair_integration' AND `key`='schema_version'");
         $migration = new RepairIntegrationMigration(self::$db);
         $migration->upgrade();
-        self::assertSame('1.12.0', $migration->getCurrentVersion());
+        self::assertSame('1.13.0', $migration->getCurrentVersion());
         self::assertNull((new RepairDetailsGateway(self::$db))->getByTicketId(1)['wertgarantie']);
         self::$db->perform("UPDATE systemconfig SET value='1.9.0' WHERE namespace='repair_integration' AND `key`='schema_version'");
         $migration->upgrade();
@@ -367,7 +425,7 @@ final class RepairStatusExchangePersistenceTest extends TestCase
         self::$db->perform("UPDATE systemconfig SET value='1.10.0' WHERE namespace='repair_integration' AND `key`='schema_version'");
         $migration = new RepairIntegrationMigration(self::$db);
         $migration->upgrade();
-        self::assertSame('1.12.0', $migration->getCurrentVersion());
+        self::assertSame('1.13.0', $migration->getCurrentVersion());
         self::assertNull((new RepairDetailsGateway(self::$db))->getByTicketId(1)['shipping_feedback']);
         $gateway = new RepairDetailsGateway(self::$db);
         $saved = '{"choice":"later"}';
@@ -405,7 +463,7 @@ final class RepairStatusExchangePersistenceTest extends TestCase
         (new RepairConfigService(self::$db))->set('schema_version', '1.11.0');
         $migration->upgrade();
         $migration->upgrade();
-        self::assertSame('1.12.0', $migration->getCurrentVersion());
+        self::assertSame('1.13.0', $migration->getCurrentVersion());
         $gateway = new RepairStatusConfigGateway(self::$db);
         $groups = [
             'new'=>['neu'], 'received'=>['eingegangen'], 'cancelled'=>['storniert'], 'closed'=>['abgeschlossen'],

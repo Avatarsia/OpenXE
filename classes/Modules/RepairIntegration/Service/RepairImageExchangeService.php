@@ -82,7 +82,7 @@ final class RepairImageExchangeService
         throw new \RuntimeException('IMAGE_NOT_FOUND');
     }
 
-    public function import(int $ticketId, array $image, string $content): array
+    public function import(int $ticketId, array $image, string $content, ?callable $beforeCommit = null): array
     {
         $ticket = $this->ticket($ticketId);
         self::validateOrigin((string)($image['origin_id'] ?? ''));
@@ -140,6 +140,9 @@ final class RepairImageExchangeService
             $this->db->perform('INSERT INTO repair_media_exchange(ticket_id,origin_id,file_id,version_id,sha256,uploaded_at_utc)
                 VALUES(:t,:o,:f,:v,:h,:d) ON DUPLICATE KEY UPDATE file_id=VALUES(file_id),version_id=VALUES(version_id)',
                 ['t'=>$ticketId,'o'=>$image['origin_id'],'f'=>$match['file_id'],'v'=>$match['version_id'],'h'=>$hash,'d'=>$date]);
+            if ($beforeCommit !== null) {
+                $beforeCommit((int)$match['file_id']);
+            }
             $this->db->commit();
             return ['success'=>true,'created'=>$created,'image'=>['origin_id'=>$image['origin_id'],'sha256'=>$hash,'mime_type'=>$mime,'file_name'=>$image['file_name'] ?? 'photo.'.self::TYPES[$mime],'uploaded_at_utc'=>$date]];
         } catch (\Throwable $e) {
@@ -150,6 +153,29 @@ final class RepairImageExchangeService
             $this->db->fetchValue('SELECT RELEASE_LOCK(:n)',['n'=>$lock]);
             $this->db->fetchValue('SELECT RELEASE_LOCK(:n)',['n'=>$originLock]);
         }
+    }
+
+    /** Read only the mobile upload while its original version is still attached to this ticket. */
+    public function mobileContent(int $ticketId, int $fileId, int $versionId, string $hash): array
+    {
+        foreach ($this->files($this->ticket($ticketId)) as $file) {
+            if ((int)$file['file_id'] !== $fileId || (int)$file['version_id'] !== $versionId) {
+                continue;
+            }
+            $path = $this->readPath($file);
+            if (!is_file($path) || filesize($path) > self::MAX_BYTES) {
+                break;
+            }
+            $bytes = file_get_contents($path, false, null, 0, self::MAX_BYTES + 1);
+            if ($bytes === false || !hash_equals($hash, hash('sha256', $bytes))) {
+                break;
+            }
+            $mime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
+            if (isset(self::TYPES[$mime])) {
+                return ['mime_type' => $mime, 'content' => $bytes];
+            }
+        }
+        throw new \RuntimeException('IMAGE_NOT_FOUND');
     }
 
     public static function validateOrigin(string $id): void

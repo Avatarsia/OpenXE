@@ -64,6 +64,34 @@ final class RepairImageExchangeTest extends TestCase
         $this->images->import(1,$this->input('openxe:33333333-3333-4333-8333-333333333333:9:10'),base64_decode(self::PNG));
         self::assertSame(1,(int)$this->db->fetchValue('SELECT COUNT(*) FROM datei'));
     }
+    public function testMobileUploadIsQueuedAtomicallyAndMergedWithItsWordPressCopy(): void
+    {
+        $this->db->perform('CREATE TABLE repair_mobile_image (ticket_id int, file_id int, origin_id varchar(190), caption text, PRIMARY KEY(ticket_id,file_id), UNIQUE KEY(origin_id))');
+        $mobile = new \Xentral\Modules\RepairIntegration\Service\RepairMobileImageService(
+            $this->db, new RepairConfigService($this->db), $this->root
+        );
+        $bytes = base64_decode(self::PNG);
+        $uuid = '22222222-2222-4222-8222-222222222222';
+        $first = $mobile->store(1, 'detail.png', $bytes, 'Kratzer', $uuid);
+        self::assertSame($first, $mobile->store(1, 'detail.png', $bytes, 'Kratzer', $uuid));
+        self::assertSame([$first], $mobile->merge(1, []));
+        self::assertSame(1, (int)$this->db->fetchValue('SELECT COUNT(*) FROM repair_exchange_pending'));
+        $wp = [['id' => 9, 'url' => 'https://example.invalid/detail.png', 'sha256' => hash('sha256', $bytes)]];
+        $merged = $mobile->merge(1, $wp);
+        self::assertCount(1, $merged);
+        self::assertSame(9, $merged[0]['id']);
+        self::assertSame('Kratzer', $merged[0]['caption']);
+
+        $this->db->perform("CREATE TRIGGER reject_mobile BEFORE INSERT ON repair_exchange_pending FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='queue unavailable'");
+        try {
+            $mobile->store(1, 'other.png', $bytes . '2', null, null);
+            self::fail('Expected queue failure');
+        } catch (\mysqli_sql_exception $e) {
+            self::assertStringContainsString('queue unavailable', $e->getMessage());
+        }
+        self::assertSame(1, (int)$this->db->fetchValue('SELECT COUNT(*) FROM datei'));
+        self::assertSame([$first], $mobile->merge(1, []));
+    }
     public function testBadHashNeverCreatesAnAttachment():void
     {
         $data=$this->input();$data['sha256']=str_repeat('0',64);

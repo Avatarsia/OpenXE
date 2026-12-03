@@ -31,12 +31,10 @@ Punkte sind bewusst offen gelassen, nicht vergessen.
 | Panel-Stale-Read | Panel liest `ticket.adresse` vor dem Parent-Save; aendert derselbe POST die Adresse, zeigt das Panel den alten Stand (Reload korrigiert). |
 | Zeitzonen-Annahme | WP sendet `current_time('mysql')` (Site-TZ), OpenXE interpretiert `created_at` als Europe/Berlin. Bei DE/DE identisch, nicht garantiert. |
 
-## Abhaengigkeit WP-Plugin
+## Im WP-Plugin umgesetzt (Stand 2026-11-18)
 
-| Punkt | Detail |
-|---|---|
-| `customer_quote_amount` | Das Feld (vom Kunden freigegebener KVA-Preis, Schema 1.3.0) muss die WP-Seite ab dem naechsten Plugin-Release im Push-Payload liefern. Aeltere Plugin-Versionen senden es nicht — die Spalte bleibt dann `NULL`, das Panel zeigt leer. |
-| `media_id` bei Medien | Die stabile WP-Attachment-ID muss die WP-Seite ab dem naechsten Plugin-Release in den Medien-Eintraegen liefern (`media_urls`/`document_url` als Objekte `{"url": ..., "media_id": ...}`). Aeltere Plugin-Versionen senden sie nicht — dann greift weiter der Legacy-Marker `sha1(url)` (Duplikat-Importe bei URL-Wechsel der WP-Uploads). |
+- Bei Kundenfreigabe sendet das Plugin den vorhandenen KVA-Betrag als `customer_quote_amount`.
+- Medien in `media_urls` enthalten die stabile Zeilen-ID aus `partner3d_request_uploads` als `media_id`. Der generierte Reparaturbeleg wird weiterhin als `document_url` ohne ID gesendet.
 
 ## Behoben (2026-07-28)
 
@@ -45,8 +43,7 @@ Punkte sind bewusst offen gelassen, nicht vergessen.
   `WP-REPAIR-MEDIA-<sha1(url)>` in `datei.nummer` geschrieben — der Marker
   ueberlebt damit einen URL-Wechsel der WP-Uploads. Der Dedup-Check prueft
   weiter beide Formate, Alt-Anhaenge mit Legacy-Marker werden nicht erneut
-  importiert. Voraussetzung: das WP-Plugin liefert `media_id` ab dem
-  naechsten Plugin-Release (siehe "Abhaengigkeit WP-Plugin").
+  importiert.
 
 ## Behoben (2026-07-27)
 

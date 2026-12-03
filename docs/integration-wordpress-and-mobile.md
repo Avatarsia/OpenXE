@@ -55,6 +55,12 @@ WP-Plugin pusht bei jeder Status-Aenderung einer Reparatur-Anfrage einen JSON-Pa
 - Auth: `classes/Modules/RepairIntegration/Api/RepairApiAuth.php`
 - Fixture: `tests/E2E/RepairIntegration/fixtures/inbound_api_payload.json`
 
+**Server-Voraussetzungen (Live-Befund 2026-12-02):**
+- PHP fuer Apache: `upload_max_filesize`/`post_max_size` >= 64M (Ubuntu-Default 2M/8M liefert bei `sync/image` `HTTP 422 INVALID_IMAGE_UPLOAD`, Handyfotos ~18 MB). Live gesetzt in `/etc/php/8.5/apache2/conf.d/99-openxe-uploads.ini`.
+- Oeffentliches TLS-Zertifikat (Caddy) muss gueltig sein; WP bricht sonst mit `cURL error 60` ab. Nach Zertifikatserneuerung Caddy neu laden.
+- Strikte MariaDB: Inserts in Core-Tabellen (`datei.geschuetzt`) muessen alle NOT-NULL-Spalten ohne Default setzen.
+- Fehlende Belege/Anhaenge nachladen: WP-Route `POST /wp-json/p3d/v1/erp-sync/enqueue-initial` (`request_number`, Bearer = WP-API-Key) sendet den vollen Initial-Payload erneut; der Anhang-Import ist idempotent.
+
 ### Endpoint
 
 | Method | URL                                                | Auth                                              |

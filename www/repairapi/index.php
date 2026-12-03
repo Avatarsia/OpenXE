@@ -48,6 +48,22 @@ $controller = new \Xentral\Modules\RepairIntegration\Api\RepairApiController(
 );
 
 $exchangePath = trim((string)($_SERVER['PATH_INFO'] ?? ''), '/');
+if (str_starts_with($exchangePath, 'mobile/') || $exchangePath === 'sync/mobile') {
+    $images = new \Xentral\Modules\RepairIntegration\Service\RepairImageExchangeService($db, $configService);
+    $statusExchange = new \Xentral\Modules\RepairIntegration\Service\RepairStatusExchangeService($db, $configService, $statusConfigGateway);
+    $statusService = new \Xentral\Modules\RepairIntegration\Service\RepairStatusService($db, $statusConfigGateway, $detailsGateway);
+    $mobile = new \Xentral\Modules\RepairIntegration\Api\RepairMobileApiController(
+        $db, $controller, $statusExchange,
+        new \Xentral\Modules\RepairIntegration\Service\RepairMobileService($db, $images, $statusConfigGateway, $statusService, $statusExchange),
+        new \Xentral\Modules\RepairIntegration\Service\RepairMobileImageService($db, $configService)
+    );
+    if ($exchangePath === 'sync/mobile') {
+        $mobile->sync();
+    } else {
+        $mobile->dispatch(substr($exchangePath, 7));
+    }
+    return;
+}
 if (str_starts_with($exchangePath, 'sync/')) {
     $exchange = new \Xentral\Modules\RepairIntegration\Api\RepairExchangeApiController(
         $controller, $configService,
