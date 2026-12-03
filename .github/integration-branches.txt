@@ -79,6 +79,8 @@ feature/woocommerce-functional-parity
 fix/woocommerce-digital-order-import
 # WooCommerce article data, shop category tree and assignment (requires digital order import)
 feature/woocommerce-artikeldaten
+# WooCommerce assignment tab: hide inactive articles, link articles and main article (requires artikeldaten)
+feature/woocommerce-assignment-hide-inactive
 
 # UI: Dark Theme (token-based CSS, per-user switch auto/light/dark).
 # Touches theme CSS, page templates and inline styles across www/pages --
