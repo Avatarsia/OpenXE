@@ -2,6 +2,10 @@
   "first": "feature/ci-workflow",
   "last": "config/production-remote-override",
   "requires": {
+    "integration/briefpapier-logo-formate": [
+      "php85-upgrade",
+      "feature/dark-theme"
+    ],
     "feature/woocommerce-batch-stock-sync": [
       "fix/woocommerce-order-import-pagination"
     ],
