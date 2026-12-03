@@ -2081,10 +2081,14 @@ class Briefpapier extends SuperFPDF {
 
       $this->SetX($this->getStyleElement("abstand_adresszeilelinks"));
 
+      $this->SetTextColor(107, 114, 128);
+      $this->SetDrawColor(209, 213, 219);
       if($this->getStyleElement("absenderunterstrichen")=="1")
         $this->Cell_typed($this->GetStringWidth($cellStr)+2,5,$cellStr,'B');
       else
         $this->Cell_typed($this->GetStringWidth($cellStr)+2,5,$cellStr,'');
+      $this->SetTextColor(0, 0, 0);
+      $this->SetDrawColor(0, 0, 0);
     }
 
     if($this->nichtsichtbar_rechtsoben!=true)
@@ -2260,6 +2264,7 @@ class Briefpapier extends SuperFPDF {
     $this->SetXY($startpos_links_rechts+$breite_spalte_rechts,$tempY);
     $this->MultiCell($this->box_breitexi21,4,$valueStr,"",$this->boxausrichtung); //BR*/
 
+    $corrRowIndex = 0;
     foreach($this->corrDetails as $title => $value) {
         if($value!="")
         {
@@ -2267,11 +2272,21 @@ class Briefpapier extends SuperFPDF {
             $valueStr = $this->app->erp->ReadyForPDF($value)."\n";
             $startY = $this->GetY();
             $this->SetX($startpos_links_rechts);
+            $this->SetFont($this->GetFont(),'',$fontinfobox);
+            $this->SetTextColor(107, 114, 128);
             $this->MultiCell($this->box_breite1,4,$titleStr,"",$this->boxausrichtung); //BL
             $tempY = $this->GetY();
             $this->SetY($startY);
             $this->SetX($startpos_links_rechts+$breite_spalte_rechts);
+            $this->SetTextColor(0, 0, 0);
+            if ($corrRowIndex === 0) {
+                $this->SetFont($this->GetFont(),'B',$fontinfobox);
+            }
             $this->MultiCell($this->box_breitexi21,4,$valueStr,"",$this->boxausrichtung); //BR*/
+            if ($corrRowIndex === 0) {
+                $this->SetFont($this->GetFont(),'',$fontinfobox);
+            }
+            $corrRowIndex++;
 
             if ($tempY > $this->GetY()) {
                 $this->SetY($tempY);
@@ -2279,6 +2294,7 @@ class Briefpapier extends SuperFPDF {
 
         }
     }
+    $this->SetTextColor(0, 0, 0);
 
     return($this->GetY());
   }
@@ -2750,6 +2766,8 @@ class Briefpapier extends SuperFPDF {
         'SELECT * FROM `%s` WHERE id = %d', $this->table, $this->id
       )
     );
+    $itemIndex = 0;
+    $totalItems = is_array($this->items) ? count($this->items) : 0;
     foreach($this->items as $item){
       $this->SetTextColor(0,0,0);
       for ($l=$pos; $l <= $pos+$jitposfix ; $l++) {
@@ -3394,6 +3412,7 @@ class Briefpapier extends SuperFPDF {
         $this->SetY($position_y_end_name+$this->getStyleElement('abstand_name_beschreibung'));
         $yBeforeDescription = $this->GetY();
         $this->SetFont($this->GetFont(),'',$zeilenuntertext);
+        $this->SetTextColor(107, 114, 128);
         if($belege_stuecklisteneinrueckenmm && $newlvl > 0){
           $this->Cell_typed($belege_stuecklisteneinrueckenmm * $newlvl, $cellhoehe, '');
         }
@@ -3492,6 +3511,7 @@ class Briefpapier extends SuperFPDF {
         $this->Cell_typed($taxWidth);
         $this->Cell_typed($amWidth);
         $this->Ln();
+        $this->SetTextColor(0, 0, 0);
         $this->SetFont($this->GetFont(),'',$tabelleninhalt);
 
         $zeilenuntertext  = $this->getStyleElement('zeilenuntertext');
@@ -3510,6 +3530,7 @@ class Briefpapier extends SuperFPDF {
         $this->Cell_typed($taxWidth);
         $this->Cell_typed($amWidth);
         $this->Ln();
+        $this->SetTextColor(0, 0, 0);
         $this->SetFont($this->GetFont(),'',$tabelleninhalt);
         $yAfterDescription = $this->GetY();
       } else {
@@ -3518,6 +3539,7 @@ class Briefpapier extends SuperFPDF {
         $this->SetY($position_y_end_name);
         $yBeforeDescription = $this->GetY();
         $this->SetFont($this->GetFont(),'',$zeilenuntertext);
+        $this->SetTextColor(107, 114, 128);
         $this->Cell_typed($posWidth);
         $this->Cell_typed($itemNoWidth);
         if($this->doctype==='arbeitsnachweis')
@@ -3550,6 +3572,7 @@ class Briefpapier extends SuperFPDF {
         $this->Cell_typed($taxWidth);
         $this->Cell_typed($amWidth);
         $this->Ln();
+        $this->SetTextColor(0, 0, 0);
         $this->SetFont($this->GetFont(),'',$tabelleninhalt);
         $yAfterDescription = $this->GetY();
       }
@@ -3637,6 +3660,16 @@ class Briefpapier extends SuperFPDF {
 
         }
 
+      }
+      if (++$itemIndex < $totalItems) {
+        $this->SetDrawColor(220, 220, 220);
+        $this->Line(
+          $this->getStyleElement('abstand_seitenrandlinks') + 1,
+          $this->GetY() - 1.5,
+          210 - $this->getStyleElement('abstand_seitenrandrechts'),
+          $this->GetY() - 1.5
+        );
+        $this->SetDrawColor(0, 0, 0);
       }
     }
 
@@ -4367,6 +4400,14 @@ class Briefpapier extends SuperFPDF {
       //$this->Line(110, $this->GetY(), 190,$this->GetY());
     }
 
+    $this->SetDrawColor(0, 0, 0);
+    $this->Line(
+      $differenz_wegen_abstand + 5,
+      $this->GetY(),
+      210 - $this->getStyleElement('abstand_seitenrandrechts'),
+      $this->GetY()
+    );
+    $this->SetY($this->GetY() + 1);
     $this->SetFont($this->GetFont(),'B',$this->getStyleElement('schriftgroesse_gesamt'));
     $this->Cell_typed($differenz_wegen_abstand,5,'',0);
     if($this->doctype=='offer'){
