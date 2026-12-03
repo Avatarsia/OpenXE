@@ -15,7 +15,6 @@
 <?php
 use Xentral\Components\Pdf\Exception\PdfComponentExceptionInterface;
 use Xentral\Components\Pdf\PdfMerger;
-use Xentral\Components\Http\Session\SessionHandler;
 
 include_once __DIR__.'/_gen/rechnung.php';
 //require_once("Payment/DTA.php"); //PEAR
@@ -382,6 +381,26 @@ class Rechnung extends GenRechnung
     }
   }
 
+  private function RechnungSchreibschutzToken(int $id, ?string $submitted = null): string
+  {
+    if (session_status() !== PHP_SESSION_ACTIVE && !session_start()) {
+      throw new RuntimeException('Die Sitzung konnte nicht geladen werden.');
+    }
+    try {
+      $key = 'rechnung_schreibschutz_' . $id;
+      if ($submitted === null) {
+        return $_SESSION[$key] ??= bin2hex(random_bytes(32));
+      }
+      if ($submitted !== '' && isset($_SESSION[$key]) && hash_equals($_SESSION[$key], $submitted)) {
+        unset($_SESSION[$key]);
+        return $submitted;
+      }
+      return '';
+    } finally {
+      session_write_close();
+    }
+  }
+
   protected function RechnungSchreibschutzHinweis(int $id, bool $schreibschutz): void
   {
     $lagerwarnung = $this->app->erp->RechnungLagerwarnung((int)$id);
@@ -391,9 +410,7 @@ class Rechnung extends GenRechnung
     }
     if ($schreibschutz && $this->app->erp->RechteVorhanden('rechnung','schreibschutz'))
     {
-      $session = $this->app->Container->get('Session');
-      $token = $session->createCsrfToken('rechnung_schreibschutz_' . (int)$id);
-      SessionHandler::commitSession($session);
+      $token = $this->RechnungSchreibschutzToken($id);
       $hinweis = $this->app->erp->RechnungHatLagerentnahme((int)$id)
         ? ' Die noch keinem Lieferschein zugeteilten Mengen werden ins Lager zur&uuml;ckgebucht.'
         : '';
@@ -407,11 +424,9 @@ class Rechnung extends GenRechnung
   public function RechnungSchreibschutz()
   {
     $id = (int)$this->app->Secure->GetGET('id');
-    $session = $this->app->Container->get('Session');
     $token = (string)$this->app->Secure->GetPOST('token');
     $url = "index.php?module=rechnung&action=edit&id=$id";
-    if ($token !== '' && $session->isCsrfTokenValid('rechnung_schreibschutz_' . $id, $token, true)) {
-      SessionHandler::commitSession($session);
+    if ($this->RechnungSchreibschutzToken($id, $token) !== '') {
       try {
         $this->removeWriteProtection($id);
       } catch (DomainException $e) {
