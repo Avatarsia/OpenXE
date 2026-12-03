@@ -13,6 +13,7 @@ use Xentral\Components\Http\Session\SessionHandler;
 final class AssignmentPage
 {
     private const URL = 'index.php?module=artikel&action=woocommerce';
+    private const EDIT_URL = 'index.php?module=artikel&action=edit&id=';
     private const PAGE_SIZE = 50;
     private const EXPORT_INVALIDATION_WARNING = 'Kategorie gespeichert. Die Aktualisierung der Artikel-Export-Hashes steht noch aus.';
     private $db;
@@ -56,8 +57,11 @@ final class AssignmentPage
             $category = 0;
         }
         $onlyUnassigned = $secure->GetGET('unassigned') === '1';
-        [$rows, $page, $lastPage] = $this->articles($store, $shopId, $category, $onlyUnassigned, (int) $secure->GetGET('page'));
-        $url = self::URL . '&shop=' . $shopId;
+        // Inactive articles are private in the shop; hide them unless explicitly requested.
+        $showInactive = $secure->GetGET('inactive') === '1';
+        [$rows, $page, $lastPage] = $this->articles($store, $shopId, $category, $onlyUnassigned, $showInactive, (int) $secure->GetGET('page'));
+        $shopUrl = self::URL . '&shop=' . $shopId;
+        $url = $shopUrl . ($showInactive ? '&inactive=1' : '');
         $categoryUrl = $url . '&category=' . $category;
         $viewUrl = $categoryUrl . ($onlyUnassigned ? '&unassigned=1' : '');
         $session = $this->app->Container->get('Session');
@@ -84,7 +88,10 @@ final class AssignmentPage
         $errors = $this->categoryErrors($store);
         $filter = '<a class="wc-btn wc-btn-secondary wc-assignment-filter' . ($onlyUnassigned ? ' is-active' : '') . '" href="'
             . AdminView::e($categoryUrl . ($onlyUnassigned ? '' : '&unassigned=1')) . '">'
-            . ($onlyUnassigned ? 'Alle Artikel anzeigen' : 'Nur Artikel anzeigen, die nicht im Shop sind') . '</a>';
+            . ($onlyUnassigned ? 'Alle Artikel anzeigen' : 'Nur Artikel anzeigen, die nicht im Shop sind') . '</a>'
+            . '<a class="wc-btn wc-btn-secondary wc-assignment-filter' . ($showInactive ? ' is-active' : '') . '" href="'
+            . AdminView::e($shopUrl . '&category=' . $category . ($onlyUnassigned ? '&unassigned=1' : '') . ($showInactive ? '' : '&inactive=1')) . '">'
+            . ($showInactive ? 'Inaktive Artikel ausblenden' : 'Inaktive Artikel einblenden') . '</a>';
         $pagination = '';
         if ($lastPage > 1) {
             $pagination = '<nav class="wc-admin-pages" aria-label="Artikelseiten">'
@@ -204,7 +211,7 @@ final class AssignmentPage
         return $html;
     }
 
-    private function articles(ShopCategoryStore $store, int $shopId, int $category, bool $onlyUnassigned, int $requestedPage): array
+    private function articles(ShopCategoryStore $store, int $shopId, int $category, bool $onlyUnassigned, bool $showInactive, int $requestedPage): array
     {
         $projectIds = [];
         foreach ($this->db->fetchAll('SELECT id FROM projekt') as $project) {
@@ -217,8 +224,13 @@ final class AssignmentPage
         $membership = ShopAssignment::assignedSql('assignment_owner', ':shop');
         $from = ' FROM artikel AS a' . ShopAssignment::ownerJoinSql()
             . ' LEFT JOIN konfiguration AS wc ON wc.name = CONCAT(:article_prefix, a.id)'
+            . ' LEFT JOIN artikel AS main ON main.id = a.variante_von AND a.variante_von > 0'
             . ' WHERE a.geloescht = 0 AND (COALESCE(a.projekt, 0) <= 0' . $projectFilter . ')';
         $params = ['article_prefix' => $store->articleConfigPrefix()];
+        if (!$showInactive) {
+            // A variant of an inactive main article is private in the shop as well.
+            $from .= ' AND COALESCE(a.inaktiv, 0) = 0 AND COALESCE(main.inaktiv, 0) = 0';
+        }
         if ($category === 0) {
             $from .= " AND COALESCE(JSON_LENGTH(wc.wert, '$.categories'), 0) = 0";
         } else {
@@ -236,7 +248,8 @@ final class AssignmentPage
         $legacyOnly = $onlyUnassigned ? '0' : '(' . ShopAssignment::legacySql('assignment_owner', ':shop')
             . ' AND NOT ' . ShopAssignment::activeSql('assignment_owner', ':shop') . ')';
         $rows = $this->db->fetchAll(
-            'SELECT a.id, a.nummer, a.name_de, a.ausverkauft, a.variante, a.variante_von, a.projekt, a.lagerartikel,'
+            'SELECT a.id, a.nummer, a.name_de, a.ausverkauft, a.variante, a.variante_von, a.projekt, a.lagerartikel, a.inaktiv,'
+            . ' main.nummer AS main_nummer, main.name_de AS main_name,'
             . ' a.chargenverwaltung, a.mindesthaltbarkeitsdatum, a.seriennummern, ' . $inShop . ' AS in_shop, '
             . $legacyOnly . ' AS legacy_only' . $from . ' ORDER BY a.nummer, a.id LIMIT ' . self::PAGE_SIZE . ' OFFSET ' . (($page - 1) * self::PAGE_SIZE),
             $params + ['shop' => $shopId]
@@ -286,11 +299,14 @@ final class AssignmentPage
                 'toggle_onrequest' => $states[$id]['onRequest'],
             ];
             $number = AdminView::e($row['nummer']);
-            $html .= '<tr data-article="' . $id . '"><th scope="row" class="wc-col-number">' . $number . '</th><td class="wc-col-name">' . AdminView::e($row['name_de']) . '</td>'
+            $editUrl = AdminView::e(self::EDIT_URL . $id);
+            $html .= '<tr data-article="' . $id . '"><th scope="row" class="wc-col-number"><a href="' . $editUrl . '">' . $number . '</a></th>'
+                . '<td class="wc-col-name"><a href="' . $editUrl . '">' . AdminView::e($row['name_de']) . '</a>'
+                . (!empty($row['inaktiv']) ? ' <small class="wc-flag-note">inaktiv</small>' : '') . '</td>'
                 . $this->stockCell($row, $places[$id] ?? [], $canBook);
             foreach ($columns as $cmd => $label) {
                 if ($cmd === 'toggle_shop' && ArticleFieldCatalog::isVariant($row)) {
-                    $html .= '<td class="wc-col-flag wc-flag-variant">folgt Hauptartikel</td>';
+                    $html .= '<td class="wc-col-flag wc-flag-variant">' . $this->mainArticleNote($row) . '</td>';
                     continue;
                 }
                 $html .= '<td class="wc-col-flag"><input type="checkbox" data-command="' . $cmd . '" aria-label="' . $label . ' (' . $number . ')"'
@@ -308,6 +324,17 @@ final class AssignmentPage
             $html .= '</tr>';
         }
         return $html . '</tbody></table></div>';
+    }
+
+    private function mainArticleNote(array $row): string
+    {
+        $mainId = (int) ($row['variante_von'] ?? 0);
+        $mainNumber = (string) ($row['main_nummer'] ?? '');
+        if ($mainId <= 0 || $mainNumber === '') {
+            return 'folgt Hauptartikel';
+        }
+        return 'folgt Hauptartikel <a href="' . AdminView::e(self::EDIT_URL . $mainId) . '" title="'
+            . AdminView::e((string) ($row['main_name'] ?? '')) . '">' . AdminView::e($mainNumber) . '</a>';
     }
 
     private function stockCell(array $row, array $places, bool $canBook): string

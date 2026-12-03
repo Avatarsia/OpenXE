@@ -154,6 +154,10 @@ final class AssignmentFixtureDatabase
             if ($article['projekt'] > 0 && !in_array((string) $article['projekt'], explode(',', $projects[1] ?? ''), true)) {
                 return false;
             }
+            if (str_contains($sql, 'COALESCE(a.inaktiv, 0) = 0 AND COALESCE(main.inaktiv, 0) = 0')
+                && (!empty($article['inaktiv']) || !empty($article['main_inaktiv']))) {
+                return false;
+            }
             if (str_contains($sql, 'AND NOT (EXISTS (SELECT 1 FROM artikel_onlineshops') && $article['in_shop']) {
                 return false;
             }
