@@ -603,6 +603,12 @@ html.openXeDarkMode .wc-admin table tbody tr:focus-within {
 .wc-admin .wc-assignment-table .wc-row-context > * {
     opacity: .6;
 }
+.wc-admin .wc-assignment-table .wc-row-changed > * {
+    opacity: .5;
+}
+.wc-admin .wc-assignment-table .wc-row-in-shop > * {
+    background: var(--success-surface, #E8F5E9);
+}
 .wc-admin .wc-assignment-table tr:target > * {
     background: var(--highlight, #FFF4CC);
 }
