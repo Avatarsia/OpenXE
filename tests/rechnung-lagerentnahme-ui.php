@@ -24,14 +24,6 @@ class RechnungPDFCustom
 }
 
 $ui = clone $app;
-$ui->Container = new class {
-    public $session;
-    public function get($name) {
-        return $name === 'Session'
-            ? ($this->session ??= new Xentral\Components\Http\Session\Session())
-            : new Psr\Log\NullLogger();
-    }
-};
 $ui->Secure = new class {
     public string $token = '';
     public function GetGET($name) { return 99; }
@@ -81,8 +73,14 @@ $ui->Tpl->html = '';
 $page->renderNotice();
 preg_match('/name="token" value="([^"]+)"/', $ui->Tpl->html, $token);
 $ui->Secure->token = $token[1];
+$ui->Tpl->html = '';
+$page->renderNotice(); // A second view must not invalidate the first form.
 $page->RechnungSchreibschutz();
 expect($baseline, $stock(), 'Authorized POST unlocks and restores inventory');
+expect(PHP_SESSION_NONE, session_status(), 'Unlock releases the session lock after the POST');
+session_start();
+expect(false, isset($_SESSION['rechnung_schreibschutz_99']), 'Successful POST consumes the persisted token');
+session_write_close();
 $db->Query("UPDATE rechnung SET strasse = 'Neue Adresse' WHERE id = 99");
 $page->RechnungAbschicken();
 expect($baseline, $stock(), 'Opening the dispatch dialog leaves inventory available');
