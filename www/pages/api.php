@@ -9204,6 +9204,13 @@ XML;
           return 5;
         }
       }
+      if ($doctype === 'rechnung') {
+        $ok = $this->app->erp->PDFArchivieren('rechnung', (int)$id, true);
+        if (!$intern) {
+          $this->XMLResponse($ok ? 1 : 5, $ok ? '<id>'.$id.'</id>' : '');
+        }
+        return $ok ? 1 : 5;
+      }
       $projectId = $this->app->DB->Select(
         sprintf(
           'SELECT projekt FROM `%s` WHERE id = %d LIMIT 1',
@@ -9384,7 +9391,7 @@ XML;
       $ok = false;
     }
     else{
-      $ok = $obj->markInvoiceAsClosed();
+      $ok = $obj->markInvoiceAsClosed($id);
     }
     if(!$intern) {
       if($ok) {

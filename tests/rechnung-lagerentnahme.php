@@ -22,6 +22,7 @@ class InvoiceStockTestErp extends erpAPI
     public function SetXMLRechnung($id) {}
     public function LieferscheinProtokoll($id, $text) {}
     public function SeriennummernCheckLieferscheinWarnung(int $lieferschein_id) {}
+    public function SeriennummernCheckBenachrichtigung(int $artikel_id) {}
     public function Verbrauchslagervorhanden() { return false; }
     public function Firmendaten($field, $projekt = '', $clearcache = false)
     {
@@ -35,11 +36,14 @@ class InvoiceStockTestErp extends erpAPI
 
 function expect($expected, $actual, string $message): void
 {
+    global $checks;
     if ($expected !== $actual) {
         throw new RuntimeException("$message: expected $expected, got $actual");
     }
+    ++$checks;
 }
 
+$checks = 0;
 $port = (int)getenv('OPENXE_TEST_DB_PORT');
 $password = getenv('OPENXE_TEST_DB_PASSWORD');
 if (!$port || !$password) {
@@ -48,6 +52,11 @@ if (!$port || !$password) {
 $db = new DB('127.0.0.1', 'openxe_invoice_test', 'root', $password, null, $port);
 $app = (object)[
     'DB' => $db,
+    'User' => new class {
+        public function GetName() { return 'Invoice stock test'; }
+        public function GetAdresse() { return 1; }
+        public function GetParameter($name) { return ''; }
+    },
     'Container' => new class {
         public function get($name) { return new Psr\Log\NullLogger(); }
     },
@@ -63,8 +72,9 @@ if (($argv[1] ?? '') === '--book-delivery') {
 $db->Query('SET SESSION innodb_strict_mode = OFF');
 $schema = file_get_contents(__DIR__ . '/../database/struktur.sql');
 foreach (['projekt', 'adresse', 'artikel', 'auftrag', 'auftrag_position', 'rechnung', 'rechnung_position', 'lieferschein',
-    'lieferschein_position', 'lager', 'lager_platz', 'lager_platz_inhalt', 'lager_bewegung', 'lager_reserviert',
-    'objekt_lager_platz', 'lager_charge', 'chargen_log', 'beleg_chargesnmhd', 'lager_rechnung_lieferschein', 'sammelrechnung_position', 'rechnung_protokoll'] as $table) {
+    'lieferschein_position', 'lager', 'lager_platz', 'lager_platz_inhalt', 'lager_platz_vpe', 'lager_bewegung', 'lager_reserviert',
+    'objekt_lager_platz', 'lager_charge', 'chargen_log', 'lager_mindesthaltbarkeitsdatum', 'mhd_log', 'artikel_onlineshops', 'beleg_chargesnmhd',
+    'lager_rechnung_lieferschein', 'sammelrechnung_position', 'rechnung_protokoll'] as $table) {
     if (!preg_match('/^CREATE TABLE `' . $table . '` \([^;]+;/m', $schema, $match)) {
         throw new RuntimeException("Missing table $table in schema");
     }
@@ -237,4 +247,122 @@ try {
     expect(3.0, $stock(), 'Pre-picking does not debit an already posted invoice');
 }
 
-echo "Invoice stock integration checks passed.\n";
+$db->Query("INSERT INTO rechnung (id, adresse, projekt, status) VALUES (13, 1, 1, 'angelegt')");
+$db->Query('INSERT INTO rechnung_position (rechnung, artikel, menge) VALUES (13, 1, 2)');
+$erp->BelegFreigabe('rechnung', 13);
+expect(1.0, $stock(), 'First release books without an explicit finalization');
+expect(true, method_exists($erp, 'RechnungLagerEntsperren'), 'Stock unlock is available');
+$erp->RechnungLagerEntsperren(13);
+expect(3.0, $stock(), 'Unlock restores the original withdrawal');
+expect(0, (int)$db->Select('SELECT schreibschutz FROM rechnung WHERE id = 13'), 'Unlocked positions are editable');
+expect('R-13', $db->Select('SELECT belegnr FROM rechnung WHERE id = 13'), 'Unlock preserves the invoice number');
+$erp->RechnungLagerEntsperren(13);
+expect(3.0, $stock(), 'Retrying unlock returns nothing twice');
+$db->Query('UPDATE rechnung_position SET menge = 0.75 WHERE rechnung = 13');
+$erp->RechnungLagerErneutBuchen(13);
+expect(2.25, $stock(), 'Finalization books the edited quantity');
+expect(1, (int)$db->Select('SELECT schreibschutz FROM rechnung WHERE id = 13'), 'Finalization locks positions');
+$erp->RechnungLagerErneutBuchen(13);
+expect(2.25, $stock(), 'Finalization retry preserves stock');
+
+$erp->RechnungLagerEntsperren(13);
+$db->Query('UPDATE rechnung_position SET menge = 10 WHERE rechnung = 13');
+$erp->RechnungLagerErneutBuchen(13);
+expect(3.0, $stock(), 'Shortage leaves no partial debit');
+expect(true, str_contains($erp->RechnungLagerwarnung(13), 'Artikel-ID: 1'), 'Shortage after editing is visible');
+$erp->RechnungLagerEntsperren(13);
+$db->Query('UPDATE rechnung_position SET menge = 1.5 WHERE rechnung = 13');
+$erp->RechnungLagerErneutBuchen(13);
+expect(1.5, $stock(), 'Second correction books its current quantity');
+expect('', $erp->RechnungLagerwarnung(13), 'Successful correction clears the active shortage warning');
+
+$erp->RechnungLagerEntsperren(7);
+expect(1.0, (float)$db->Select("SELECT SUM(menge) FROM lager_charge WHERE artikel = 4 AND lager_platz = 1 AND charge = 'CH-1'"),
+    'Unlock restores the exact batch and bin');
+$erp->RechnungLagerErneutBuchen(7);
+expect(0.0, (float)$db->Select('SELECT SUM(menge) FROM lager_charge WHERE artikel = 4'), 'Finalization debits the batch once');
+
+$db->Query("INSERT INTO lager_platz (id, lager, kurzbezeichnung) VALUES (2, 1, 'A2')");
+$db->Query("INSERT INTO artikel (id, lagerartikel, seriennummern, mindesthaltbarkeitsdatum, chargenverwaltung)
+    VALUES (6, 1, 'keine', 1, 1)");
+$db->Query('INSERT INTO lager_platz_inhalt (lager_platz, artikel, menge) VALUES (2, 6, 1)');
+$db->Query("INSERT INTO lager_charge (artikel, lager_platz, menge, charge) VALUES (6, 2, 1, 'CH-2')");
+$db->Query("INSERT INTO lager_mindesthaltbarkeitsdatum (artikel, lager_platz, menge, mhddatum, charge)
+    VALUES (6, 2, 1, '2030-01-15', 'CH-2')");
+$db->Query("INSERT INTO rechnung (id, adresse, projekt, status) VALUES (14, 1, 1, 'angelegt')");
+$db->Query('INSERT INTO rechnung_position (rechnung, artikel, menge) VALUES (14, 6, 1)');
+$erp->BelegFreigabe('rechnung', 14);
+$mhdStock = fn(): float => (float)$db->Select("SELECT SUM(menge) FROM lager_mindesthaltbarkeitsdatum
+    WHERE artikel = 6 AND lager_platz = 2 AND mhddatum = '2030-01-15' AND charge = 'CH-2'");
+expect(0.0, $mhdStock(), 'First release debits the dated batch');
+$erp->RechnungLagerEntsperren(14);
+expect(1.0, $mhdStock(), 'Unlock restores the date, batch, and bin together');
+$erp->RechnungLagerErneutBuchen(14);
+expect(0.0, $mhdStock(), 'Re-finalization debits the dated batch again');
+
+$erp->RechnungLagerEntsperren(1);
+expect(1.5, $stock(), 'Delivery quantities already fulfilled from invoice stock stay withdrawn');
+$erp->RechnungLagerErneutBuchen(1);
+expect(1.5, $stock(), 'Re-finalization preserves stock owned by deliveries');
+
+$db->Query('INSERT INTO lager_platz_inhalt (lager_platz, artikel, menge) VALUES (2, 1, 5)');
+$db->Query("INSERT INTO rechnung (id, adresse, projekt, status) VALUES (15, 1, 1, 'angelegt')");
+$db->Query('INSERT INTO rechnung_position (rechnung, artikel, menge) VALUES (15, 1, 2)');
+$erp->BelegFreigabe('rechnung', 15);
+$makeDelivery(10, 0, 1);
+$db->Query('UPDATE lieferschein SET rechnungid = 15 WHERE id = 10');
+$erp->LieferscheinAuslagern(10);
+expect(4.5, $stock(), 'Partial delivery uses one of two withdrawn units');
+$erp->RechnungLagerEntsperren(15);
+expect(5.5, $stock(), 'Unlock restores only the undelivered unit');
+expect(1.0, (float)$db->Select("SELECT SUM(o.menge) FROM objekt_lager_platz o
+    JOIN rechnung_position p ON p.id = o.parameter
+    WHERE o.objekt = 'rechnung' AND p.rechnung = 15 AND o.artikel = 1"), 'Delivered unit keeps its position allocation');
+$db->Query('UPDATE rechnung_position SET menge = 3 WHERE rechnung = 15');
+$erp->RechnungLagerErneutBuchen(15);
+expect(3.5, $stock(), 'Finalization debits two open units after crediting the delivered unit');
+$erp->LieferscheinAuslagern(10);
+expect(3.5, $stock(), 'Retry of the credited delivery preserves the corrected stock');
+
+$erp->RechnungLagerEntsperren(3);
+expect(3.5, $stock(), 'Unlock after the original release shortage returns no stock');
+$db->Query('DELETE FROM rechnung_position WHERE rechnung = 3 AND artikel = 3');
+$db->Query('INSERT INTO rechnung_position (rechnung, artikel, menge) VALUES (3, 5, 1)');
+try {
+    $erp->RechnungLagerErneutBuchen(3);
+    throw new LogicException('Finalization accepted incomplete serial tracking');
+} catch (DomainException $e) {
+    expect(3.5, $stock(), 'Tracking failure rolls back finalization');
+    expect(0, (int)$db->Select('SELECT schreibschutz FROM rechnung WHERE id = 3'), 'Tracking failure leaves corrections editable');
+}
+$db->Query('DELETE FROM rechnung_position WHERE rechnung = 3 AND artikel = 5');
+$erp->RechnungLagerErneutBuchen(3);
+expect(2.5, $stock(), 'Finalization after deleting the unavailable article books the remaining item');
+expect('', $erp->RechnungLagerwarnung(3), 'The original shortage is resolved');
+
+$erp->RechnungLagerEntsperren(15);
+expect(4.5, $stock(), 'Second unlock restores the two unallocated units');
+$db->Query("UPDATE lieferschein SET status = 'storniert' WHERE id = 10");
+$db->Query('UPDATE rechnung_position SET menge = 1.5 WHERE rechnung = 15');
+$erp->RechnungLagerErneutBuchen(15);
+expect(4.0, $stock(), 'Delivery cancellation during editing frees its credit before finalization');
+
+$db->Query("INSERT INTO artikel (id, lagerartikel, seriennummern) VALUES (7, 1, 'keine')");
+$db->Query('INSERT INTO lager_platz_vpe (id, lager_platz, artikel, menge) VALUES (1, 2, 7, 2), (2, 2, 7, 3)');
+$db->Query('INSERT INTO lager_platz_inhalt (lager_platz, artikel, lager_platz_vpe, menge) VALUES (2, 7, 1, 2), (2, 7, 2, 3)');
+$db->Query("INSERT INTO rechnung (id, adresse, projekt, status) VALUES (16, 1, 1, 'angelegt')");
+$db->Query('INSERT INTO rechnung_position (rechnung, artikel, menge) VALUES (16, 7, 5)');
+$erp->BelegFreigabe('rechnung', 16);
+$vpeStock = fn(int $vpe): float => (float)$db->Select("SELECT SUM(menge) FROM lager_platz_inhalt
+    WHERE artikel = 7 AND lager_platz = 2 AND lager_platz_vpe = $vpe");
+foreach ([1, 2] as $cycle) {
+    expect(0.0, $vpeStock(1) + $vpeStock(2), "Release consumes both packages in cycle $cycle");
+    $erp->RechnungLagerEntsperren(16);
+    expect(2.0, $vpeStock(1), "Unlock restores the first package in cycle $cycle");
+    expect(3.0, $vpeStock(2), "Unlock restores the second package in cycle $cycle");
+    $erp->RechnungLagerErneutBuchen(16);
+}
+expect(0.0, $vpeStock(1) + $vpeStock(2), 'Second finalization consumes the packages');
+
+require __DIR__ . '/rechnung-lagerentnahme-ui.php';
+echo "$checks invoice stock integration checks passed.\n";
