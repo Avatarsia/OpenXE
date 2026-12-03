@@ -11950,6 +11950,7 @@ CREATE TABLE `rechnung` (
   `steuersatz_dienstleistung` decimal(10,2) NOT NULL DEFAULT 7.00,
   `waehrung` varchar(255) NOT NULL DEFAULT 'EUR',
   `keinsteuersatz` int(1) DEFAULT NULL,
+  `lager_neubuchung` tinyint(1) NOT NULL DEFAULT 0,
   `schreibschutz` int(1) NOT NULL DEFAULT 0,
   `pdfarchiviert` int(1) NOT NULL DEFAULT 0,
   `pdfarchiviertversion` int(11) NOT NULL DEFAULT 0,
