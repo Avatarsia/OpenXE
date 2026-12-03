@@ -220,7 +220,7 @@ final class RepairStatusExchangeService
         }
     }
 
-    private function captureLocked(int $ticketId, ?string $oldStatus): ?array
+    private function captureLocked(int $ticketId, ?string $oldStatus, ?int $mobileNoteId = null): ?array
     {
         $ticket = $this->ticket($ticketId, true);
         if ($ticket === null || $ticket['status'] === $oldStatus || $this->statuses->getWpMapping($ticket['status']) === null) {
@@ -236,12 +236,23 @@ final class RepairStatusExchangeService
         }
         $time = $oldStatus !== null ? $this->now() : $history['time'];
         $event = $this->newEvent($ticket, $time, $oldStatus === null ? 'history:' . $ticketId . ':' . $history['id'] : null);
+        if ($mobileNoteId !== null) $event['mobile_note_id'] = $mobileNoteId;
         $decision = RepairStatusModel::nativeDecision($ticket['status']);
         if ($decision !== null) RepairStatusModel::apply($this->db, $ticketId, ['quote_decision' => $decision]);
         return $this->persist($ticket, $event, true, $history['id']);
     }
 
-    public function changeLocalStatus(int $ticketId, string $nativeStatus): ?array
+    /** Publish a decision-only edit under the caller's ticket lock and transaction. */
+    public function publishDecision(int $ticketId, int $mobileNoteId): void
+    {
+        $ticket = $this->ticket($ticketId, true);
+        if (!$ticket || !$this->db->inTransaction()) throw new \LogicException('DECISION_REQUIRES_TICKET_TRANSACTION');
+        $event = $this->newEvent($ticket, $this->now());
+        $event['mobile_note_id'] = $mobileNoteId;
+        $this->persist($ticket, $event, true, $this->history($ticket)['id']);
+    }
+
+    public function changeLocalStatus(int $ticketId, string $nativeStatus, ?int $mobileNoteId = null): ?array
     {
         if (!$this->isEnabled()) {
             return null;
@@ -249,18 +260,19 @@ final class RepairStatusExchangeService
         if ($this->statuses->getBySlug($nativeStatus) === null) {
             throw new \InvalidArgumentException('INVALID_STATUS');
         }
-        $this->db->beginTransaction();
+        $ownsTransaction = !$this->db->inTransaction();
+        if ($ownsTransaction) $this->db->beginTransaction();
         try {
             $ticket = $this->db->fetchRow('SELECT * FROM ticket WHERE id=:id FOR UPDATE', ['id' => $ticketId]);
             if (!$ticket) {
                 throw new \InvalidArgumentException('UNKNOWN_REQUEST');
             }
             $this->db->perform('UPDATE ticket SET status=:status WHERE id=:id', ['status' => $nativeStatus, 'id' => $ticketId]);
-            $event = $this->captureLocked($ticketId, $ticket['status']);
-            $this->db->commit();
+            $event = $this->captureLocked($ticketId, $ticket['status'], $mobileNoteId);
+            if ($ownsTransaction) $this->db->commit();
             return $event;
         } catch (\Throwable $e) {
-            $this->db->rollBack();
+            if ($ownsTransaction) $this->db->rollBack();
             throw $e;
         }
     }

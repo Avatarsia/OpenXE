@@ -65,6 +65,17 @@ try {
             // Mark repair details as anonymized (keeps service data)
             $detailsGateway->markAnonymized($ticket['id']);
 
+            if (version_compare($configService->get('schema_version', '0'), '1.13.0', '>=')) {
+                $params = ['id' => $ticket['ticket_id']];
+                $db->perform("UPDATE ticket_protokoll p
+                    JOIN repair_mobile_note n ON n.protocol_id=p.id AND n.ticket_id=p.ticket
+                    SET p.grund='[Anonymisiert nach Aufbewahrungsfrist]', p.bearbeiter='anonymisiert'
+                    WHERE n.ticket_id=:id", $params);
+                foreach (['repair_mobile_token', 'repair_mobile_result', 'repair_mobile_note', 'repair_mobile_image'] as $table) {
+                    $db->perform("DELETE FROM `{$table}` WHERE ticket_id=:id", $params);
+                }
+            }
+
             // Protocol
             $app->erp->TicketProtokoll(
                 $ticket['ticket_id'],
