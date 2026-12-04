@@ -43,12 +43,17 @@ final class VerzugskostenLog
 
     public function ersteMahnungVersendet(int $rechnungId): ?string
     {
+        // Earliest dunning across both sources: the log (since module install) and the core protocol (also older dunnings).
+        $dates = [];
         $date = $this->db->fetchValue('SELECT MIN(stichtag) FROM mahnwesen_verzugskosten_log WHERE rechnung_id = :rechnung_id', ['rechnung_id' => $rechnungId]);
         if (!empty($date) && !str_starts_with((string)$date, '0000-00-00')) {
-            return substr((string)$date, 0, 10);
+            $dates[] = substr((string)$date, 0, 10);
         }
         $date = $this->db->fetchValue("SELECT DATE(MIN(zeit)) FROM rechnung_protokoll
             WHERE rechnung = :rechnung_id AND (grund LIKE 'Mahnung versendet%' OR grund LIKE 'Mahnung gedruckt%')", ['rechnung_id' => $rechnungId]);
-        return empty($date) || str_starts_with((string)$date, '0000-00-00') ? null : substr((string)$date, 0, 10);
+        if (!empty($date) && !str_starts_with((string)$date, '0000-00-00')) {
+            $dates[] = substr((string)$date, 0, 10);
+        }
+        return $dates === [] ? null : min($dates);
     }
 }

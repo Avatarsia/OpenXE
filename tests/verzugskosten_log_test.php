@@ -33,7 +33,8 @@ try {
         $path=__DIR__.'/../classes/Modules/Verzugskosten/'.$file.'.php'; if (!is_file($path)) { throw new RuntimeException("Missing implementation: $file"); } require_once $path;
     }
     $db=new LogFakeDb(); $log=new VerzugskostenLog($db);
-    $db->logDate='2026-10-28'; $db->protocolDate='2026-10-25'; eq('2026-10-28',$log->ersteMahnungVersendet(17)); eq(1,count($db->queries)); ++$passed;
+    $db->logDate='2026-10-28'; $db->protocolDate='2026-10-25'; eq('2026-10-25',$log->ersteMahnungVersendet(17)); ++$passed;
+    $db->logDate='2026-10-20'; eq('2026-10-20',$log->ersteMahnungVersendet(17)); ++$passed;
     $db->logDate=null; eq('2026-10-25',$log->ersteMahnungVersendet(17)); ++$passed;
     $db->protocolDate=null; eq(null,$log->ersteMahnungVersendet(17)); ++$passed;
     $e=(new VerzugskostenCalculator())->berechne('b2c',1000.0,'EUR',new DateTimeImmutable('2026-11-01'),new DateTimeImmutable('2026-11-30'),true,['2026-07-01'=>1.27]);
