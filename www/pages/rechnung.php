@@ -15,6 +15,8 @@
 <?php
 use Xentral\Components\Pdf\Exception\PdfComponentExceptionInterface;
 use Xentral\Components\Pdf\PdfMerger;
+use Xentral\Components\Http\Session\SessionHandler;
+use Xentral\Modules\Verzugskosten\Service\MahnungEmlService;
 
 include_once __DIR__.'/_gen/rechnung.php';
 //require_once("Payment/DTA.php"); //PEAR
@@ -959,6 +961,47 @@ class Rechnung extends GenRechnung
     $tmp = new EasyTable($this->app);
     $tmp->Query("SELECT zeit,bearbeiter,grund FROM rechnung_protokoll WHERE rechnung='$id' ORDER by zeit DESC",0,"");
     $tmp->DisplayNew('PROTOKOLL',"Protokoll","noAction");
+
+    $emlRows = $this->app->DB->SelectArr("SELECT DISTINCT d.id, d.titel, v.datum, v.ersteller
+        FROM datei d INNER JOIN datei_stichwoerter s ON s.datei=d.id
+        INNER JOIN datei_version v ON v.datei=d.id
+        WHERE d.geloescht=0 AND s.subjekt='mahnung' AND s.objekt='rechnung' AND s.parameter='".(int)$id."'
+        AND v.version=(SELECT MAX(v2.version) FROM datei_version v2 WHERE v2.datei=d.id)
+        AND LOWER(v.dateiname) LIKE '%.eml' ORDER BY v.datum DESC, d.id DESC");
+    $emlHtml = '<table class="easytable"><thead><tr><th>Datum</th><th>Betreff</th><th>Empf&auml;nger</th><th>Bearbeiter</th><th>Aktionen</th></tr></thead><tbody>';
+    $esc = static function ($value) { return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8'); };
+    $canResend = $this->app->erp->RechteVorhanden('mahnwesen', 'emlresend')
+        && $this->app->erp->RechteVorhanden('mahnwesen', 'list')
+        && $this->app->erp->RechteVorhanden('rechnung', 'edit');
+    $token = '';
+    if ($emlRows && $canResend) {
+      $session = $this->app->Container->get('Session');
+      $token = $session->createCsrfToken('mahnung_eml_'.(int)$id);
+      SessionHandler::commitSession($session);
+    }
+    foreach ($emlRows ?: [] as $emlRow) {
+      try {
+        $mime = MahnungEmlService::load($this->app, (int)$id, (int)$emlRow['id']);
+        $recipient = MahnungEmlService::decodedHeader($mime, 'To');
+      } catch (Throwable $e) {
+        $recipient = 'EML nicht lesbar';
+      }
+      $fileId = (int)$emlRow['id'];
+      $emlHtml .= '<tr><td>'.$esc($emlRow['datum']).'</td><td>'.$esc($emlRow['titel']).'</td><td>'
+        .$esc($recipient).'</td><td>'.$esc($emlRow['ersteller']).'</td><td>'
+        .'<a href="index.php?module=dateien&amp;action=send&amp;id='.$fileId.'">EML herunterladen</a>';
+      if ($canResend) {
+        // Associate controls explicitly with their per-archive POST form.
+        $formId = 'mahnung_eml_'.$fileId;
+        $emlHtml .= '<form id="'.$formId.'" method="post" action="index.php?module=mahnwesen&amp;action=emlresend"></form>'
+          .'<input form="'.$formId.'" type="hidden" name="rechnung_id" value="'.(int)$id.'">'
+          .'<input form="'.$formId.'" type="hidden" name="file_id" value="'.$fileId.'">'
+          .'<input form="'.$formId.'" type="hidden" name="csrf_token" value="'.$esc($token).'">'
+          .'<button form="'.$formId.'" type="submit">erneut senden</button>';
+      }
+      $emlHtml .= '</td></tr>';
+    }
+    $this->app->Tpl->Set('MAHNPROTOKOLL', $emlHtml.'</tbody></table>');
 
 /*
     $query = $this->app->DB->SelectArr("SELECT zeit,bearbeiter,grund FROM rechnung_protokoll WHERE rechnung='$id' ORDER by zeit");
@@ -1973,7 +2016,7 @@ class Rechnung extends GenRechnung
    
     if($schreibschutz=="1" && $this->app->erp->RechteVorhanden('rechnung','schreibschutz'))
     {
-      $this->app->Tpl->Set('MESSAGE',"<div class=\"warning\">Diese Rechnung ist schreibgesch&uuml;tzt und darf daher nicht mehr bearbeitet werden!&nbsp;<input type=\"button\" value=\"Schreibschutz entfernen\" onclick=\"if(!confirm('Soll der Schreibschutz f&uuml;r diese Rechnung wirklich entfernt werden? Die gespeicherte Rechnung wird &uuml;berschrieben!')) return false;else window.location.href='index.php?module=rechnung&action=schreibschutz&id=$id';\"></div>");
+      $this->app->Tpl->Add('MESSAGE',"<div class=\"warning\">Diese Rechnung ist schreibgesch&uuml;tzt und darf daher nicht mehr bearbeitet werden!&nbsp;<input type=\"button\" value=\"Schreibschutz entfernen\" onclick=\"if(!confirm('Soll der Schreibschutz f&uuml;r diese Rechnung wirklich entfernt werden? Die gespeicherte Rechnung wird &uuml;berschrieben!')) return false;else window.location.href='index.php?module=rechnung&action=schreibschutz&id=$id';\"></div>");
     }
 
     if($schreibschutz=='1'){

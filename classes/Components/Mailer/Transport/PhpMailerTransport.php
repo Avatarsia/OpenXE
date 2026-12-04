@@ -19,6 +19,13 @@ final class PhpMailerTransport implements MailerTransportInterface
     /** @var PHPMailer $phpMailer */
     private $phpMailer;
 
+    private $lastMimeMessage = '';
+
+    public function getLastMimeMessage(): string
+    {
+        return $this->lastMimeMessage;
+    }
+
     /** @var string $status */
     private $status;
 
@@ -74,6 +81,7 @@ final class PhpMailerTransport implements MailerTransportInterface
      */
     public function sendEmail(EmailMessage $email):bool
     {
+        $this->lastMimeMessage = '';
         try {
             $this->phpMailer->Subject = $email->getSubject();
             $this->phpMailer->Body = $email->getBody();
@@ -132,6 +140,7 @@ final class PhpMailerTransport implements MailerTransportInterface
             }
             $success = $this->phpMailer->send();
             if ($success === true) {
+                $this->lastMimeMessage = $this->phpMailer->getSentMIMEMessage();
                 $this->status = self::STATUS_SUCCSESS;
             } else {
                 $this->status = self::STATUS_FAILED;
