@@ -294,6 +294,14 @@ final class LexwareOfficeApiClient
             $details = $decoded['details'];
         } elseif (isset($decoded['errors']) && is_array($decoded['errors'])) {
             $details = $decoded['errors'];
+        } elseif (isset($decoded['IssueList']) && is_array($decoded['IssueList'])) {
+            // Lexware-Validierungsfehler (HTTP 406, z. B. POST /vouchers):
+            // {"IssueList":[{"i18nKey":"...","source":"feld","type":"validation_failure"}]}
+            foreach ($decoded['IssueList'] as $issue) {
+                $details[] = is_array($issue)
+                    ? ['field' => $issue['source'] ?? '', 'message' => $issue['i18nKey'] ?? ($issue['type'] ?? '')]
+                    : $issue;
+            }
         }
 
         $count = 0;
