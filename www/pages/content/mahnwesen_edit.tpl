@@ -40,7 +40,9 @@
                                             {|Gebuehr|}:
                                         </td>
                                         <td>
-                                            <input type="number" step="0.01" name="gebuehr" id="gebuehr" value="[GEBUEHR]" size="20">
+                                            <input type="number" step="0.01" id="gebuehr" value="[GEBUEHR]" size="20" disabled="disabled">
+                                            <input type="hidden" name="gebuehr" id="gebuehr_hidden" value="[GEBUEHR]">
+                                            <i>{|Ohne Wirkung, solange das Verzugskosten-Modul aktiv ist|}</i>
                                         </td>
                                     </tr>
                                     <tr>
@@ -57,6 +59,15 @@
                                         </td>
                                         <td>
                                             <input type="checkbox" name="druck" id="druck" [DRUCK] size="20">
+                                        </td>
+                                    </tr>
+                                    <tr>
+                                        <td>
+                                            <label for="verzugskosten">{|Verzugskosten berechnen|}:</label>
+                                        </td>
+                                        <td>
+                                            <input type="checkbox" name="verzugskosten" id="verzugskosten" value="1" [VERZUGSKOSTEN]>
+                                            <i>{|Ab dieser Stufe: B2B 40 EUR Pauschale + Zinsen (Basiszins + 9 Pp.), B2C Zinsen (Basiszins + 5 Pp.)|}</i>
                                         </td>
                                     </tr>
                                 </table>
@@ -139,4 +150,12 @@
     </div>    
     -->
 </div>
+<script type="text/javascript">
+(function() {
+    var hidden = document.getElementById('gebuehr_hidden');
+    if (hidden && hidden.value === '') {
+        hidden.value = '0.00';
+    }
+})();
+</script>
 
