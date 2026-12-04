@@ -105,6 +105,10 @@ final class LexwareOfficeService
             throw new LexwareOfficeException('Die Rechnung enthält keine Positionen.');
         }
 
+        // PDF muss vor dem Voucher existieren: ein nachtraeglicher Upload ist
+        // nicht moeglich (Rechnung gilt danach als uebertragen).
+        $this->ensureArchivedPdf('rechnung', $invoiceId);
+
         $contactId = $this->resolveContact($apiKey, $invoice);
         $payload = $this->mapper->mapVoucherPayload(
             $invoice,
@@ -281,6 +285,58 @@ final class LexwareOfficeService
     }
 
     /**
+     * Stellt sicher, dass zum Beleg eine aktuelle archivierte PDF existiert.
+     *
+     * Archiviert wie die Aktion "Manuell archivieren" (PDFArchivieren mit force
+     * + Schreibschutz), wenn keine PDF-Datei vorhanden ist oder der Beleg als
+     * zu archivieren markiert ist. Bricht ab, bevor ein Voucher angelegt wird,
+     * wenn danach weiterhin keine PDF vorliegt.
+     */
+    private function ensureArchivedPdf(string $tableName, int $tableId): void
+    {
+        $label = $tableName === 'gutschrift' ? 'Gutschrift' : 'Rechnung';
+        $zuArchivieren = (int)$this->db->fetchValue(
+            sprintf('SELECT `zuarchivieren` FROM `%s` WHERE `id` = :id', $tableName),
+            ['id' => $tableId]
+        );
+        if ($zuArchivieren === 0 && $this->resolveArchivedPdfPath($tableName, $tableId) !== null) {
+            return;
+        }
+
+        if ($this->erp === null) {
+            throw new LexwareOfficeException(sprintf(
+                '%s ist nicht archiviert und kann ohne erpAPI nicht automatisch archiviert werden. '
+                .'Uebertragung an Lexware Office abgebrochen.',
+                $label
+            ));
+        }
+
+        $archived = $this->erp->PDFArchivieren($tableName, $tableId, true);
+        if ($archived) {
+            $this->db->perform(
+                sprintf('UPDATE `%s` SET `schreibschutz` = 1 WHERE `id` = :id', $tableName),
+                ['id' => $tableId]
+            );
+        }
+
+        if (!$archived || $this->resolveArchivedPdfPath($tableName, $tableId) === null) {
+            $this->logger->error(
+                'Lexware Office: Automatische Archivierung fehlgeschlagen, Upload abgebrochen',
+                ['table' => $tableName, 'id' => $tableId]
+            );
+            throw new LexwareOfficeException(sprintf(
+                '%s konnte nicht automatisch archiviert werden. Uebertragung an Lexware Office abgebrochen.',
+                $label
+            ));
+        }
+
+        $this->logger->notice(
+            'Lexware Office: Beleg vor Upload automatisch archiviert',
+            ['table' => $tableName, 'id' => $tableId]
+        );
+    }
+
+    /**
      * Sucht den absoluten Pfad zur juengsten, schreibgeschuetzten PDF
      * im pdfarchiv fuer den uebergebenen OpenXE-Beleg.
      *
@@ -433,6 +489,8 @@ final class LexwareOfficeService
         if (empty($positions)) {
             throw new LexwareOfficeException('Die Gutschrift enthält keine Positionen.');
         }
+
+        $this->ensureArchivedPdf('gutschrift', $creditNoteId);
 
         // resolveContact() arbeitet ausschliesslich mit gemeinsamen Feldnamen
         // (adresse, kundennummer, name, email, lookupCustomerNumber,
