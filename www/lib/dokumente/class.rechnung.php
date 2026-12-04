@@ -79,6 +79,19 @@ class RechnungPDF extends BriefpapierCustom {
     }
   }
 
+  /**
+   * Suffix fuer den Archiv-Dateinamen bei abweichendem Titel. Der PDF-Archiv-Tab zeigt den Teil
+   * nach dem letzten "_" als Belegnr; Mahnwesen-Dokumente sollen dort als solche erkennbar sein.
+   */
+  public static function archivSuffix(string $titel): string
+  {
+    if(preg_match('/^\s*(Zahlungserinnerung|Mahnung)/i', $titel, $treffer))
+    {
+      return ucfirst(strtolower($treffer[1]));
+    }
+    return 'INFO';
+  }
+
   public function GetRechnung($id, $titel_abw="",$doppeltmp=0, $_datum = null, $text_abw = '')
   {
 
@@ -715,7 +728,7 @@ class RechnungPDF extends BriefpapierCustom {
     $tmp_name = str_replace('.','',$tmp_name);
 
     if($titel_abw != "")
-      $this->filename = $datum2."_RE".$belegnr."_INFO.pdf";
+      $this->filename = $datum2."_RE".$belegnr."_".self::archivSuffix($titel_abw).".pdf";
     else
       $this->filename = $datum2."_RE".$belegnr.".pdf";
 
