@@ -745,6 +745,10 @@ class Mahnwesen {
           } */
 
           $offen = $this->app->erp->GetSaldoDokument($rechnung_id, 'rechnung');
+          if (empty($offen)) {
+              // fibu_buchungen_alle not (yet) rebuilt for this invoice: fall back to soll - ist like the dunning list
+              $offen = ['betrag' => -round((float)$rechnungarr['rechnung_soll'] - (float)$rechnungarr['ist'], 2), 'waehrung' => $rechnungarr['rechnung_waehrung']];
+          }
           $stichtag = date('Y-m-d');
           $verzugskosten = null;
           $fehler = null;
