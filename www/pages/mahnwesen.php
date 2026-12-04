@@ -6,6 +6,7 @@
 
 use Xentral\Components\Database\Exception\QueryFailureException;
 use Xentral\Components\Http\Session\SessionHandler;
+use Xentral\Modules\Verzugskosten\Service\MahnungEmlService;
 
 class Mahnwesen {
 
@@ -21,6 +22,7 @@ class Mahnwesen {
         $this->app->ActionHandler("edit", "mahnwesen_edit");        
         $this->app->ActionHandler("einstellungen", "mahnwesen_einstellungen");
         $this->app->ActionHandler("delete", "mahnwesen_delete");
+        $this->app->ActionHandler("emlresend", "mahnwesen_emlresend");
         $this->app->DefaultActionHandler("list");
         $this->app->ActionHandlerListen($app);
     }
@@ -309,6 +311,16 @@ class Mahnwesen {
                         }
 
                         $this->MahnungCRM('email',$mahnung['rechnung'], $mahnung['betreff'], $mahnung['body'],$fileid,$Brief->filename);                    
+                        try {
+                            $mime = $this->app->erp->mail_last_mime ?? '';
+                            if ($mime === '') {
+                                throw new RuntimeException('Der Transport liefert keine MIME-Nachricht.');
+                            }
+                            MahnungEmlService::archive($this->app, (int)$rechnung_id, $mime, $mahnung['betreff']);
+                        } catch (Throwable $e) {
+                            $msg .= '<div class="warning">E-Mail versendet, EML nicht archiviert: '
+                                .htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8').'</div>';
+                        }
                         $this->app->erp->RechnungProtokoll($rechnung_id,'Mahnung versendet');
                         $gemailt = true;
                         $mails++;
@@ -449,6 +461,52 @@ class Mahnwesen {
         $this->app->YUI->TableSearch('TAB1', 'mahnwesen_list', "show", "", "", basename(__FILE__), __CLASS__);
         $this->app->Tpl->Parse('PAGE', "mahnwesen_list.tpl");
     }    
+
+    public function mahnwesen_emlresend() {
+        $id = (int)$this->app->Secure->GetPOST('rechnung_id');
+        $fileId = (int)$this->app->Secure->GetPOST('file_id');
+        $session = $this->app->Container->get('Session');
+        $sent = false;
+        try {
+            if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || $id <= 0
+                || !$this->app->erp->RechteVorhanden('rechnung', 'edit')
+                || !$this->app->erp->RechteVorhanden('mahnwesen', 'list')
+                || !$this->app->erp->RechteVorhanden('mahnwesen', 'emlresend')) {
+                throw new RuntimeException('Keine Berechtigung fuer diesen Versand.');
+            }
+            if (!$session->isCsrfTokenValid('mahnung_eml_'.$id,
+                $this->app->Secure->GetPOST('csrf_token'), true)) {
+                throw new RuntimeException('Ungueltiges Sicherheitstoken. Bitte Rechnung neu laden.');
+            }
+            SessionHandler::commitSession($session);
+            $mime = MahnungEmlService::load($this->app, $id, $fileId);
+            $from = MahnungEmlService::addresses($mime, ['From']);
+            if (count($from) !== 1) {
+                throw new RuntimeException('EML hat keinen eindeutigen Absender.');
+            }
+            $sender = $this->app->DB->real_escape_string($from[0]);
+            $account = $this->app->DB->SelectRow("SELECT * FROM emailbackup WHERE geloescht!=1
+                AND (smtp_frommail='$sender' OR (smtp_frommail='' AND email='$sender')) LIMIT 1");
+            if (!$account) {
+                throw new RuntimeException('Kein SMTP-Konto fuer den EML-Absender.');
+            }
+            $mime = MahnungEmlService::refreshHeaders($mime, date(DATE_RFC2822),
+                '<'.bin2hex(random_bytes(16)).'@'.substr(strrchr($from[0], '@'), 1).'>');
+            MahnungEmlService::sendRaw($mime, $account, [
+                $this->app->erp->Firmendaten('bcc1'), $this->app->erp->Firmendaten('bcc2'),
+                $this->app->erp->Firmendaten('bcc3')]);
+            $sent = true;
+            $subject = MahnungEmlService::decodedHeader($mime, 'Subject');
+            $this->app->erp->RechnungProtokoll($id, 'Mahnung erneut versendet: '.$subject);
+            MahnungEmlService::archive($this->app, $id, $mime, $subject);
+            $message = '<div class="success">Mahnung erneut versendet und archiviert.</div>';
+        } catch (Throwable $e) {
+            $message = '<div class="error">'.($sent ? 'E-Mail bereits erneut versendet; Nachbearbeitung fehlgeschlagen: ' : '')
+                .htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8').'</div>';
+        }
+        $msg = $this->app->erp->base64_url_encode($message);
+        $this->app->Location->execute('index.php?module=rechnung&action=edit&id='.$id.'&msg='.$msg);
+    }
 
     function mahnwesen_einstellungen() {
         $this->app->erp->MenuEintrag("index.php?module=mahnwesen&action=einstellungen", "&Uuml;bersicht");
