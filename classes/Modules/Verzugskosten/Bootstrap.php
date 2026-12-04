@@ -9,6 +9,7 @@ use Xentral\Modules\Verzugskosten\Service\BasiszinssatzService;
 use Xentral\Modules\Verzugskosten\Service\BundesbankBasiszinsParser;
 use Xentral\Modules\Verzugskosten\install\Migration;
 use Xentral\Modules\Verzugskosten\Service\VerzugskostenLog;
+use Xentral\Modules\Verzugskosten\Service\MahnwesenVerzugskostenService;
 
 final class Bootstrap
 {
@@ -18,12 +19,21 @@ final class Bootstrap
             'VerzugskostenCalculator' => 'onInitVerzugskostenCalculator',
             'BasiszinssatzService' => 'onInitBasiszinssatzService',
             'VerzugskostenLog' => 'onInitVerzugskostenLog',
+            'MahnwesenVerzugskostenService' => 'onInitMahnwesenVerzugskostenService',
         ];
     }
 
     public static function onInitVerzugskostenCalculator(ContainerInterface $container): VerzugskostenCalculator
     {
         return new VerzugskostenCalculator();
+    }
+
+    public static function onInitMahnwesenVerzugskostenService(ContainerInterface $container): MahnwesenVerzugskostenService
+    {
+        $basiszins = $container->get('BasiszinssatzService');
+        $log = $container->get('VerzugskostenLog');
+        return new MahnwesenVerzugskostenService($container->get('VerzugskostenCalculator'),
+            [$basiszins, 'sicherstellenAb'], [$log, 'ersteMahnungVersendet'], [$log, 'schreiben']);
     }
 
     public static function onInitBasiszinssatzService(ContainerInterface $container): BasiszinssatzService

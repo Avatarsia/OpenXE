@@ -233,6 +233,13 @@ class Mahnwesen {
                     if (empty($mahnung)) {
                         continue;
                     }
+                    if (!empty($mahnung['fehler'])) {
+                        $msg .= '<div class="error">Rechnung '.htmlspecialchars($mahnung['rechnung']['belegnr'], ENT_QUOTES, 'UTF-8').': '.htmlspecialchars($mahnung['fehler'], ENT_QUOTES, 'UTF-8').'</div>';
+                        continue;
+                    }
+                    if (isset($mahnung['verzugskosten']) && $mahnung['verzugskosten']->grund === 'waehrung') {
+                        $msg .= '<div class="warning">Rechnung '.htmlspecialchars($mahnung['rechnung']['belegnr'], ENT_QUOTES, 'UTF-8').': keine Verzugskosten (Waehrung '.htmlspecialchars($mahnung['rechnung']['rechnung_waehrung'], ENT_QUOTES, 'UTF-8').')</div>';
+                    }
                     if ($mahnung['mail'] && empty($mahnung['rechnung']['email'])) {
                         $msg .= "<div class=\"error\">Keine E-Mail-Adresse hinterlegt bei Rechnung ".$mahnung['rechnung']['belegnr'].".</div>";                  
                         continue;
@@ -254,16 +261,26 @@ class Mahnwesen {
                     else {
                         $Brief = new RechnungPDF($this->app,$projekt);
                     }
+                    if (isset($mahnung['verzugskosten']) && method_exists($Brief, 'setVerzugskosten')) {
+                        $soll = (float)$mahnung['rechnung']['rechnung_soll'];
+                        $Brief->setVerzugskosten($mahnung['verzugskosten']->toArray() + [
+                            'rechnungsbetrag' => $soll,
+                            'bezahlt' => $soll - $mahnung['verzugskosten']->offen,
+                        ]);
+                    }
                     $Brief->GetRechnung($rechnung_id,$mahnung['betreff'],0,null,$mahnung['body']);
                     $tmpfile = $Brief->displayTMP();
 
                     $fileid = $this->app->erp->CreateDatei($Brief->filename,$mahnung['betreff'],"","",$tmpfile,$this->app->User->GetName());
                     $this->app->erp->AddDateiStichwort($fileid,'mahnung','rechnung',$rechnung_id);            
 
+                    $gedruckt = false;
+                    $gemailt = false;
                     if ($mahnung['druck']) {
                         $this->app->printer->Drucken($drucker,$tmpfile);           
                         $this->MahnungCRM('brief',$mahnung['rechnung'], $mahnung['betreff'], $mahnung['body'],$fileid,$Brief->filename);                    
                         $this->app->erp->RechnungProtokoll($rechnung_id,'Mahnung gedruckt');               
+                        $gedruckt = true;
                         $drucke++;
                     }           
 
@@ -293,10 +310,19 @@ class Mahnwesen {
 
                         $this->MahnungCRM('email',$mahnung['rechnung'], $mahnung['betreff'], $mahnung['body'],$fileid,$Brief->filename);                    
                         $this->app->erp->RechnungProtokoll($rechnung_id,'Mahnung versendet');
+                        $gemailt = true;
                         $mails++;
                     }
 
                     unlink($tmpfile);
+
+                    if (!$gedruckt && !$gemailt) {
+                        continue;
+                    }
+                    if (isset($mahnung['verzugskosten_service'])) {
+                        $mahnung['verzugskosten_service']->nachVersand($mahnung, (int)$fileid,
+                            $this->app->User->GetName(), $gedruckt, $gemailt);
+                    }
 
                     $sql = "UPDATE rechnung set mahnwesen_datum = CURRENT_DATE, versendet_mahnwesen = 1 WHERE id = ".$rechnung_id;
                     $this->app->DB->Update($sql);
@@ -468,6 +494,8 @@ class Mahnwesen {
      */
         
     function mahnwesen_edit() {
+        // Initialize the module migration before reading or writing its stage flag.
+        $verzugskostenService = $this->GetVerzugskostenService();
         $id = $this->app->Secure->GetGET('id');
         
         // Check if other users are editing this id
@@ -530,7 +558,7 @@ class Mahnwesen {
     
         // Load values again from database
     	$dropnbox = "'<img src=./themes/new/images/details_open.png class=details>' AS `open`, CONCAT('<input type=\"checkbox\" name=\"auswahl[]\" value=\"',m.id,'\" />') AS `auswahl`";
-        $result = $this->app->DB->SelectArr("SELECT SQL_CALC_FOUND_ROWS m.id, $dropnbox, m.name, m.tage, m.gebuehr, m.mail, m.druck, m.id FROM mahnwesen m"." WHERE id=$id");
+        $result = $this->app->DB->SelectArr("SELECT SQL_CALC_FOUND_ROWS m.id, $dropnbox, m.name, m.tage, m.gebuehr, m.mail, m.druck, ".($verzugskostenService !== null ? 'm.verzugskosten' : '0 AS verzugskosten').", m.id FROM mahnwesen m"." WHERE id=$id");
 
         foreach ($result[0] as $key => $value) {
             $this->app->Tpl->Set(strtoupper($key), $value);   
@@ -547,6 +575,7 @@ class Mahnwesen {
 
         $this->app->Tpl->Set('MAIL', $result[0]['mail']?'checked':'');
     	$this->app->Tpl->Set('DRUCK', $result[0]['druck']?'checked':'');
+        $this->app->Tpl->Set('VERZUGSKOSTEN', !empty($result[0]['verzugskosten']) ? 'checked' : '');
 
         $this->app->Tpl->Parse('PAGE', "mahnwesen_edit.tpl");
     }
@@ -561,6 +590,9 @@ class Mahnwesen {
     	$input['gebuehr'] = $this->app->Secure->GetPOST('gebuehr');
     	$input['mail'] = $this->app->Secure->GetPOST('mail')?'1':'0';
     	$input['druck'] = $this->app->Secure->GetPOST('druck')?'1':'0';
+        if ($this->GetVerzugskostenService() !== null) {
+            $input['verzugskosten'] = $this->app->Secure->GetPOST('verzugskosten')?'1':'0';
+        }
 	    return $input;
     }
 
@@ -573,8 +605,19 @@ class Mahnwesen {
 	    $this->app->Tpl->Set('GEBUEHR', $input['gebuehr']);
     	$this->app->Tpl->Set('MAIL', $input['mail']);
     	$this->app->Tpl->Set('DRUCK', $input['druck']);
+        $this->app->Tpl->Set('VERZUGSKOSTEN', !empty($input['verzugskosten']) ? 'checked' : '');
     }
 
+
+    private function GetVerzugskostenService(): ?\Xentral\Modules\Verzugskosten\Service\MahnwesenVerzugskostenService {
+        try {
+            $service = $this->app->Container->get('MahnwesenVerzugskostenService');
+            return $service instanceof \Xentral\Modules\Verzugskosten\Service\MahnwesenVerzugskostenService ? $service : null;
+        } catch (\Throwable $ex) {
+            // Optional module unavailable: retain the legacy stage fee and schema.
+            return null;
+        }
+    }
 
     public static function BerechneFristTage(array $stufenTage, int $aktuelleTage, int $ersatzTage): int {
         $naechsteTage = null;
@@ -593,8 +636,17 @@ class Mahnwesen {
     */
     function MahnwesenMessage($rechnung_id) {
 
+        $verzugskostenService = $this->GetVerzugskostenService();
+
         $sql = "SELECT 
                     r.*,
+                    r.datum AS rechnung_datum_roh,
+                    r.versendet_am AS rechnung_versendet_am,
+                    r.zahlungszieltage AS rechnung_zahlungszieltage,
+                    r.typ AS rechnung_typ,
+                    r.waehrung AS rechnung_waehrung,
+                    r.soll AS rechnung_soll,
+                    ".($verzugskostenService !== null ? 'm.verzugskosten' : '0')." AS mahn_verzugskosten,
                     ".$this->app->erp->FormatDate('datum')." datum,
                     ".$this->app->erp->FormatDate('CURRENT_DATE')." heute,
                     IF(r.mahnwesen_datum != '0000-00-00', ".$this->app->erp->FormatDate('r.mahnwesen_datum').", '') mahnwesen_datum_de,
@@ -692,14 +744,37 @@ class Mahnwesen {
             $body = $this->app->erp->Beschriftung("dokument_anschreiben");
           } */
 
-          $betreff = $this->app->erp->GetGeschaeftsBriefBetreff($rechnungarr['mahn_name'],$sprache,$projekt,"rechnung",$rechnung_id);
-          $body = $this->app->erp->GetGeschaeftsBriefText($rechnungarr['mahn_name'],$sprache,$projekt,"rechnung",$rechnung_id);
+          $offen = $this->app->erp->GetSaldoDokument($rechnung_id, 'rechnung');
+          $stichtag = date('Y-m-d');
+          $verzugskosten = null;
+          $fehler = null;
+          if ($verzugskostenService !== null) {
+              $berechnung = $verzugskostenService->vorbereiten([
+                  'id' => (int)$rechnung_id,
+                  'datum' => $rechnungarr['rechnung_datum_roh'],
+                  'versendet_am' => $rechnungarr['rechnung_versendet_am'],
+                  'zahlungszieltage' => $rechnungarr['rechnung_zahlungszieltage'],
+                  'typ' => $rechnungarr['rechnung_typ'],
+                  'waehrung' => $rechnungarr['rechnung_waehrung'],
+                  'offen' => -(float)$offen['betrag'],
+              ], ['verzugskosten' => $rechnungarr['mahn_verzugskosten']], $stichtag);
+              $verzugskosten = $berechnung['verzugskosten'];
+              $fehler = $berechnung['fehler'];
+              if ($fehler !== null) {
+                  return ['rechnung' => $rechnungarr, 'verzugskosten' => null, 'fehler' => $fehler];
+              }
+              $betreff = $verzugskostenService->vorlage($rechnungarr['mahn_name'], $verzugskosten->kundentyp,
+                  fn ($name) => $this->app->erp->GetGeschaeftsBriefBetreff($name,$sprache,$projekt,"rechnung",$rechnung_id));
+              $body = $verzugskostenService->vorlage($rechnungarr['mahn_name'], $verzugskosten->kundentyp,
+                  fn ($name) => $this->app->erp->GetGeschaeftsBriefText($name,$sprache,$projekt,"rechnung",$rechnung_id));
+          } else {
+              $betreff = $this->app->erp->GetGeschaeftsBriefBetreff($rechnungarr['mahn_name'],$sprache,$projekt,"rechnung",$rechnung_id);
+              $body = $this->app->erp->GetGeschaeftsBriefText($rechnungarr['mahn_name'],$sprache,$projekt,"rechnung",$rechnung_id);
+          }
 
             if (empty($betreff) || empty($body)) {
                 throw new QueryFailureException("Geschaeftsbrief-Vorlage nicht gefunden: ''".$rechnungarr['mahn_name']."'");
             }
-
-          $offen = $this->app->erp->GetSaldoDokument($rechnung_id, 'rechnung');
 
           $tage = max(0, (int)$rechnungarr['mahn_tage']);
 
@@ -766,11 +841,20 @@ class Mahnwesen {
             'heute' => $rechnungarr['heute']
         ];
 
+        if ($verzugskosten !== null) {
+            $mapping = array_replace($mapping, $verzugskostenService->platzhalter($verzugskosten, $rechnungarr['rechnung_waehrung']));
+        }
+
         $betreff = $this->app->erp->ParseVars($mapping,$betreff);
         $body = $this->app->erp->ParseVars($mapping,$body);
         $body = $this->app->erp->ParseUserVars('rechnung',$rechnung_id,$body);
 
         return(array(
+                'verzugskosten' => $verzugskosten,
+                'verzugskosten_service' => $verzugskostenService,
+                'fehler' => $fehler,
+                'stichtag' => $stichtag,
+                'frist_sql' => date('Y-m-d', strtotime('+'.$fristTage.' days')),
                 'betreff' => $betreff,
                 'body' => $body,
                 'mahndatum' => $mahnwesen_datum_deutsch,
