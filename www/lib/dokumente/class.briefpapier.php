@@ -4551,7 +4551,7 @@ class Briefpapier extends SuperFPDF {
    * @param string        $waehrung
    * @param callable|null $moneyFormatter
    *
-   * @return array<int, array{label: string, betrag: string, fett: bool, trennlinieVorher: bool}>
+   * @return array<int, array{label: string, sublabel: string, betrag: string, fett: bool, trennlinieVorher: bool}>
    */
   public static function buildVerzugskostenRows(?array $daten, string $waehrung = 'EUR', ?callable $moneyFormatter = null): array
   {
@@ -4588,12 +4588,14 @@ class Briefpapier extends SuperFPDF {
     $rows = [];
     $rows[] = [
       'label'            => 'Rechnungsbetrag',
+      'sublabel'         => '',
       'betrag'           => $formatAmount($rechnungsbetrag),
       'fett'             => false,
       'trennlinieVorher' => false,
     ];
     $rows[] = [
       'label'            => 'bereits bezahlt',
+      'sublabel'         => '',
       'betrag'           => $formatAmount($bezahlt),
       'fett'             => false,
       'trennlinieVorher' => false,
@@ -4603,6 +4605,7 @@ class Briefpapier extends SuperFPDF {
     if($pauschale > 0.0) {
       $rows[] = [
         'label'            => "Pauschale \xC2\xA7 288 Abs. 5 BGB",
+        'sublabel'         => '',
         'betrag'           => $formatAmount($pauschale),
         'fett'             => false,
         'trennlinieVorher' => false,
@@ -4622,7 +4625,8 @@ class Briefpapier extends SuperFPDF {
       $betrag = isset($periode['betrag']) ? (float)$periode['betrag'] : 0.0;
 
       $rows[] = [
-        'label'            => 'Verzugszinsen ' . $zeitraum . ' (' . $satzFormatted . ')',
+        'label'            => 'Verzugszinsen',
+        'sublabel'         => $zeitraum . ' (' . $satzFormatted . ')',
         'betrag'           => $formatAmount($betrag),
         'fett'             => false,
         'trennlinieVorher' => false,
@@ -4631,7 +4635,8 @@ class Briefpapier extends SuperFPDF {
 
     $gesamt = isset($daten['gesamt']) ? (float)$daten['gesamt'] : round($offen + (float)($daten['zinsen'] ?? 0.0) + $pauschale, 2);
     $rows[] = [
-      'label'            => 'Gesamtforderung (nicht umsatzsteuerbar)',
+      'label'            => 'Gesamtforderung',
+      'sublabel'         => '(nicht umsatzsteuerbar)',
       'betrag'           => $formatAmount($gesamt),
       'fett'             => true,
       'trennlinieVorher' => true,
@@ -4684,15 +4689,30 @@ class Briefpapier extends SuperFPDF {
       return;
     }
 
-    $fontSize = $this->getStyleElement('schriftgroesse_gesamt');
-    $amountWidth = 40;
-    $availableLabelWidth = max(30, $differenzWegenAbstand + 30);
-    $labelWidth = min($availableLabelWidth, 90);
-    $blockIndent = $availableLabelWidth - $labelWidth;
+    $fontSizeRaw = (float)$this->getStyleElement('schriftgroesse_gesamt');
+    $effectiveFontSize = $fontSizeRaw > 0.0
+      ? $fontSizeRaw
+      : (isset($this->FontSizePt) && (float)$this->FontSizePt > 0.0 ? (float)$this->FontSizePt : 9.0);
+    $subFontSizeRaw = (float)$this->getStyleElement('schriftgroesse_gesamt_steuer');
+    $subFontSize = ($subFontSizeRaw > 0.0 && $subFontSizeRaw < $effectiveFontSize)
+      ? $subFontSizeRaw
+      : max(6.0, $effectiveFontSize - 1.0);
 
-    $this->Ln(5);
+    // Match the totals block above (left edge = differenzWegenAbstand, total width = 30 + 40 = 70mm)
+    $blockIndent = max(0, $differenzWegenAbstand);
+    $totalWidth = 70;
+    $amountWidth = 25;
+    $labelWidth = $totalWidth - $amountWidth;
 
-    $blockHeight = count($rows) * 5 + 4;
+    $this->Ln(4);
+
+    $blockHeight = 2.0;
+    foreach($rows as $row) {
+      if(!empty($row['trennlinieVorher'])) {
+        $blockHeight += 2.0;
+      }
+      $blockHeight += !empty($row['sublabel']) ? 7.0 : 4.0;
+    }
     if(isset($this->PageBreakTrigger) && method_exists($this, 'AcceptPageBreak') && $this->AcceptPageBreak()) {
       // keep the block above the footer (barcode, page number), which can start above the page break trigger
       $limitY = $this->PageBreakTrigger;
@@ -4706,25 +4726,63 @@ class Briefpapier extends SuperFPDF {
       }
     }
 
+    $hasTextColor = method_exists($this, 'SetTextColor');
+    $hasDrawColor = method_exists($this, 'SetDrawColor');
+
     foreach($rows as $row) {
+      $isBold = !empty($row['fett']);
+      $sublabel = isset($row['sublabel']) ? (string)$row['sublabel'] : '';
+      $hasSublabel = $sublabel !== '';
+
       if(!empty($row['trennlinieVorher'])) {
         $this->Ln(1);
         $lineStartX = $this->GetX() + $blockIndent;
-        $lineEndX = $lineStartX + $labelWidth + $amountWidth;
+        $lineEndX = $lineStartX + $totalWidth;
+        if($hasDrawColor) {
+          $this->SetDrawColor(0, 0, 0);
+        }
         $this->Line($lineStartX, $this->GetY(), $lineEndX, $this->GetY());
         $this->Ln(1);
       }
 
-      $style = !empty($row['fett']) ? 'B' : '';
-      $this->SetFont($this->GetFont(), $style, $fontSize);
+      $style = $isBold ? 'B' : '';
+      $this->SetFont($this->GetFont(), $style, $effectiveFontSize);
       if($blockIndent > 0) {
-        $this->Cell_typed($blockIndent, 5, '', 0);
+        $this->Cell_typed($blockIndent, 4, '', 0);
       }
-      $this->Cell_typed($labelWidth, 5, $row['label'], 0, 0, 'L');
-      $this->Cell_typed($amountWidth, 5, $row['betrag'], 0, 0, 'R');
-      $this->Ln(5);
+      if($hasTextColor) {
+        if($isBold) {
+          $this->SetTextColor(0, 0, 0);
+        } else {
+          $this->SetTextColor(107, 114, 128);
+        }
+      }
+      $this->Cell_typed($labelWidth, 4, $row['label'], 0, 0, 'L');
+      if($hasTextColor) {
+        $this->SetTextColor(0, 0, 0);
+      }
+      $this->Cell_typed($amountWidth, 4, $row['betrag'], 0, 0, 'R');
+      $this->Ln($hasSublabel ? 3.5 : 4.0);
+
+      if($hasSublabel) {
+        $this->SetFont($this->GetFont(), '', $subFontSize);
+        if($hasTextColor) {
+          $this->SetTextColor(107, 114, 128);
+        }
+        if($blockIndent > 0) {
+          $this->Cell_typed($blockIndent, 3, '', 0);
+        }
+        $this->Cell_typed($totalWidth, 3, $sublabel, 0, 0, 'L');
+        $this->Ln($isBold ? 3.0 : 3.5);
+      }
     }
 
-    $this->SetFont($this->GetFont(), '', $fontSize);
+    if($hasTextColor) {
+      $this->SetTextColor(0, 0, 0);
+    }
+    if($hasDrawColor) {
+      $this->SetDrawColor(0, 0, 0);
+    }
+    $this->SetFont($this->GetFont(), '', $effectiveFontSize);
   }
 }
