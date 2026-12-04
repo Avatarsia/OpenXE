@@ -64,8 +64,8 @@ class Mahnwesen {
 
                 $sql = "SELECT SQL_CALC_FOUND_ROWS 
                     r.id,
-                    $dropnbox,                    
-                    r.belegnr, 
+                    $dropnbox,
+                    CONCAT('<a href=\"index.php?module=rechnung&action=edit&id=',r.id,'\">',r.belegnr,'</a>') as belegnr,
                     ".$app->erp->FormatDateShort('r.datum')." as vom,
                     if(r.kundennummer <> '',r.kundennummer,adr.kundennummer),
                     CONCAT(" . $app->erp->MarkerUseredit("r.name", "r.useredittimestamp") . ", if(r.internebezeichnung!='',CONCAT('<br><i style=color:#999>',r.internebezeichnung,'</i>'),'')) as kunde,
