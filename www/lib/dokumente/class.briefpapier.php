@@ -4694,7 +4694,13 @@ class Briefpapier extends SuperFPDF {
 
     $blockHeight = count($rows) * 5 + 4;
     if(isset($this->PageBreakTrigger) && method_exists($this, 'AcceptPageBreak') && $this->AcceptPageBreak()) {
-      if($this->GetY() + $blockHeight > $this->PageBreakTrigger) {
+      // keep the block above the footer (barcode, page number), which can start above the page break trigger
+      $limitY = $this->PageBreakTrigger;
+      $footerTop = isset($this->h) ? $this->h - abs((float)$this->getStyleElement('abstand_seiten_unten')) - 5 : 0;
+      if($footerTop > 0 && $footerTop < $limitY) {
+        $limitY = $footerTop;
+      }
+      if($this->GetY() + $blockHeight > $limitY) {
         $orientation = property_exists($this, 'CurOrientation') ? $this->CurOrientation : '';
         $this->AddPage($orientation);
       }
