@@ -8,7 +8,7 @@ use Xentral\Modules\Verzugskosten\Exception\FehlenderBasiszinssatzException;
 
 final class BasiszinssatzService
 {
-    public const BUNDESBANK_URL = 'https://api.statistiken.bundesbank.de/rest/download/BBIN1/M.DE.BBK.BBKBAS2.EUR.ME?format=bbk_csv&lang=en';
+    public const BUNDESBANK_URL = 'https://api.statistiken.bundesbank.de/rest/data/BBIN1/M.DE.BBK.BBKBAS2.EUR.ME?format=bbk_csv&lang=en';
 
     private \Closure $download;
 
@@ -16,7 +16,7 @@ final class BasiszinssatzService
     {
         $this->download = $download === null ? static function (): string {
             $curl = curl_init(self::BUNDESBANK_URL);
-            curl_setopt_array($curl, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 10, CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_FAILONERROR => true]);
+            curl_setopt_array($curl, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 10, CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_FAILONERROR => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 3]);
             $body = curl_exec($curl);
             if ($body === false) {
                 throw new \RuntimeException('Bundesbank-Abruf fehlgeschlagen: ' . curl_error($curl));
