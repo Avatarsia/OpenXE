@@ -34,6 +34,14 @@ if (!class_exists('PDF_EPS')) {
         {
         }
 
+        public function SetTextColor($r, $g = null, $b = null)
+        {
+        }
+
+        public function SetDrawColor($r, $g = null, $b = null)
+        {
+        }
+
         public function SetY($y, $resetX = true)
         {
             $this->y = (float)$y;
@@ -76,6 +84,10 @@ class VerzugskostenPdfTestStub extends RechnungPDF
     public array $recordedLines = [];
     public string $currentStyle = '';
     public float $currentFontSize = 9.0;
+    /** @var array{int, int, int} */
+    public array $currentTextColor = [0, 0, 0];
+    /** @var array{int, int, int} */
+    public array $currentDrawColor = [0, 0, 0];
 
     public function __construct()
     {
@@ -167,6 +179,24 @@ class VerzugskostenPdfTestStub extends RechnungPDF
         }
     }
 
+    public function SetTextColor($r, $g = null, $b = null)
+    {
+        $this->currentTextColor = [
+            (int)$r,
+            $g === null ? (int)$r : (int)$g,
+            $b === null ? (int)$r : (int)$b,
+        ];
+    }
+
+    public function SetDrawColor($r, $g = null, $b = null)
+    {
+        $this->currentDrawColor = [
+            (int)$r,
+            $g === null ? (int)$r : (int)$g,
+            $b === null ? (int)$r : (int)$b,
+        ];
+    }
+
     public function Cell($w, $h = 0, $txt = '', $border = 0, $ln = 0, $align = '', $fill = 0, $link = '')
     {
         $startX = $this->x;
@@ -179,6 +209,7 @@ class VerzugskostenPdfTestStub extends RechnungPDF
             'align' => (string)$align,
             'style' => $this->currentStyle,
             'size' => $this->currentFontSize,
+            'textColor' => $this->currentTextColor,
         ];
         parent::Cell($w, $h, $txt, $border, $ln, $align, $fill, $link);
     }
@@ -190,6 +221,7 @@ class VerzugskostenPdfTestStub extends RechnungPDF
             'y1' => (float)$y1,
             'x2' => (float)$x2,
             'y2' => (float)$y2,
+            'drawColor' => $this->currentDrawColor,
         ];
     }
 
@@ -260,13 +292,16 @@ try {
     assertSameValue("Pauschale \xC2\xA7 288 Abs. 5 BGB", $rows[2]['label'], 'B2B row 2 label');
     assertSameValue('40,00 EUR', $rows[2]['betrag'], 'B2B row 2 betrag');
 
-    assertSameValue('Verzugszinsen 21.06.-30.06.2026 (11,27 %)', $rows[3]['label'], 'B2B row 3 label');
+    assertSameValue('Verzugszinsen', $rows[3]['label'], 'B2B row 3 label');
+    assertSameValue('21.06.-30.06.2026 (11,27 %)', $rows[3]['sublabel'], 'B2B row 3 sublabel');
     assertSameValue('3,09 EUR', $rows[3]['betrag'], 'B2B row 3 betrag');
 
-    assertSameValue('Verzugszinsen 01.07.-10.07.2026 (10,27 %)', $rows[4]['label'], 'B2B row 4 label');
+    assertSameValue('Verzugszinsen', $rows[4]['label'], 'B2B row 4 label');
+    assertSameValue('01.07.-10.07.2026 (10,27 %)', $rows[4]['sublabel'], 'B2B row 4 sublabel');
     assertSameValue('2,81 EUR', $rows[4]['betrag'], 'B2B row 4 betrag');
 
-    assertSameValue('Gesamtforderung (nicht umsatzsteuerbar)', $rows[5]['label'], 'B2B row 5 label');
+    assertSameValue('Gesamtforderung', $rows[5]['label'], 'B2B row 5 label');
+    assertSameValue('(nicht umsatzsteuerbar)', $rows[5]['sublabel'], 'B2B row 5 sublabel');
     assertSameValue('1.045,90 EUR', $rows[5]['betrag'], 'B2B row 5 betrag');
     assertSameValue(true, $rows[5]['fett'], 'B2B row 5 fett');
     assertSameValue(true, $rows[5]['trennlinieVorher'], 'B2B row 5 trennlinieVorher');
@@ -345,7 +380,8 @@ try {
     foreach ($rowsB2c as $r) {
         assertTrueValue(strpos($r['label'], 'Pauschale') === false, 'B2C must not include Pauschale row');
     }
-    assertSameValue('Verzugszinsen 01.11.-30.11.2026 (6,27 %)', $rowsB2c[2]['label'], 'B2C period label');
+    assertSameValue('Verzugszinsen', $rowsB2c[2]['label'], 'B2C period label');
+    assertSameValue('01.11.-30.11.2026 (6,27 %)', $rowsB2c[2]['sublabel'], 'B2C period sublabel');
     assertSameValue('5,15 EUR', $rowsB2c[2]['betrag'], 'B2C period betrag');
     assertSameValue('1.005,15 EUR', $rowsB2c[3]['betrag'], 'B2C Gesamtforderung');
     ++$passed;
@@ -356,7 +392,7 @@ try {
     assertSameValue([], Briefpapier::buildVerzugskostenRows(['kostenBerechnet' => false, 'grund' => 'waehrung', 'offen' => 1000.0, 'gesamt' => 1000.0], 'CHF'), 'waehrung produces empty rows');
     ++$passed;
 
-    // 5. renderTotals() mit Verzugskosten (B2B): Text, Fett, Trennlinie, 40mm-Ausrichtung
+    // 5. renderTotals() mit Verzugskosten (B2B): Text, Fett, Trennlinie, buendige Ausrichtung am Summenblock
     $pdf = new VerzugskostenPdfTestStub();
     $pdf->setTotals(['totalArticles' => 840.34, 'total' => 1000.0, 'summen' => [19 => 159.66], 'totalTaxV' => 0, 'totalTaxR' => 0]);
     $pdf->setVerzugskosten($b2bDaten);
@@ -367,29 +403,61 @@ try {
     $pdf->renderTotals();
 
     $texts = array_map(static fn(array $c): string => $c['txt'], $pdf->recordedCells);
-    assertTrueValue(in_array('Gesamtforderung (nicht umsatzsteuerbar)', $texts, true), 'renderTotals outputs Gesamtforderung label');
+    assertTrueValue(in_array('Gesamtforderung', $texts, true), 'renderTotals outputs Gesamtforderung label');
+    assertTrueValue(in_array('(nicht umsatzsteuerbar)', $texts, true), 'renderTotals outputs nicht umsatzsteuerbar sublabel');
     assertTrueValue(in_array('1.045,90 EUR', $texts, true), 'renderTotals outputs 1.045,90 EUR');
     assertTrueValue(in_array("Pauschale \xC2\xA7 288 Abs. 5 BGB", $texts, true), 'renderTotals outputs Pauschale label');
 
+    $gesamtsummeLabelCell = null;
     $gesamtsummeAmountCell = null;
+    $rechnungsbetragLabelCell = null;
     $gesamtforderungLabelCell = null;
+    $gesamtforderungSublabelCell = null;
     $gesamtforderungAmountCell = null;
     foreach ($pdf->recordedCells as $cell) {
+        if ($cell['txt'] === 'Gesamtsumme' && $cell['style'] === 'B') {
+            $gesamtsummeLabelCell = $cell;
+        }
         if ($cell['txt'] === '1.000,00 EUR' && $cell['style'] === 'B' && $cell['align'] === 'R') {
             $gesamtsummeAmountCell = $cell;
         }
-        if ($cell['txt'] === 'Gesamtforderung (nicht umsatzsteuerbar)') {
+        if ($cell['txt'] === 'Rechnungsbetrag') {
+            $rechnungsbetragLabelCell = $cell;
+        }
+        if ($cell['txt'] === 'Gesamtforderung') {
             $gesamtforderungLabelCell = $cell;
+        }
+        if ($cell['txt'] === '(nicht umsatzsteuerbar)') {
+            $gesamtforderungSublabelCell = $cell;
         }
         if ($cell['txt'] === '1.045,90 EUR') {
             $gesamtforderungAmountCell = $cell;
         }
     }
+    assertTrueValue($gesamtsummeLabelCell !== null, 'Gesamtsumme label cell found');
     assertTrueValue($gesamtsummeAmountCell !== null, 'Gesamtsumme amount cell found');
+    assertTrueValue($rechnungsbetragLabelCell !== null, 'Rechnungsbetrag label cell found');
     assertTrueValue($gesamtforderungLabelCell !== null && $gesamtforderungLabelCell['style'] === 'B', 'Gesamtforderung label is bold');
+    assertTrueValue($gesamtforderungSublabelCell !== null && $gesamtforderungSublabelCell['style'] === '', 'Gesamtforderung sublabel is regular');
     assertTrueValue($gesamtforderungAmountCell !== null && $gesamtforderungAmountCell['style'] === 'B', 'Gesamtforderung amount is bold');
-    assertSameValue(40.0, $gesamtforderungAmountCell['w'], 'Gesamtforderung amount column width is 40mm');
+    assertSameValue(9.0, $gesamtforderungLabelCell['size'], 'Gesamtforderung label matches totals font size');
+    assertSameValue(8.0, $gesamtforderungSublabelCell['size'], 'Gesamtforderung sublabel matches tax font size');
+    assertSameValue([107, 114, 128], $rechnungsbetragLabelCell['textColor'], 'Detail label uses subtle gray from Briefpapier');
+    assertSameValue([107, 114, 128], $gesamtforderungSublabelCell['textColor'], 'Sublabel uses subtle gray from Briefpapier');
+    assertSameValue([0, 0, 0], $gesamtforderungLabelCell['textColor'], 'Gesamtforderung label is black');
+    assertSameValue([0, 0, 0], $gesamtforderungAmountCell['textColor'], 'Gesamtforderung amount is black');
+    assertSameValue(25.0, $gesamtforderungAmountCell['w'], 'Gesamtforderung amount column width is 25mm');
     assertSameValue('R', $gesamtforderungAmountCell['align'], 'Gesamtforderung amount column is right-aligned');
+    assertSameValue(
+        $gesamtsummeLabelCell['x'],
+        $rechnungsbetragLabelCell['x'],
+        'Detail label left edge aligns with Gesamtsumme'
+    );
+    assertSameValue(
+        $gesamtsummeLabelCell['x'],
+        $gesamtforderungLabelCell['x'],
+        'Gesamtforderung label left edge aligns with Gesamtsumme'
+    );
     assertSameValue(
         $gesamtsummeAmountCell['x'] + $gesamtsummeAmountCell['w'],
         $gesamtforderungAmountCell['x'] + $gesamtforderungAmountCell['w'],
@@ -397,6 +465,9 @@ try {
     );
     // Double line under Gesamtsumme (2 lines) + separator line before Gesamtforderung (1 line) = 3 lines
     assertSameValue(3, count($pdf->recordedLines), 'Separator line drawn before Gesamtforderung');
+    assertSameValue($gesamtsummeLabelCell['x'], $pdf->recordedLines[2]['x1'], 'Separator line starts at label left edge');
+    assertSameValue($gesamtsummeAmountCell['x'] + $gesamtsummeAmountCell['w'], $pdf->recordedLines[2]['x2'], 'Separator line ends at amount right edge');
+    assertSameValue([0, 0, 0], $pdf->recordedLines[2]['drawColor'], 'Separator line is black');
     ++$passed;
 
     // 6. renderTotals() ohne Verzugskosten (null) -> kein Block, unveraendert
@@ -405,7 +476,7 @@ try {
     $pdfOhne->setVerzugskosten(null);
     $pdfOhne->renderTotals();
     $textsOhne = array_map(static fn(array $c): string => $c['txt'], $pdfOhne->recordedCells);
-    assertTrueValue(!in_array('Gesamtforderung (nicht umsatzsteuerbar)', $textsOhne, true), 'No Verzugskosten block when null');
+    assertTrueValue(!in_array('Gesamtforderung', $textsOhne, true), 'No Verzugskosten block when null');
     assertSameValue(2, count($pdfOhne->recordedLines), 'Only standard double line when no Verzugskosten');
     ++$passed;
 
