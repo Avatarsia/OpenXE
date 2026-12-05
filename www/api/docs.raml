@@ -2346,6 +2346,44 @@ documentation:
 #                }
 
 
+/v1/verkaufspreise/{id}/gueltigkeit:
+  uriParameters:
+    id:
+      type: integer
+      minimum: 1
+  put:
+    displayName: Gueltigkeitsende eines Verkaufspreises bearbeiten
+    description: |
+      Permission: `edit_sales_price_validity` (API-Rechtegruppe `articles`).
+      Aendert ausschliesslich `gueltig_bis` der vorhandenen, nicht geloeschten Preis-ID.
+      Keine Neuanlage; Preis, Artikel, Staffel und weitere Preiszeilen bleiben erhalten.
+      JSON muss exakt ein Feld `gueltig_bis` enthalten: echter Kalendertag von
+      `1000-01-01` bis `9999-12-31` (auch vergangene Tage) oder `null` fuer unbefristet.
+      `null` wird als SQL `0000-00-00` gespeichert und so in der Antwort ausgegeben.
+    body:
+      application/json:
+        type: object
+        additionalProperties: false
+        properties:
+          gueltig_bis:
+            type: string | nil
+            required: true
+        example: |
+          {"gueltig_bis":"2026-12-31"}
+    responses:
+      200:
+        description: Gespeichert, auch bei unveraendertem Wert.
+        body:
+          application/json:
+            example: |
+              {"data":{"id":123,"gueltig_bis":"2026-12-31"}}
+      400:
+        description: Ungueltiges JSON, falscher Body, Datum oder Content-Type.
+      401:
+        description: Fehlende Authentifizierung oder benoetigte API-Permission (regulaerer API-Fehler).
+      404:
+        description: Preis-ID fehlt oder ist geloescht.
+
 /v1/artikelkategorien:
   description: Artikelkategorien anlegen, bearbeiten und abrufen
   get:
