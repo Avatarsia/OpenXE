@@ -479,7 +479,10 @@ class Mahnwesen {
                 throw new RuntimeException('Ungueltiges Sicherheitstoken. Bitte Rechnung neu laden.');
             }
             SessionHandler::commitSession($session);
+            // Validate the raw POST value before SQL escaping can hide CR/LF or alter mailbox characters.
+            $recipient = MahnungEmlService::recipientOverride($this->app->Secure->POST['empfaenger_neu'] ?? null);
             $mime = MahnungEmlService::load($this->app, $id, $fileId);
+            $originalTo = MahnungEmlService::addresses($mime, ['To']);
             $from = MahnungEmlService::addresses($mime, ['From']);
             if (count($from) !== 1) {
                 throw new RuntimeException('EML hat keinen eindeutigen Absender.');
@@ -491,15 +494,19 @@ class Mahnwesen {
                 throw new RuntimeException('Kein SMTP-Konto fuer den EML-Absender.');
             }
             $mime = MahnungEmlService::refreshHeaders($mime, date(DATE_RFC2822),
-                '<'.bin2hex(random_bytes(16)).'@'.substr(strrchr($from[0], '@'), 1).'>');
+                '<'.bin2hex(random_bytes(16)).'@'.substr(strrchr($from[0], '@'), 1).'>', $recipient);
             MahnungEmlService::sendRaw($mime, $account, [
                 $this->app->erp->Firmendaten('bcc1'), $this->app->erp->Firmendaten('bcc2'),
-                $this->app->erp->Firmendaten('bcc3')]);
+                $this->app->erp->Firmendaten('bcc3')], null, $recipient);
             $sent = true;
             $subject = MahnungEmlService::decodedHeader($mime, 'Subject');
-            $this->app->erp->RechnungProtokoll($id, 'Mahnung erneut versendet: '.$subject);
+            $protocol = $recipient === null ? 'Mahnung erneut versendet: '.$subject
+                : 'Mahnung erneut versendet an '.$recipient.' (urspruenglich '.implode(', ', $originalTo).'): '.$subject;
+            $this->app->erp->RechnungProtokoll($id, $protocol);
             MahnungEmlService::archive($this->app, $id, $mime, $subject);
-            $message = '<div class="success">Mahnung erneut versendet und archiviert.</div>';
+            $message = $recipient === null ? '<div class="success">Mahnung erneut versendet und archiviert.</div>'
+                : '<div class="success">Mahnung erneut versendet an '.htmlspecialchars($recipient, ENT_QUOTES, 'UTF-8')
+                    .' und archiviert.</div>';
         } catch (Throwable $e) {
             $message = '<div class="error">'.($sent ? 'E-Mail bereits erneut versendet; Nachbearbeitung fehlgeschlagen: ' : '')
                 .htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8').'</div>';

@@ -47,11 +47,31 @@ final class MahnungEmlService
         return array_values($addresses);
     }
 
-    public static function refreshHeaders(string $mime, string $date, string $messageId): string
+    /** Empty input keeps the archived recipients; otherwise accept one bare mailbox only. */
+    public static function recipientOverride($value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+        if (!is_string($value) || preg_match('/[\r\n]/', $value)) {
+            throw new RuntimeException('Bitte genau eine gueltige Empfaengeradresse angeben.');
+        }
+        $value = trim($value);
+        if ($value === '') {
+            return null;
+        }
+        if (strlen($value) > 254 || !PHPMailer::validateAddress($value)) {
+            throw new RuntimeException('Bitte genau eine gueltige Empfaengeradresse angeben.');
+        }
+        return $value;
+    }
+
+    public static function refreshHeaders(string $mime, string $date, string $messageId, ?string $recipient = null): string
     {
         if (preg_match('/[\r\n]/', $date.$messageId) || !preg_match('/^<[^<>\s]+@[^<>\s]+>$/', $messageId)) {
             throw new RuntimeException('Ungueltige Versandheader.');
         }
+        $recipient = self::recipientOverride($recipient);
         [$headers, $separator, $body] = self::split($mime);
         $newline = $separator === "\r\n\r\n" ? "\r\n" : "\n";
         $lines = preg_split('/\r?\n/', $headers);
@@ -59,7 +79,7 @@ final class MahnungEmlService
         $skip = false;
         foreach ($lines as $line) {
             if (!preg_match('/^[ \t]/', $line)) {
-                $skip = (bool)preg_match('/^(Date|Message-ID):/i', $line);
+                $skip = (bool)preg_match($recipient === null ? '/^(Date|Message-ID):/i' : '/^(Date|Message-ID|To|Cc):/i', $line);
             }
             if (!$skip) {
                 $keep[] = $line;
@@ -67,6 +87,9 @@ final class MahnungEmlService
         }
         $keep[] = 'Date: '.$date;
         $keep[] = 'Message-ID: '.$messageId;
+        if ($recipient !== null) {
+            $keep[] = 'To: '.$recipient;
+        }
         return implode($newline, $keep).$separator.$body;
     }
 
@@ -119,10 +142,11 @@ final class MahnungEmlService
     }
 
     /** SMTP transaction deliberately uses the original MIME rather than PHPMailer composition. */
-    public static function sendRaw(string $mime, array $account, array $bcc = [], $smtp = null): void
+    public static function sendRaw(string $mime, array $account, array $bcc = [], $smtp = null, ?string $recipient = null): void
     {
+        $recipient = self::recipientOverride($recipient);
         $from = self::addresses($mime, ['From']);
-        $recipients = self::addresses($mime);
+        $recipients = $recipient === null ? self::addresses($mime) : [$recipient];
         foreach ($bcc as $value) {
             $recipients = array_merge($recipients, self::addresses("To: $value\r\n\r\n", ['To']));
         }
