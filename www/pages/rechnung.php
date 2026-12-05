@@ -205,10 +205,17 @@ class Rechnung extends GenRechnung
   }
 
     function RechnungArchiviereXML($id = null) {
-        if ($id === null) {
+        $redirect = $id === null;
+        if ($redirect) {
             $id = (int)$this->app->Secure->GetGET('id');
-            $redirect = true;
         }
+        $this->app->erp->RechnungArchivieren($id, 'xml');
+        if ($redirect) {
+            $this->app->Location->execute('index.php?module=rechnung&action=edit&id='.$id);
+        }
+    }
+
+    public function RechnungXMLDateiArchivieren(int $id): bool {
         $result = $this->RechnungSmarty(id: $id, json: false, returnvalue: true);
 
         if ($result['success']) {
@@ -224,7 +231,7 @@ class Rechnung extends GenRechnung
             }
 
             if ($existing) {
-               $this->app->erp->AddDateiVersion(
+               return (bool)$this->app->erp->AddDateiVersion(
                     id: $existing_id,
                     ersteller: $this->app->User->GetName(),
                     dateiname: $result['filename'].'.xml',
@@ -233,7 +240,7 @@ class Rechnung extends GenRechnung
                     path: ""
                 );
             } else {
-                $this->app->erp->CreateDateiWithStichwort(
+                return (bool)$this->app->erp->CreateDateiWithStichwort(
                     name: $result['filename'].'.xml',
                     titel: $result['title'],
                     beschreibung: '',
@@ -246,21 +253,18 @@ class Rechnung extends GenRechnung
                     geschuetzt: true
                 );
             }
-        } else {
-            throw new exception("XML Rechnung fehlgeschlagen!");
         }
-        
-        $this->app->DB->Update("UPDATE rechnung SET schreibschutz='1', zuarchivieren = '0' WHERE id='$id'");
-        if ($redirect) {
-            $this->app->Location->execute('index.php?module=rechnung&action=edit&id='.$id);
-        }
+        return false;
     }
       
   function RechnungArchivierePDF()
   {
     $id = (int)$this->app->Secure->GetGET('id');
-    $this->app->erp->PDFArchivieren('rechnung', $id, true);
-    $this->app->DB->Update("UPDATE rechnung SET schreibschutz='1' WHERE id='$id'");
+    if (!$this->app->erp->PDFArchivieren('rechnung', $id, true)) {
+      $msg = $this->app->erp->base64_url_encode('<div class="error">Die Rechnung konnte nicht archiviert werden.</div>');
+      $this->app->Location->execute("index.php?module=rechnung&action=edit&id=$id&msg=$msg");
+      return;
+    }
     $this->app->Location->execute('index.php?module=rechnung&action=edit&id='.$id);
   }
 
@@ -334,7 +338,9 @@ class Rechnung extends GenRechnung
     $id = $this->app->Secure->GetGET('id');
     $this->app->erp->RechnungProtokoll($id,'Rechnung Stornierung rückgängig gemacht');
 
-    $this->app->DB->Update("UPDATE rechnung SET status='freigegeben',zahlungsstatus='offen',schreibschutz=0,bezahlt_am = NULL, mahnwesen_internebemerkung=CONCAT(mahnwesen_internebemerkung,'\r\n','Rechnung Stornierung rückgängig gemacht ".date('d.m.Y')."') WHERE id='$id'");
+    $offen = $this->app->DB->Select('SELECT lager_neubuchung FROM rechnung WHERE id = ' . (int)$id);
+    $schreibschutz = (int)(!$offen && $this->app->erp->RechnungLagerAenderungenGesperrt((int)$id));
+    $this->app->DB->Update("UPDATE rechnung SET status='freigegeben',zahlungsstatus='offen',schreibschutz=$schreibschutz,bezahlt_am = NULL, mahnwesen_internebemerkung=CONCAT(mahnwesen_internebemerkung,'\r\n','Rechnung Stornierung rückgängig gemacht ".date('d.m.Y')."') WHERE id='$id'");
 
     $this->app->Location->execute("index.php?module=rechnung&action=edit&id=$id");
   }
@@ -372,24 +378,66 @@ class Rechnung extends GenRechnung
    * @param int $invoiceId
    */
   public function removeWriteProtection($invoiceId) {
-    if($invoiceId <= 0) {
-      return;
+    if ($invoiceId > 0 && $this->app->erp->RechteVorhanden('rechnung', 'schreibschutz')) {
+      $this->app->erp->RechnungLagerEntsperren((int)$invoiceId);
     }
-    $this->app->DB->Update(
-      sprintf(
-        'UPDATE rechnung SET zuarchivieren=1, schreibschutz = 0 WHERE id=%d',
-        $invoiceId
-      )
-    );
+  }
 
-    $this->app->erp->RechnungProtokoll($invoiceId,'Schreibschutz entfernt');
+  private function RechnungSchreibschutzToken(int $id, ?string $submitted = null): string
+  {
+    if (session_status() !== PHP_SESSION_ACTIVE && !session_start()) {
+      throw new RuntimeException('Die Sitzung konnte nicht geladen werden.');
+    }
+    try {
+      $key = 'rechnung_schreibschutz_' . $id;
+      if ($submitted === null) {
+        return $_SESSION[$key] ??= bin2hex(random_bytes(32));
+      }
+      if ($submitted !== '' && isset($_SESSION[$key]) && hash_equals($_SESSION[$key], $submitted)) {
+        unset($_SESSION[$key]);
+        return $submitted;
+      }
+      return '';
+    } finally {
+      session_write_close();
+    }
+  }
+
+  protected function RechnungSchreibschutzHinweis(int $id, bool $schreibschutz): void
+  {
+    $lagerwarnung = $this->app->erp->RechnungLagerwarnung((int)$id);
+    if ($lagerwarnung !== '') {
+      $meldung = htmlspecialchars($lagerwarnung, ENT_QUOTES, 'UTF-8');
+      $this->app->Tpl->Add('MESSAGE', '<div class="warning">' . $meldung . '</div>');
+    }
+    if ($schreibschutz && $this->app->erp->RechteVorhanden('rechnung','schreibschutz'))
+    {
+      $token = $this->RechnungSchreibschutzToken($id);
+      $hinweis = $this->app->erp->RechnungHatLagerentnahme((int)$id)
+        ? ' Die noch keinem Lieferschein zugeteilten Mengen werden ins Lager zur&uuml;ckgebucht.'
+        : '';
+      $this->app->Tpl->Add('MESSAGE', '<form method="post" action="index.php?module=rechnung&amp;action=schreibschutz&amp;id=' . (int)$id . '">
+        <div class="warning">Diese Rechnung ist schreibgesch&uuml;tzt.
+        <input type="hidden" name="token" value="' . htmlspecialchars($token, ENT_QUOTES, 'UTF-8') . '">
+        <input type="submit" value="Schreibschutz entfernen" onclick="return confirm(\'Schreibschutz entfernen?' . $hinweis . ' Die gespeicherte Rechnung kann danach ge&auml;ndert werden.\')"></div></form>');
+    }
   }
 
   public function RechnungSchreibschutz()
   {
-    $id = $this->app->Secure->GetGET('id');
-    $this->removeWriteProtection($id);
-    $this->app->Location->execute("index.php?module=rechnung&action=edit&id=$id");
+    $id = (int)$this->app->Secure->GetGET('id');
+    $token = (string)$this->app->Secure->GetPOST('token');
+    $url = "index.php?module=rechnung&action=edit&id=$id";
+    if ($this->RechnungSchreibschutzToken($id, $token) !== '') {
+      try {
+        $this->removeWriteProtection($id);
+      } catch (DomainException $e) {
+        $url .= '&msg=' . $this->app->erp->base64_url_encode('<div class="error">' . htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8') . '</div>');
+      }
+    } else {
+      $url .= '&msg=' . $this->app->erp->base64_url_encode('<div class="warning">Bitte laden Sie die Rechnung neu und best&auml;tigen Sie das Entsperren erneut.</div>');
+    }
+    $this->app->Location->execute($url);
   }
 
 
@@ -1289,7 +1337,17 @@ class Rechnung extends GenRechnung
 
       if($belegnr=='')
       {	
-        $this->app->erp->BelegFreigabe('rechnung',$id);
+        try {
+          $this->app->erp->BelegFreigabe('rechnung',$id);
+        } catch (DomainException $e) {
+          if (!empty($intern)) {
+            throw $e;
+          }
+          $meldung = htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8');
+          $msg = $this->app->erp->base64_url_encode('<div class="error">' . $meldung . '</div>');
+          $this->app->Location->execute("index.php?module=rechnung&action=edit&id=$id&msg=$msg");
+          return;
+        }
         $this->rechnung_zahlstatus_berechnen($id);
         if($intern) {
           return 1;
@@ -1322,7 +1380,6 @@ class Rechnung extends GenRechnung
   function RechnungAbschicken()
   {
     $this->RechnungMenu();
-    $this->app->erp->RechnungArchivieren($this->app->Secure->GetGET('id'));
     $this->app->erp->DokumentAbschicken();
   }
 
@@ -2096,10 +2153,7 @@ class Rechnung extends GenRechnung
       $this->app->Tpl->Set('VORKASSE','');
     }
    
-    if($schreibschutz=="1" && $this->app->erp->RechteVorhanden('rechnung','schreibschutz'))
-    {
-      $this->app->Tpl->Set('MESSAGE',"<div class=\"warning\">Diese Rechnung ist schreibgesch&uuml;tzt und darf daher nicht mehr bearbeitet werden!&nbsp;<input type=\"button\" value=\"Schreibschutz entfernen\" onclick=\"if(!confirm('Soll der Schreibschutz f&uuml;r diese Rechnung wirklich entfernt werden? Die gespeicherte Rechnung wird &uuml;berschrieben!')) return false;else window.location.href='index.php?module=rechnung&action=schreibschutz&id=$id';\"></div>");
-    }
+    $this->RechnungSchreibschutzHinweis((int)$id, (bool)$schreibschutz);
 
     if($schreibschutz=='1'){
       $this->app->erp->CommonReadonly();
@@ -2452,6 +2506,7 @@ class Rechnung extends GenRechnung
       $this->app->erp->RechnungNeuberechnen($invoiceId);
     }
     $projekt = $reArr['projekt'];
+    $this->app->erp->RechnungArchivieren($invoiceId);
     $this->app->erp->RechnungProtokoll($invoiceId,'Rechnung geschlossen');
     $this->app->erp->closeInvoice($invoiceId);
     $this->app->DB->Update(
@@ -2469,7 +2524,6 @@ class Rechnung extends GenRechnung
         $invoiceId
       )
     );
-    $this->app->erp->RechnungArchivieren($invoiceId);
     return true;
   }
 
@@ -2603,10 +2657,10 @@ class Rechnung extends GenRechnung
                   $this->app->erp->RechnungNeuberechnen($v);
                 }
                 $projekt = $reArr['projekt'];//$this->app->DB->Select("SELECT projekt FROM rechnung WHERE id='$v' LIMIT 1");
+                $this->app->erp->RechnungArchivieren($v);
                 $this->app->erp->RechnungProtokoll($v,'Rechnung gedruckt');
                 $this->app->DB->Update("UPDATE rechnung SET schreibschutz=1, versendet = 1  WHERE id = '$v' LIMIT 1");
                 $this->app->DB->Update("UPDATE rechnung SET status='versendet' WHERE id = '$v' AND status!='storniert' LIMIT 1");
-                $this->app->erp->RechnungArchivieren($v);
                 if(class_exists('RechnungPDFCustom')) {
                   $Brief = new RechnungPDFCustom($this->app,$projekt);
                 }
