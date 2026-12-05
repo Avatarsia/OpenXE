@@ -44,6 +44,31 @@ rejects(static function () { Eml::refreshHeaders('not mime', 'date', '<new@examp
 rejects(static function () use ($mime) { Eml::refreshHeaders($mime, "date\r\nBcc: attacker@example.org", '<new@example.org>'); }, 'Header-Injection abweisen');
 check(1, substr_count(Eml::refreshHeaders($lf, 'date', '<new@example.org>'), 'Message-ID:'), 'Fehlenden Header ergaenzen');
 
+$withCcFold = str_replace('Cc: c@example.org, A@example.org', "Cc: c@example.org,\r\n\tA@example.org", $mime);
+$redirected = Eml::refreshHeaders($withCcFold, 'new date', '<new@example.org>', ' new@example.org ');
+check('new@example.org', Eml::header($redirected, 'To'), 'Gefaltetes To durch eine Adresse ersetzen');
+check('', Eml::header($redirected, 'Cc'), 'Gefaltetes Cc entfernen');
+check(false, strpos($redirected, 'A@example.org'), 'Cc Folgezeilen entfernen');
+check(false, strpos($redirected, 'b@example.org'), 'To Folgezeilen entfernen');
+check($body, explode("\r\n\r\n", $redirected, 2)[1], 'Empfaengerwechsel erhaelt PDF Body bytegleich');
+check(true, strpos($redirected, "X-Preserved: value\r\n folded") !== false, 'Empfaengerwechsel erhaelt sonstige Header');
+check(Eml::refreshHeaders($mime, 'date', '<new@example.org>'),
+    Eml::refreshHeaders($mime, 'date', '<new@example.org>', ''), 'Leerer Empfaenger behaelt bisherigen Versand');
+check(['new@example.org'], Eml::addresses(Eml::refreshHeaders($lf, 'date', '<new@example.org>', 'new@example.org')),
+    'Fehlendes To bei LF ergaenzen');
+check(null, Eml::recipientOverride(null), 'Fehlender Empfaenger optional');
+check(null, Eml::recipientOverride(''), 'Leerer Empfaenger optional');
+check(null, Eml::recipientOverride('   '), 'Nur Leerzeichen optional');
+check('new@example.org', Eml::recipientOverride(' new@example.org '), 'Empfaenger trimmen');
+foreach (['invalid', 'a@example.org, b@example.org', 'a@example.org; b@example.org',
+    'Name <a@example.org>', "a@example.org\r\nBcc: attacker@example.org", "a@example.org\n",
+    "\ra@example.org", str_repeat('a', 243).'@example.org', ['a@example.org']] as $invalid) {
+    rejects(static function () use ($invalid) { Eml::recipientOverride($invalid); }, 'Ungueltigen Empfaenger abweisen');
+}
+rejects(static function () use ($mime) {
+    Eml::refreshHeaders($mime, 'date', '<new@example.org>', "a@example.org\r\nCc: attacker@example.org");
+}, 'Empfaengerheader vor Injection schuetzen');
+
 class EmlSmtpDouble {
     public $calls = [];
     public $fail = '';
@@ -67,6 +92,20 @@ check([['recipient','a@example.org'], ['recipient','b@example.org'], ['recipient
     array_values(array_filter($smtp->calls, static function ($c) { return $c[0] === 'recipient'; })), 'To Cc Bcc Envelope');
 check(true, in_array(['tls'], $smtp->calls, true), 'STARTTLS aktiv');
 check(['close'], end($smtp->calls), 'Verbindung geschlossen');
+$smtp = new EmlSmtpDouble();
+Eml::sendRaw($new, $account, ['copy@example.org', 'NEW@example.org', 'copy@example.org', ''], $smtp, 'new@example.org');
+check([['recipient','new@example.org'], ['recipient','copy@example.org']],
+    array_values(array_filter($smtp->calls, static function ($c) { return $c[0] === 'recipient'; })),
+    'Abweichender Envelope nur neuer Empfaenger und deduplizierte Firmen Bcc');
+check($new, $smtp->data, 'Expliziter Envelope veraendert MIME nicht');
+$smtp = new EmlSmtpDouble();
+Eml::sendRaw($redirected, $account, ['copy@example.org'], $smtp, 'new@example.org');
+check($redirected, $smtp->data, 'Umadressierte MIME exakt versenden');
+$smtp = new EmlSmtpDouble();
+rejects(static function () use ($new, $account, $smtp) {
+    Eml::sendRaw($new, $account, [], $smtp, 'a@example.org, b@example.org');
+}, 'Ungueltiger Envelope vor SMTP abweisen');
+check([], $smtp->calls, 'Keine SMTP-Verbindung bei ungueltigem Empfaenger');
 foreach (['connect','tls','auth','recipient'] as $fail) {
     $smtp = new EmlSmtpDouble(); $smtp->fail = $fail;
     rejects(static function () use ($new, $account, $smtp) { Eml::sendRaw($new, $account, [], $smtp); }, 'SMTP '.$fail);
