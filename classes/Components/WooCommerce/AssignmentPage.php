@@ -13,8 +13,25 @@ use Xentral\Components\Http\Session\SessionHandler;
 final class AssignmentPage
 {
     private const URL = 'index.php?module=artikel&action=woocommerce';
+    private const EDIT_URL = 'index.php?module=artikel&action=edit&id=';
     private const PAGE_SIZE = 50;
+    // Selectable groups per page; the first is the default.
+    private const PAGE_SIZES = [50, 100, 250, 500, 2000];
     private const EXPORT_INVALIDATION_WARNING = 'Kategorie gespeichert. Die Aktualisierung der Artikel-Export-Hashes steht noch aus.';
+    private const FILTER_FORM = 'wc-assignment-filter';
+    // "Alle Kategorien": internal value and its GET representation.
+    private const ALL_CATEGORIES = -1;
+    private const ALL_PARAM = 'all';
+    private const SEARCH_LENGTH = 100;
+    private const ON_REQUEST_SQL = "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(wc.wert, '$.onRequest')), '')";
+    // Sort keys and their article columns; stock and shop membership are computed (see sortSql()).
+    private const SORTS = ['nr' => 'nummer', 'name' => 'name_de', 'stock' => '', 'shop' => '', 'soldout' => 'ausverkauft'];
+    private const CHOICES = [
+        'f_stock' => ['pos', 'zero', 'none'],
+        'f_shop' => ['1', '0'],
+        'f_soldout' => ['1', '0'],
+        'f_onrequest' => ['1', '0'],
+    ];
     private $db;
     /** @var array<int, bool> */
     private array $projectRights = [];
@@ -51,14 +68,22 @@ final class AssignmentPage
         $store = new ShopCategoryStore($this->db, $shopId);
         $tree = $store->tree();
         $categories = $this->categoryOptions($tree);
-        $category = (int) $secure->GetGET('category');
-        if (!isset($categories[$category])) {
-            $category = 0;
-        }
+        $category = self::viewCategory($secure->GetGET('category'), $categories);
+        $categoryParam = self::categoryParam($category);
         $onlyUnassigned = $secure->GetGET('unassigned') === '1';
-        [$rows, $page, $lastPage] = $this->articles($store, $shopId, $category, $onlyUnassigned, (int) $secure->GetGET('page'));
-        $url = self::URL . '&shop=' . $shopId;
-        $categoryUrl = $url . '&category=' . $category;
+        // Inactive articles are private in the shop; hide them unless explicitly requested.
+        $showInactive = $secure->GetGET('inactive') === '1';
+        // Non-stock articles outside the shop are bought on demand; hide them unless requested.
+        $showNoStock = $secure->GetGET('nostock') === '1';
+        $view = $this->viewState();
+        [$rows, $page, $lastPage] = $this->articles($store, $shopId, $category, $onlyUnassigned, $showInactive, $showNoStock, $view, (int) $secure->GetGET('page'));
+        $shopUrl = self::URL . '&shop=' . $shopId;
+        $inactiveQuery = $showInactive ? '&inactive=1' : '';
+        $noStockQuery = $showNoStock ? '&nostock=1' : '';
+        $filterQuery = $this->viewQuery($view, true);
+        $sortQuery = $this->viewQuery($view, false);
+        $url = $shopUrl . $inactiveQuery . $noStockQuery . $filterQuery . $sortQuery;
+        $categoryUrl = $url . '&category=' . $categoryParam;
         $viewUrl = $categoryUrl . ($onlyUnassigned ? '&unassigned=1' : '');
         $session = $this->app->Container->get('Session');
         $token = $session->createCsrfToken('woocommerce_admin');
@@ -78,13 +103,36 @@ final class AssignmentPage
         $categoryNotice = empty($this->settings($shop)['shopCategoryTree'])
             ? '<p class="info">Der Export des Shop-Kategorienbaums ist in den Shop-Einstellungen deaktiviert.</p>' : '';
 
-        $categoryLabel = $category === 0 ? 'Artikel ohne Kategorie'
-            : 'Artikel in &bdquo;' . AdminView::e(ltrim($categories[$category]['label'])) . '&ldquo;';
+        $categoryLabel = match ($category) {
+            self::ALL_CATEGORIES => 'Alle Artikel',
+            0 => 'Artikel ohne Kategorie',
+            default => 'Artikel in &bdquo;' . AdminView::e(ltrim($categories[$category]['label'])) . '&ldquo;',
+        };
         $treeUrl = $url . ($onlyUnassigned ? '&unassigned=1' : '');
         $errors = $this->categoryErrors($store);
         $filter = '<a class="wc-btn wc-btn-secondary wc-assignment-filter' . ($onlyUnassigned ? ' is-active' : '') . '" href="'
             . AdminView::e($categoryUrl . ($onlyUnassigned ? '' : '&unassigned=1')) . '">'
-            . ($onlyUnassigned ? 'Alle Artikel anzeigen' : 'Nur Artikel anzeigen, die nicht im Shop sind') . '</a>';
+            . ($onlyUnassigned ? 'Alle Artikel anzeigen' : 'Nur Artikel anzeigen, die nicht im Shop sind') . '</a>'
+            . '<a class="wc-btn wc-btn-secondary wc-assignment-filter' . ($showInactive ? ' is-active' : '') . '" href="'
+            . AdminView::e($shopUrl . '&category=' . $categoryParam . ($onlyUnassigned ? '&unassigned=1' : '') . ($showInactive ? '' : '&inactive=1')
+                . $noStockQuery . $filterQuery . $sortQuery) . '">'
+            . ($showInactive ? 'Inaktive Artikel ausblenden' : 'Inaktive Artikel einblenden') . '</a>'
+            . '<a class="wc-btn wc-btn-secondary wc-assignment-filter' . ($showNoStock ? ' is-active' : '') . '" href="'
+            . AdminView::e($shopUrl . '&category=' . $categoryParam . ($onlyUnassigned ? '&unassigned=1' : '') . $inactiveQuery
+                . ($showNoStock ? '' : '&nostock=1') . $filterQuery . $sortQuery) . '">'
+            . ($showNoStock ? 'Artikel ohne Lagerf&uuml;hrung ausblenden' : 'Artikel ohne Lagerf&uuml;hrung einblenden') . '</a>';
+        $listState = [
+            'view' => $view,
+            'shop' => $shopId,
+            'category' => $category,
+            'unassigned' => $onlyUnassigned,
+            'inactive' => $showInactive,
+            'nostock' => $showNoStock,
+            'baseUrl' => $shopUrl . $inactiveQuery . $noStockQuery,
+            'scopeQuery' => '&category=' . $categoryParam . ($onlyUnassigned ? '&unassigned=1' : ''),
+            'filterQuery' => $filterQuery,
+            'sortQuery' => $sortQuery,
+        ];
         $pagination = '';
         if ($lastPage > 1) {
             $pagination = '<nav class="wc-admin-pages" aria-label="Artikelseiten">'
@@ -94,7 +142,7 @@ final class AssignmentPage
                 . '</nav>';
         }
 
-        return '<div class="wc-admin wc-assignment" data-shop="' . $shopId . '" data-category="' . $category . '" data-url="'
+        return '<div class="wc-admin wc-assignment" data-shop="' . $shopId . '" data-category="' . $categoryParam . '" data-url="'
             . AdminView::e($url) . '" data-unassigned="' . (int) $onlyUnassigned . '" data-token="' . AdminView::e($token) . '">'
             . '<div class="wc-assignment-header">' . $shopPicker . '</div>'
             . $categoryNotice . '<p class="error" role="alert" data-wc-assignment-error hidden></p>'
@@ -102,17 +150,19 @@ final class AssignmentPage
             . '<div class="wc-assignment-layout">'
             . '<section class="wc-assignment-sidebar"><h2>Shop-Kategorien</h2>'
             . '<nav class="wc-assignment-tree-nav" aria-label="Shop-Kategorien">'
+            . '<div class="wc-assignment-tree-root">' . $this->treeLink($treeUrl, self::ALL_CATEGORIES, $category, 'Alle Kategorien') . '</div>'
             . '<div class="wc-assignment-tree-root">' . $this->treeLink($treeUrl, 0, $category, 'ohne Kategorie') . '</div>'
             . $this->treeLinks($tree, $treeUrl, $category)
             . '</nav>'
-            . $this->categoryControls($categories, $category) . $errors . '</section>'
+            // Category edits need one selected category; "Alle" only offers creating one.
+            . $this->categoryControls($categories, max(0, $category)) . $errors . '</section>'
             . '<section class="wc-assignment-main">'
             . '<div class="wc-assignment-toolbar"><h2>' . $categoryLabel . '</h2>'
             . '<div class="wc-admin-actions">' . $filter . '</div></div>'
-            . ($category === 0 ? '' : '<form class="wc-admin-search wc-assignment-assign-form" data-command="cat_assign">'
+            . ($category <= 0 ? '' : '<form class="wc-admin-search wc-assignment-assign-form" data-command="cat_assign">'
                 . '<label for="wc-assignment-article">Artikelnr.</label><input id="wc-assignment-article" name="number" placeholder="Artikelnummer eingeben" required>'
                 . '<button type="submit" class="wc-btn wc-btn-primary">+ Artikel zuordnen</button></form>')
-            . $this->articleTable($store, $rows, $category, $categories) . $pagination . '</section></div></div>';
+            . $this->articleTable($store, $rows, $category, $categories, $listState) . $pagination . '</section></div></div>';
     }
 
     private function categoryOptions(array $nodes, int $depth = 0): array
@@ -127,8 +177,23 @@ final class AssignmentPage
 
     private function treeLink(string $url, int $id, int $selected, string $label): string
     {
-        return '<a href="' . AdminView::e($url . '&category=' . $id) . '"'
+        return '<a href="' . AdminView::e($url . '&category=' . self::categoryParam($id)) . '"'
             . ($id === $selected ? ' aria-current="page"' : '') . '>' . AdminView::e($label) . '</a>';
+    }
+
+    /** Without a category parameter all articles are listed; unknown categories fall back to "ohne Kategorie". */
+    private static function viewCategory(mixed $raw, array $categories): int
+    {
+        $raw = is_string($raw) || is_int($raw) ? (string) $raw : '';
+        if ($raw === '' || $raw === self::ALL_PARAM) {
+            return self::ALL_CATEGORIES;
+        }
+        return isset($categories[(int) $raw]) ? (int) $raw : 0;
+    }
+
+    private static function categoryParam(int $category): string
+    {
+        return $category === self::ALL_CATEGORIES ? self::ALL_PARAM : (string) $category;
     }
 
     private function treeLinks(array $nodes, string $url, int $selected): string
@@ -204,7 +269,8 @@ final class AssignmentPage
         return $html;
     }
 
-    private function articles(ShopCategoryStore $store, int $shopId, int $category, bool $onlyUnassigned, int $requestedPage): array
+    private function articles(ShopCategoryStore $store, int $shopId, int $category, bool $onlyUnassigned, bool $showInactive,
+        bool $showNoStock, array $view, int $requestedPage): array
     {
         $projectIds = [];
         foreach ($this->db->fetchAll('SELECT id FROM projekt') as $project) {
@@ -213,40 +279,188 @@ final class AssignmentPage
                 $projectIds[] = $id;
             }
         }
-        $projectFilter = $projectIds === [] ? '' : ' OR a.projekt IN (' . implode(',', $projectIds) . ')';
+        $projectSql = static fn (string $alias): string => '(COALESCE(' . $alias . '.projekt, 0) <= 0'
+            . ($projectIds === [] ? '' : ' OR ' . $alias . '.projekt IN (' . implode(',', $projectIds) . ')') . ')';
         $membership = ShopAssignment::assignedSql('assignment_owner', ':shop');
+        // A variant belongs to the group of its main article if the user can see that one; otherwise it is its own group.
+        $root = '(CASE WHEN a.variante_von > 0 AND main.id IS NOT NULL AND main.geloescht = 0'
+            . ' AND COALESCE(main.variante_von, 0) = 0 AND ' . $projectSql('main') . ' THEN main.id ELSE a.id END)';
         $from = ' FROM artikel AS a' . ShopAssignment::ownerJoinSql()
             . ' LEFT JOIN konfiguration AS wc ON wc.name = CONCAT(:article_prefix, a.id)'
-            . ' WHERE a.geloescht = 0 AND (COALESCE(a.projekt, 0) <= 0' . $projectFilter . ')';
-        $params = ['article_prefix' => $store->articleConfigPrefix()];
+            . ' LEFT JOIN artikel AS main ON main.id = a.variante_von AND a.variante_von > 0'
+            . ' LEFT JOIN artikel AS grp ON grp.id = ' . $root
+            . ' LEFT JOIN konfiguration AS grp_wc ON grp_wc.name = CONCAT(:group_prefix, grp.id)'
+            . ' WHERE a.geloescht = 0 AND ' . $projectSql('a');
+        $params = ['article_prefix' => $store->articleConfigPrefix(), 'group_prefix' => $store->articleConfigPrefix()];
+        if (!$showInactive) {
+            // A variant of an inactive main article is private in the shop as well.
+            $from .= ' AND COALESCE(a.inaktiv, 0) = 0 AND COALESCE(main.inaktiv, 0) = 0';
+        }
+        // Variants follow the shop categories of their main article, the group root.
         if ($category === 0) {
-            $from .= " AND COALESCE(JSON_LENGTH(wc.wert, '$.categories'), 0) = 0";
-        } else {
-            $from .= " AND JSON_CONTAINS(wc.wert, :category_id, '$.categories') = 1";
+            $from .= " AND COALESCE(JSON_LENGTH(grp_wc.wert, '$.categories'), 0) = 0";
+        } elseif ($category !== self::ALL_CATEGORIES) {
+            $from .= " AND JSON_CONTAINS(grp_wc.wert, :category_id, '$.categories') = 1";
             $params['category_id'] = (string) $category;
         }
+        // Row filters: a group is listed when its root or one of its variants matches.
+        $match = [];
         if ($onlyUnassigned) {
-            $from .= ' AND NOT ' . $membership;
+            $match[] = 'NOT ' . $membership;
             $params['shop'] = $shopId;
         }
-        $count = (int) $this->db->fetchValue('SELECT COUNT(*)' . $from, $params);
-        $lastPage = max(1, (int) ceil($count / self::PAGE_SIZE));
+        // The stock filter "kein Lagerartikel" asks for exactly these articles, so it shows them as well.
+        if (!$showNoStock && $view['f_stock'] !== 'none') {
+            $match[] = '(COALESCE(a.lagerartikel, 0) = 1 OR ' . $membership . ')';
+            $params['shop'] = $shopId;
+        }
+        if ($view['q_nr'] !== '') {
+            $match[] = "a.nummer LIKE :q_nr ESCAPE '!'";
+            $params['q_nr'] = self::likePattern($view['q_nr']);
+        }
+        if ($view['q_name'] !== '') {
+            // name_de partly stores umlauts as HTML entities (D&uuml;se); match both spellings.
+            $params['q_name'] = self::likePattern($view['q_name']);
+            $encoded = htmlentities($view['q_name'], ENT_QUOTES | ENT_HTML401, 'UTF-8');
+            if ($encoded !== $view['q_name']) {
+                $match[] = "(a.name_de LIKE :q_name ESCAPE '!' OR a.name_de LIKE :q_name_html ESCAPE '!')";
+                $params['q_name_html'] = self::likePattern($encoded);
+            } else {
+                $match[] = "a.name_de LIKE :q_name ESCAPE '!'";
+            }
+        }
+        if ($view['f_stock'] === 'none') {
+            $match[] = 'COALESCE(a.lagerartikel, 0) <> 1';
+        } elseif ($view['f_stock'] !== '') {
+            $match[] = 'COALESCE(a.lagerartikel, 0) = 1 AND ' . self::stockSql('a') . ($view['f_stock'] === 'pos' ? ' > 0' : ' <= 0');
+        }
+        if ($view['f_shop'] !== '') {
+            $match[] = ($view['f_shop'] === '1' ? '' : 'NOT ') . $membership;
+            $params['shop'] = $shopId;
+        }
+        if ($view['f_soldout'] !== '') {
+            $match[] = 'COALESCE(a.ausverkauft, 0) = ' . ($view['f_soldout'] === '1' ? '1' : '0');
+        }
+        if ($view['f_onrequest'] !== '') {
+            $match[] = self::ON_REQUEST_SQL . ($view['f_onrequest'] === '1' ? " = 'true'" : " <> 'true'");
+        }
+        $matchSql = $match === [] ? '1 = 1' : implode(' AND ', $match);
+
+        // Pagination counts groups: first the root ids of the page, then their rows.
+        $count = (int) $this->db->fetchValue('SELECT COUNT(DISTINCT ' . $root . ')' . $from . ' AND ' . $matchSql, $params);
+        $pageSize = $view['per_page'];
+        $lastPage = max(1, (int) ceil($count / $pageSize));
         $page = max(1, min($lastPage, $requestedPage));
+        $direction = $view['dir'] === 'desc' ? ' DESC' : '';
+        $groupOrder = $view['sort'] === 'nr' ? 'MIN(grp.nummer)' . $direction . ', root_id' . $direction
+            : ($view['sort'] === 'shop' ? 'MAX(' : 'MIN(') . $this->sortSql($view['sort'], 'grp', $membership) . ')' . $direction
+                . ', MIN(grp.nummer), root_id';
+        $rootIds = array_map('intval', array_column($this->db->fetchAll(
+            'SELECT ' . $root . ' AS root_id' . $from . ' AND ' . $matchSql . ' GROUP BY root_id ORDER BY ' . $groupOrder
+            . ' LIMIT ' . $pageSize . ' OFFSET ' . (($page - 1) * $pageSize),
+            $view['sort'] === 'shop' ? $params + ['shop' => $shopId] : $params
+        ), 'root_id'));
+        if ($rootIds === []) {
+            return [[], $page, $lastPage];
+        }
         $inShop = $onlyUnassigned ? '0' : $membership;
         $legacyOnly = $onlyUnassigned ? '0' : '(' . ShopAssignment::legacySql('assignment_owner', ':shop')
             . ' AND NOT ' . ShopAssignment::activeSql('assignment_owner', ':shop') . ')';
+        $rowOrder = $view['sort'] === 'nr' ? 'a.nummer' . $direction . ', a.id' . $direction
+            : $this->sortSql($view['sort'], 'a', $membership) . $direction . ', a.nummer, a.id';
+        // The root is always shown (as context row if it does not match); variants only if they match.
         $rows = $this->db->fetchAll(
-            'SELECT a.id, a.nummer, a.name_de, a.ausverkauft, a.variante, a.variante_von, a.projekt, a.lagerartikel,'
+            'SELECT a.id, a.nummer, a.name_de, a.ausverkauft, a.variante, a.variante_von, a.projekt, a.lagerartikel, a.inaktiv,'
+            . ' main.nummer AS main_nummer, main.name_de AS main_name, main.inaktiv AS main_inaktiv, main.lagerartikel AS main_lagerartikel,'
             . ' a.chargenverwaltung, a.mindesthaltbarkeitsdatum, a.seriennummern, ' . $inShop . ' AS in_shop, '
-            . $legacyOnly . ' AS legacy_only' . $from . ' ORDER BY a.nummer, a.id LIMIT ' . self::PAGE_SIZE . ' OFFSET ' . (($page - 1) * self::PAGE_SIZE),
+            . $legacyOnly . ' AS legacy_only, ' . $root . ' AS root_id, (' . $matchSql . ') AS filter_match' . $from
+            . ' AND ' . $root . ' IN (' . implode(',', $rootIds) . ') AND (a.id = ' . $root . ' OR (' . $matchSql . '))'
+            . ' ORDER BY ' . $rowOrder,
             $params + ['shop' => $shopId]
         );
-        return [$rows, $page, $lastPage];
+        $groups = array_fill_keys($rootIds, []);
+        foreach ($rows as $row) {
+            $rootId = (int) $row['root_id'];
+            if ((int) $row['id'] === $rootId) {
+                array_unshift($groups[$rootId], $row);
+            } else {
+                $groups[$rootId][] = $row;
+            }
+        }
+        $ordered = [];
+        foreach ($groups as $rootId => $members) {
+            foreach ($members as $row) {
+                $isRoot = (int) $row['id'] === $rootId;
+                $row['group_role'] = $isRoot ? (count($members) > 1 ? 'main' : '') : 'variant';
+                $row['context'] = $isRoot && empty($row['filter_match']);
+                $ordered[] = $row;
+            }
+        }
+        return [$ordered, $page, $lastPage];
     }
 
-    private function articleTable(ShopCategoryStore $store, array $rows, int $category, array $categories = []): string
+    // Same stock as StockCorrection::places(): all places except blocked storage.
+    private static function stockSql(string $alias): string
     {
-        if ($rows === []) {
+        return '(SELECT COALESCE(SUM(lpi.menge), 0) FROM lager_platz_inhalt AS lpi'
+            . ' INNER JOIN lager_platz AS lp ON lp.id = lpi.lager_platz AND lp.sperrlager != 1 WHERE lpi.artikel = ' . $alias . '.id)';
+    }
+
+    private function sortSql(string $sort, string $alias, string $membership): string
+    {
+        return match ($sort) {
+            'stock' => self::stockSql($alias),
+            'shop' => $membership,
+            default => $alias . '.' . self::SORTS[$sort],
+        };
+    }
+
+    /** @return array{q_nr:string,q_name:string,f_stock:string,f_shop:string,f_soldout:string,f_onrequest:string,sort:string,dir:string} */
+    private function viewState(): array
+    {
+        // Raw values (no SQL escaping by Secure): they are only bound as parameters or escaped for HTML.
+        $get = function (string $key): string {
+            $value = $this->app->Secure->GetGET($key, '', '', 1);
+            return is_string($value) ? $value : '';
+        };
+        $view = [];
+        foreach (['q_nr', 'q_name'] as $key) {
+            $view[$key] = mb_substr(trim($get($key)), 0, self::SEARCH_LENGTH, 'UTF-8');
+        }
+        foreach (self::CHOICES as $key => $allowed) {
+            $value = $get($key);
+            $view[$key] = in_array($value, $allowed, true) ? $value : '';
+        }
+        $sort = $get('sort');
+        $view['sort'] = isset(self::SORTS[$sort]) ? $sort : 'nr';
+        $view['dir'] = $get('dir') === 'desc' ? 'desc' : 'asc';
+        $perPage = (int) $get('per_page');
+        $view['per_page'] = in_array($perPage, self::PAGE_SIZES, true) ? $perPage : self::PAGE_SIZE;
+        return $view;
+    }
+
+    /** Filters, or with $filters = false the presentation state (sort and page size). */
+    private function viewQuery(array $view, bool $filters): string
+    {
+        $query = $filters
+            ? array_filter(array_intersect_key($view, ['q_nr' => 1, 'q_name' => 1] + self::CHOICES), static fn (string $value): bool => $value !== '')
+            : ($view['sort'] === 'nr' && $view['dir'] === 'asc' ? [] : ['sort' => $view['sort'], 'dir' => $view['dir']]);
+        return ($query === [] ? '' : '&' . http_build_query($query, '', '&', PHP_QUERY_RFC3986)) . ($filters ? '' : self::perPageQuery($view));
+    }
+
+    private static function perPageQuery(array $view): string
+    {
+        return $view['per_page'] === self::PAGE_SIZE ? '' : '&per_page=' . $view['per_page'];
+    }
+
+    private static function likePattern(string $value): string
+    {
+        return '%' . strtr($value, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
+    }
+
+    private function articleTable(ShopCategoryStore $store, array $rows, int $category, array $categories, array $list): string
+    {
+        if ($rows === [] && $list['filterQuery'] === '') {
             return '<p class="info">Keine Artikel in dieser Auswahl.</p>';
         }
         $columns = [
@@ -254,27 +468,38 @@ final class AssignmentPage
             'toggle_soldout' => 'nicht mehr lieferbar',
             'toggle_onrequest' => 'auf Nachfrage lieferbar',
         ];
-        $showAssignSelect = $category === 0 && $categories !== [];
-        $categoryOptionsHtml = '';
-        if ($showAssignSelect) {
-            foreach ($categories as $catId => $node) {
-                $categoryOptionsHtml .= '<option value="' . $catId . '">'
-                    . str_replace('  ', '&nbsp;&nbsp;', AdminView::e($node['label'])) . '</option>';
-            }
+        $sorts = ['toggle_shop' => 'shop', 'toggle_soldout' => 'soldout'];
+        $filters = ['toggle_shop' => 'f_shop', 'toggle_soldout' => 'f_soldout', 'toggle_onrequest' => 'f_onrequest'];
+        // "ohne Kategorie" and "Alle" offer the assign select; a selected category offers removal.
+        $showAssignSelect = $category <= 0 && $categories !== [];
+        $categoryColumn = $category > 0 || $showAssignSelect;
+        $categoryOptions = $this->categoryOptionHtml($categories);
+        $html = $this->filterForm($list) . '<div class="wc-admin-scroll" role="region" aria-label="Shop-Artikel" tabindex="0">'
+            . '<table class="wc-assignment-table"><thead><tr>' . $this->sortHeader('nr', 'Nr.', 'wc-col-number', $list)
+            . $this->sortHeader('name', 'Name', 'wc-col-name', $list) . $this->sortHeader('stock', 'Lagerbestand', 'wc-col-stock', $list);
+        foreach ($columns as $cmd => $label) {
+            $html .= isset($sorts[$cmd]) ? $this->sortHeader($sorts[$cmd], $label, 'wc-col-flag', $list)
+                : '<th scope="col" class="wc-col-flag">' . $label . '</th>';
         }
-        $html = '<div class="wc-admin-scroll" role="region" aria-label="Shop-Artikel" tabindex="0">'
-            . '<table class="wc-assignment-table"><thead><tr><th scope="col" class="wc-col-number">Nr.</th><th scope="col" class="wc-col-name">Name</th>'
-            . '<th scope="col" class="wc-col-stock">Lagerbestand</th>';
-        foreach ($columns as $label) {
-            $html .= '<th scope="col" class="wc-col-flag">' . $label . '</th>';
+        if ($categoryColumn) {
+            $html .= '<th scope="col" class="wc-col-category">' . ($category === 0 ? 'Kategorie zuordnen' : 'Kategorie') . '</th>';
         }
-        if ($category !== 0) {
-            $html .= '<th scope="col" class="wc-col-category">Kategorie</th>';
-        } elseif ($showAssignSelect) {
-            $html .= '<th scope="col" class="wc-col-category">Kategorie zuordnen</th>';
+        $view = $list['view'];
+        $html .= '</tr><tr class="wc-assignment-filter-row">'
+            . '<td class="wc-col-number">' . $this->filterInput('q_nr', 'Nr.', $view) . '</td>'
+            . '<td class="wc-col-name">' . $this->filterInput('q_name', 'Name', $view) . '</td>'
+            . '<td class="wc-col-stock">' . $this->filterSelect('f_stock', 'Lagerbestand',
+                ['pos' => '&gt; 0', 'zero' => '&le; 0', 'none' => 'kein Lagerartikel'], $view) . '</td>';
+        foreach ($columns as $cmd => $label) {
+            $html .= '<td class="wc-col-flag">' . $this->filterSelect($filters[$cmd], $label, ['1' => 'ja', '0' => 'nein'], $view) . '</td>';
         }
-        $html .= '</tr></thead><tbody>';
+        $html .= ($categoryColumn ? '<td class="wc-col-category"></td>' : '') . '</tr></thead><tbody>';
+        if ($rows === []) {
+            $html .= '<tr><td class="wc-assignment-empty" colspan="' . ($categoryColumn ? 7 : 6)
+                . '">Keine Artikel passen zum Filter.</td></tr>';
+        }
         $articleIds = array_map('intval', array_column($rows, 'id'));
+        // Group roots are always on the page, so this batch also holds the categories shown in "Alle".
         $states = $store->articleStates($articleIds);
         $places = (new StockCorrection($this->db, $this->app->erp))->places($articleIds);
         $canBook = $this->canBookStock();
@@ -286,11 +511,17 @@ final class AssignmentPage
                 'toggle_onrequest' => $states[$id]['onRequest'],
             ];
             $number = AdminView::e($row['nummer']);
-            $html .= '<tr data-article="' . $id . '"><th scope="row" class="wc-col-number">' . $number . '</th><td class="wc-col-name">' . AdminView::e($row['name_de']) . '</td>'
+            $editUrl = AdminView::e(self::EDIT_URL . $id);
+            $classes = trim((($row['group_role'] ?? '') !== '' ? 'wc-row-' . $row['group_role'] : '') . (!empty($row['context']) ? ' wc-row-context' : ''));
+            $html .= '<tr data-article="' . $id . '" id="wc-article-' . $id . '"' . ($classes !== '' ? ' class="' . $classes . '"' : '') . '>'
+                . '<th scope="row" class="wc-col-number"><a href="' . $editUrl . '">' . $number . '</a></th>'
+                . '<td class="wc-col-name"><a href="' . $editUrl . '">' . AdminView::e($row['name_de']) . '</a>'
+                . (!empty($row['inaktiv']) ? ' <small class="wc-flag-note">inaktiv</small>' : '')
+                . (!empty($row['context']) ? ' <small class="wc-flag-note">Hauptartikel passt nicht zum Filter (nur Kontext)</small>' : '') . '</td>'
                 . $this->stockCell($row, $places[$id] ?? [], $canBook);
             foreach ($columns as $cmd => $label) {
                 if ($cmd === 'toggle_shop' && ArticleFieldCatalog::isVariant($row)) {
-                    $html .= '<td class="wc-col-flag wc-flag-variant">folgt Hauptartikel</td>';
+                    $html .= '<td class="wc-col-flag wc-flag-variant">' . $this->mainArticleNote($row, $list) . '</td>';
                     continue;
                 }
                 $html .= '<td class="wc-col-flag"><input type="checkbox" data-command="' . $cmd . '" aria-label="' . $label . ' (' . $number . ')"'
@@ -298,16 +529,132 @@ final class AssignmentPage
                     . ($cmd === 'toggle_shop' && !empty($row['legacy_only']) ? ' <small class="wc-flag-note">ueber Artikelstamm zugeordnet</small>' : '')
                     . '</td>';
             }
-            if ($category !== 0) {
-                $html .= '<td class="wc-col-category"><button type="button" class="wc-btn wc-btn-danger wc-btn-sm" data-command="cat_unassign" aria-label="Kategoriezuordnung f&uuml;r '
-                    . $number . ' entfernen">Entfernen</button></td>';
-            } elseif ($showAssignSelect) {
-                $html .= '<td class="wc-col-category"><select class="wc-assignment-category-select" data-command="cat_assign" aria-label="Kategorie f&uuml;r '
-                    . $number . ' zuordnen"><option value="">Kategorie w&auml;hlen &hellip;</option>' . $categoryOptionsHtml . '</select></td>';
+            if ($categoryColumn) {
+                $html .= $this->categoryCell($row, $category, $categories, $categoryOptions, $states[$id]['categories'] ?? []);
             }
             $html .= '</tr>';
         }
         return $html . '</tbody></table></div>';
+    }
+
+    /**
+     * Category cell of one row for the given view; also returned after cat_assign/cat_unassign for an in-place update.
+     * @param array<int,string> $options rendered <option> per category id
+     */
+    private function categoryCell(array $row, int $view, array $categories, array $options, array $assignedIds): string
+    {
+        if (ArticleFieldCatalog::isVariant($row)) {
+            // Variants follow the shop categories of their main article.
+            return '<td class="wc-col-category wc-flag-variant">folgt Hauptartikel</td>';
+        }
+        $number = AdminView::e((string) $row['nummer']);
+        $assigned = [];
+        foreach ($assignedIds as $assignedId) {
+            if (isset($categories[(int) $assignedId])) {
+                $assigned[(int) $assignedId] = AdminView::e($categories[(int) $assignedId]['name']);
+            }
+        }
+        if ($view > 0) {
+            return isset($assigned[$view])
+                ? '<td class="wc-col-category"><button type="button" class="wc-btn wc-btn-danger wc-btn-sm" data-command="cat_unassign" aria-label="Kategoriezuordnung f&uuml;r '
+                    . $number . ' entfernen">Entfernen</button></td>'
+                : '<td class="wc-col-category"><small class="wc-flag-note">aus Kategorie entfernt</small></td>';
+        }
+        // "ohne Kategorie" and "Alle": the assigned names plus a select for (further) categories.
+        $names = $assigned === [] ? '' : '<span class="wc-assignment-category-names">' . implode(', ', $assigned) . '</span>';
+        $more = implode('', array_diff_key($options, $assigned));
+        if ($more === '') {
+            return '<td class="wc-col-category">' . $names . '</td>';
+        }
+        return '<td class="wc-col-category">' . $names . ($names === '' ? '' : ' ')
+            . '<select class="wc-assignment-category-select" data-command="cat_assign" aria-label="' . ($names === '' ? 'Kategorie' : 'Weitere Kategorie')
+            . ' f&uuml;r ' . $number . ' zuordnen"><option value="">' . ($names === '' ? 'Kategorie w&auml;hlen &hellip;' : '+ weitere Kategorie &hellip;')
+            . '</option>' . $more . '</select></td>';
+    }
+
+    /** @return array<int,string> */
+    private function categoryOptionHtml(array $categories): array
+    {
+        $options = [];
+        foreach ($categories as $catId => $node) {
+            $options[$catId] = '<option value="' . $catId . '">' . str_replace('  ', '&nbsp;&nbsp;', AdminView::e($node['label'])) . '</option>';
+        }
+        return $options;
+    }
+
+    private function mainArticleNote(array $row, array $list): string
+    {
+        $mainId = (int) ($row['variante_von'] ?? 0);
+        $mainNumber = (string) ($row['main_nummer'] ?? '');
+        // Only link a main article that heads this group, i.e. one the user can see in this list.
+        if ($mainId <= 0 || $mainNumber === '' || (int) ($row['root_id'] ?? 0) !== $mainId) {
+            return 'folgt Hauptartikel';
+        }
+        // Jump to the main article row in "Alle", filtered by its number.
+        $url = self::URL . '&shop=' . $list['shop']
+            . ($list['inactive'] || !empty($row['main_inaktiv']) ? '&inactive=1' : '')
+            . ($list['nostock'] || (int) ($row['main_lagerartikel'] ?? 1) !== 1 ? '&nostock=1' : '')
+            . '&category=' . self::ALL_PARAM . '&q_nr=' . rawurlencode($mainNumber) . self::perPageQuery($list['view'])
+            . '#wc-article-' . $mainId;
+        return 'folgt Hauptartikel <a href="' . AdminView::e($url) . '" title="' . AdminView::e((string) ($row['main_name'] ?? ''))
+            . '" aria-label="Hauptartikel ' . AdminView::e($mainNumber) . ' in dieser Liste anzeigen">' . AdminView::e($mainNumber) . '</a>';
+    }
+
+    private function sortHeader(string $key, string $label, string $class, array $list): string
+    {
+        $view = $list['view'];
+        $active = $view['sort'] === $key;
+        $ascending = $view['dir'] === 'asc';
+        $href = $list['baseUrl'] . $list['filterQuery'] . $list['scopeQuery'] . '&sort=' . $key . '&dir=' . ($active && $ascending ? 'desc' : 'asc')
+            . self::perPageQuery($view);
+        return '<th scope="col" class="' . $class . '"' . ($active ? ' aria-sort="' . ($ascending ? 'ascending' : 'descending') . '"' : '') . '>'
+            . '<a class="wc-sort" href="' . AdminView::e($href) . '">' . $label
+            . ($active ? ' <span aria-hidden="true">' . ($ascending ? '&#9650;' : '&#9660;') . '</span>' : '') . '</a></th>';
+    }
+
+    private function filterForm(array $list): string
+    {
+        $fields = ['module' => 'artikel', 'action' => 'woocommerce', 'shop' => $list['shop'], 'category' => self::categoryParam($list['category'])];
+        foreach (['unassigned', 'inactive', 'nostock'] as $flag) {
+            if ($list[$flag]) {
+                $fields[$flag] = '1';
+            }
+        }
+        if ($list['view']['sort'] !== 'nr' || $list['view']['dir'] !== 'asc') {
+            $fields['sort'] = $list['view']['sort'];
+            $fields['dir'] = $list['view']['dir'];
+        }
+        $html = '<form id="' . self::FILTER_FORM . '" class="wc-assignment-filter-form" method="get" action="index.php">';
+        foreach ($fields as $name => $value) {
+            $html .= '<input type="hidden" name="' . $name . '" value="' . AdminView::e((string) $value) . '">';
+        }
+        $html .= '<button type="submit" class="wc-btn wc-btn-secondary wc-btn-sm">Filtern</button>';
+        if ($list['filterQuery'] !== '') {
+            $html .= '<a class="wc-btn wc-btn-secondary wc-btn-sm" href="'
+                . AdminView::e($list['baseUrl'] . $list['scopeQuery'] . $list['sortQuery']) . '">Filter zur&uuml;cksetzen</a>';
+        }
+        // The page size travels with the form (no hidden field); a change submits it and starts on page 1.
+        $html .= '<label for="wc-assignment-per-page">Pro Seite</label><select id="wc-assignment-per-page" name="per_page" form="'
+            . self::FILTER_FORM . '" aria-label="Artikelgruppen pro Seite">';
+        foreach (self::PAGE_SIZES as $size) {
+            $html .= '<option value="' . $size . '"' . ($size === $list['view']['per_page'] ? ' selected' : '') . '>' . $size . '</option>';
+        }
+        return $html . '</select></form>';
+    }
+
+    private function filterInput(string $name, string $label, array $view): string
+    {
+        return '<input type="search" name="' . $name . '" form="' . self::FILTER_FORM . '" maxlength="' . self::SEARCH_LENGTH
+            . '" value="' . AdminView::e($view[$name]) . '" placeholder="Suchen" aria-label="Filter ' . $label . '">';
+    }
+
+    private function filterSelect(string $name, string $label, array $options, array $view): string
+    {
+        $html = '<select name="' . $name . '" form="' . self::FILTER_FORM . '" aria-label="Filter ' . $label . '"><option value="">alle</option>';
+        foreach ($options as $value => $text) {
+            $html .= '<option value="' . $value . '"' . ($view[$name] === (string) $value ? ' selected' : '') . '>' . $text . '</option>';
+        }
+        return $html . '</select>';
     }
 
     private function stockCell(array $row, array $places, bool $canBook): string
@@ -499,7 +846,7 @@ final class AssignmentPage
         $number = $post['number'] ?? '';
         if ($cmd === 'cat_assign' && is_string($number) && trim($number) !== '') {
             $matches = $this->db->fetchAll(
-                'SELECT id, projekt FROM artikel WHERE nummer = :number AND geloescht = 0 AND intern_gesperrt != 1 LIMIT 2 FOR UPDATE',
+                'SELECT id, nummer, projekt, variante, variante_von FROM artikel WHERE nummer = :number AND geloescht = 0 AND intern_gesperrt != 1 LIMIT 2 FOR UPDATE',
                 ['number' => trim($number)]
             );
             if (count($matches) !== 1) {
@@ -508,7 +855,7 @@ final class AssignmentPage
             $article = $matches[0];
         } else {
             $article = $this->db->fetchRow(
-                'SELECT id, projekt, variante, shop, shop2, shop3 FROM artikel WHERE id = :article AND geloescht = 0 FOR UPDATE',
+                'SELECT id, nummer, projekt, variante, variante_von, ausverkauft, shop, shop2, shop3 FROM artikel WHERE id = :article AND geloescht = 0 FOR UPDATE',
                 ['article' => $this->integer($post['article'] ?? null, 1)]
             );
         }
@@ -521,8 +868,17 @@ final class AssignmentPage
         if ($cmd === 'toggle_shop' && ArticleFieldCatalog::isVariant($article)) {
             throw new DomainException('Die Shop-Zuordnung der Variante folgt dem Hauptartikel.');
         }
+        if (($cmd === 'cat_assign' || $cmd === 'cat_unassign') && ArticleFieldCatalog::isVariant($article)) {
+            $mainNumber = (int) ($article['variante_von'] ?? 0) > 0 ? $this->db->fetchValue(
+                'SELECT nummer FROM artikel WHERE id = :article',
+                ['article' => (int) $article['variante_von']]
+            ) : false;
+            throw new DomainException('Die Kategorie der Variante folgt dem Hauptartikel'
+                . (is_string($mainNumber) && $mainNumber !== '' ? ' ' . $mainNumber : '') . '.');
+        }
         // Invalidate first so article edits also take assignment locks before the tree lock.
         $store->invalidateArticleExport($id);
+        $result = ['article' => $id];
         switch ($cmd) {
             case 'toggle_shop':
                 $hadLegacyAssignment = ShopAssignment::hasLegacyReference($article, $shopId);
@@ -531,17 +887,30 @@ final class AssignmentPage
             case 'toggle_soldout':
                 $this->db->perform('UPDATE artikel SET ausverkauft = :enabled WHERE id = :article',
                     ['enabled' => $enabled, 'article' => $id]);
+                // "nicht mehr lieferbar" and "auf Nachfrage lieferbar" exclude each other; switching off leaves the other alone.
+                if ($enabled === 1 && $store->isOnRequest($id, true)) {
+                    $store->setOnRequest($id, false);
+                    $result['cleared'] = 'toggle_onrequest';
+                }
                 break;
             case 'toggle_onrequest':
                 $store->setOnRequest($id, (bool) $enabled);
+                if ($enabled === 1 && (int) ($article['ausverkauft'] ?? 0) === 1) {
+                    $this->db->perform('UPDATE artikel SET ausverkauft = :enabled WHERE id = :article', ['enabled' => 0, 'article' => $id]);
+                    $result['cleared'] = 'toggle_soldout';
+                }
                 break;
             default:
                 $category = $this->integer($post['category'] ?? null, 1);
                 $categories = $store->categoriesOf($id);
                 $store->assign($id, $cmd === 'cat_assign' ? [...$categories, $category] : array_diff($categories, [$category]));
+                // Rendered cell for an in-place update of the row in the current view (no page reload).
+                $tree = $this->categoryOptions($store->tree());
+                $result['cell'] = $this->categoryCell($article, self::viewCategory($post['view'] ?? '', $tree), $tree,
+                    $this->categoryOptionHtml($tree), $store->categoriesOf($id));
                 break;
         }
-        return ['article' => $id];
+        return $result;
     }
 
     private function toggleShop(int $shopId, int $articleId, int $enabled, bool $visibilitySync, bool $hadLegacyAssignment): void
