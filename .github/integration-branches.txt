@@ -53,6 +53,8 @@ fix/versandpakete-247
 fix/player-custom-module-support
 # #271 Mahnwesen template placeholders ({FRIST}, {DATUMRECHNUNG}, {MAHNDATUM}, {TAGE})
 mahnfenster
+# Verzugskosten (B2B Pauschale + Zinsen, B2C Zinsen), Basiszins-Historie, EML-Archiv + erneut senden; baut auf mahnfenster auf
+feature/verzugskosten-module
 # PHP 8 compat — 5 Bootstrap onInit*() methods need `static` keyword
 # Supersedes the earlier fix/backup-bootstrap-static (which only fixed BackupTask)
 fix/bootstrap-static-cross-check
