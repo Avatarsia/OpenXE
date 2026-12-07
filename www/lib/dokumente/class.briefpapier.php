@@ -4468,6 +4468,9 @@ class Briefpapier extends SuperFPDF {
         $this->Ln();
     }
 
+    if(isset($this->totals['verzugskosten']) && is_array($this->totals['verzugskosten']) && !empty($this->totals['verzugskosten']['kostenBerechnet'])) {
+      $this->renderVerzugskostenBlock($this->totals['verzugskosten'], (int)$differenz_wegen_abstand);
+    }
 
     $this->SetY($this->GetY()+10);
   }
@@ -4536,5 +4539,250 @@ class Briefpapier extends SuperFPDF {
     $decimals = $decimals !== null ? (int)$decimals : $this->anzahlkomma;
     $currency = $this->waehrung;
     return $this->app->erp->formatMoney($value, $currency,$decimals);
+  }
+
+  /**
+   * Erzeugt die Zeilen fuer den Verzugskosten-Block im Mahnungs-PDF.
+   *
+   * Erwartet das Array-Format von VerzugskostenErgebnis::toArray() sowie optional
+   * 'rechnungsbetrag' (float) und 'bezahlt' (float).
+   *
+   * @param array|null    $daten
+   * @param string        $waehrung
+   * @param callable|null $moneyFormatter
+   *
+   * @return array<int, array{label: string, sublabel: string, betrag: string, fett: bool, trennlinieVorher: bool}>
+   */
+  public static function buildVerzugskostenRows(?array $daten, string $waehrung = 'EUR', ?callable $moneyFormatter = null): array
+  {
+    if($daten === null || empty($daten['kostenBerechnet'])) {
+      return [];
+    }
+
+    $currency = trim($waehrung);
+    $decSeparator = ($currency === 'CHF') ? '.' : ',';
+    $thouSeparator = ($currency === 'CHF') ? '\'' : '.';
+    $formatNumber = $moneyFormatter ?? static function (float $value, int $decimals) use ($decSeparator, $thouSeparator): string {
+      return number_format($value, $decimals, $decSeparator, $thouSeparator);
+    };
+    $formatAmount = static function (float $value) use ($formatNumber, $currency): string {
+      $formatted = (string)$formatNumber(round($value, 2), 2);
+      return $currency !== '' ? ($formatted . ' ' . $currency) : $formatted;
+    };
+
+    $offen = isset($daten['offen']) ? (float)$daten['offen'] : 0.0;
+    if(isset($daten['rechnungsbetrag'])) {
+      $rechnungsbetrag = (float)$daten['rechnungsbetrag'];
+    } elseif(isset($daten['bezahlt'])) {
+      $rechnungsbetrag = $offen + (float)$daten['bezahlt'];
+    } else {
+      $rechnungsbetrag = $offen;
+    }
+
+    if(isset($daten['bezahlt'])) {
+      $bezahlt = (float)$daten['bezahlt'];
+    } else {
+      $bezahlt = max(0.0, round($rechnungsbetrag - $offen, 2));
+    }
+
+    $rows = [];
+    $rows[] = [
+      'label'            => 'Rechnungsbetrag',
+      'sublabel'         => '',
+      'betrag'           => $formatAmount($rechnungsbetrag),
+      'fett'             => false,
+      'trennlinieVorher' => false,
+    ];
+    $rows[] = [
+      'label'            => 'bereits bezahlt',
+      'sublabel'         => '',
+      'betrag'           => $formatAmount($bezahlt),
+      'fett'             => false,
+      'trennlinieVorher' => false,
+    ];
+
+    $pauschale = isset($daten['pauschale']) ? (float)$daten['pauschale'] : 0.0;
+    if($pauschale > 0.0) {
+      $rows[] = [
+        'label'            => "Pauschale \xC2\xA7 288 Abs. 5 BGB",
+        'sublabel'         => '',
+        'betrag'           => $formatAmount($pauschale),
+        'fett'             => false,
+        'trennlinieVorher' => false,
+      ];
+    }
+
+    $perioden = isset($daten['perioden']) && is_array($daten['perioden']) ? $daten['perioden'] : [];
+    foreach($perioden as $periode) {
+      if(!is_array($periode)) {
+        continue;
+      }
+      $von = isset($periode['von']) ? (string)$periode['von'] : '';
+      $bis = isset($periode['bis']) ? (string)$periode['bis'] : '';
+      $zeitraum = self::formatVerzugszeitraum($von, $bis);
+      $satz = isset($periode['satz']) ? (float)$periode['satz'] : 0.0;
+      $satzFormatted = number_format($satz, 2, ',', '.') . ' %';
+      $betrag = isset($periode['betrag']) ? (float)$periode['betrag'] : 0.0;
+
+      $rows[] = [
+        'label'            => 'Verzugszinsen',
+        'sublabel'         => $zeitraum . ' (' . $satzFormatted . ')',
+        'betrag'           => $formatAmount($betrag),
+        'fett'             => false,
+        'trennlinieVorher' => false,
+      ];
+    }
+
+    $gesamt = isset($daten['gesamt']) ? (float)$daten['gesamt'] : round($offen + (float)($daten['zinsen'] ?? 0.0) + $pauschale, 2);
+    $rows[] = [
+      'label'            => 'Gesamtforderung',
+      'sublabel'         => '(nicht umsatzsteuerbar)',
+      'betrag'           => $formatAmount($gesamt),
+      'fett'             => true,
+      'trennlinieVorher' => true,
+    ];
+
+    return $rows;
+  }
+
+  /**
+   * Formatiert einen Zeitraum aus Y-m-d-Strings als TT.MM.-TT.MM.JJJJ
+   * (bei Jahreswechsel als TT.MM.JJJJ-TT.MM.JJJJ).
+   *
+   * @param string $von
+   * @param string $bis
+   *
+   * @return string
+   */
+  protected static function formatVerzugszeitraum(string $von, string $bis): string
+  {
+    $vonDt = \DateTimeImmutable::createFromFormat('!Y-m-d', $von);
+    $bisDt = \DateTimeImmutable::createFromFormat('!Y-m-d', $bis);
+    if($vonDt === false || $bisDt === false) {
+      return trim($von . '-' . $bis, '-');
+    }
+    if($vonDt->format('Y') === $bisDt->format('Y')) {
+      return $vonDt->format('d.m.') . '-' . $bisDt->format('d.m.Y');
+    }
+    return $vonDt->format('d.m.Y') . '-' . $bisDt->format('d.m.Y');
+  }
+
+  /**
+   * Rendert den Verzugskosten-Block unterhalb der Rechnungssumme.
+   *
+   * @param array $daten
+   * @param int   $differenzWegenAbstand
+   *
+   * @return void
+   */
+  protected function renderVerzugskostenBlock(array $daten, int $differenzWegenAbstand): void
+  {
+    $waehrung = !empty($this->waehrung) ? (string)$this->waehrung : 'EUR';
+    $rows = self::buildVerzugskostenRows(
+      $daten,
+      $waehrung,
+      function (float $value, int $decimals): string {
+        return (string)$this->formatMoney($value, $decimals);
+      }
+    );
+    if(empty($rows)) {
+      return;
+    }
+
+    $fontSizeRaw = (float)$this->getStyleElement('schriftgroesse_gesamt');
+    $effectiveFontSize = $fontSizeRaw > 0.0
+      ? $fontSizeRaw
+      : (isset($this->FontSizePt) && (float)$this->FontSizePt > 0.0 ? (float)$this->FontSizePt : 9.0);
+    $subFontSizeRaw = (float)$this->getStyleElement('schriftgroesse_gesamt_steuer');
+    $subFontSize = ($subFontSizeRaw > 0.0 && $subFontSizeRaw < $effectiveFontSize)
+      ? $subFontSizeRaw
+      : max(6.0, $effectiveFontSize - 1.0);
+
+    // Match the totals block above (left edge = differenzWegenAbstand, total width = 30 + 40 = 70mm)
+    $blockIndent = max(0, $differenzWegenAbstand);
+    $totalWidth = 70;
+    $amountWidth = 25;
+    $labelWidth = $totalWidth - $amountWidth;
+
+    $this->Ln(4);
+
+    $blockHeight = 2.0;
+    foreach($rows as $row) {
+      if(!empty($row['trennlinieVorher'])) {
+        $blockHeight += 2.0;
+      }
+      $blockHeight += !empty($row['sublabel']) ? 7.0 : 4.0;
+    }
+    if(isset($this->PageBreakTrigger) && method_exists($this, 'AcceptPageBreak') && $this->AcceptPageBreak()) {
+      // keep the block above the footer (barcode, page number), which can start above the page break trigger
+      $limitY = $this->PageBreakTrigger;
+      $footerTop = isset($this->h) ? $this->h - abs((float)$this->getStyleElement('abstand_seiten_unten')) - 5 : 0;
+      if($footerTop > 0 && $footerTop < $limitY) {
+        $limitY = $footerTop;
+      }
+      if($this->GetY() + $blockHeight > $limitY) {
+        $orientation = property_exists($this, 'CurOrientation') ? $this->CurOrientation : '';
+        $this->AddPage($orientation);
+      }
+    }
+
+    $hasTextColor = method_exists($this, 'SetTextColor');
+    $hasDrawColor = method_exists($this, 'SetDrawColor');
+
+    foreach($rows as $row) {
+      $isBold = !empty($row['fett']);
+      $sublabel = isset($row['sublabel']) ? (string)$row['sublabel'] : '';
+      $hasSublabel = $sublabel !== '';
+
+      if(!empty($row['trennlinieVorher'])) {
+        $this->Ln(1);
+        $lineStartX = $this->GetX() + $blockIndent;
+        $lineEndX = $lineStartX + $totalWidth;
+        if($hasDrawColor) {
+          $this->SetDrawColor(0, 0, 0);
+        }
+        $this->Line($lineStartX, $this->GetY(), $lineEndX, $this->GetY());
+        $this->Ln(1);
+      }
+
+      $style = $isBold ? 'B' : '';
+      $this->SetFont($this->GetFont(), $style, $effectiveFontSize);
+      if($blockIndent > 0) {
+        $this->Cell_typed($blockIndent, 4, '', 0);
+      }
+      if($hasTextColor) {
+        if($isBold) {
+          $this->SetTextColor(0, 0, 0);
+        } else {
+          $this->SetTextColor(107, 114, 128);
+        }
+      }
+      $this->Cell_typed($labelWidth, 4, $row['label'], 0, 0, 'L');
+      if($hasTextColor) {
+        $this->SetTextColor(0, 0, 0);
+      }
+      $this->Cell_typed($amountWidth, 4, $row['betrag'], 0, 0, 'R');
+      $this->Ln($hasSublabel ? 3.5 : 4.0);
+
+      if($hasSublabel) {
+        $this->SetFont($this->GetFont(), '', $subFontSize);
+        if($hasTextColor) {
+          $this->SetTextColor(107, 114, 128);
+        }
+        if($blockIndent > 0) {
+          $this->Cell_typed($blockIndent, 3, '', 0);
+        }
+        $this->Cell_typed($totalWidth, 3, $sublabel, 0, 0, 'L');
+        $this->Ln($isBold ? 3.0 : 3.5);
+      }
+    }
+
+    if($hasTextColor) {
+      $this->SetTextColor(0, 0, 0);
+    }
+    if($hasDrawColor) {
+      $this->SetDrawColor(0, 0, 0);
+    }
+    $this->SetFont($this->GetFont(), '', $effectiveFontSize);
   }
 }
