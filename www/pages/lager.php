@@ -60,8 +60,11 @@ class Lager extends GenLager {
         case 'inventurwert':
             return("if (art.inventurekaktiv,'I','E')");
         break;
-        default:
+        case 'inventurkalkwert':
+            return("if (art.inventurekaktiv,'I',if (art.verwendeberechneterek,'K','E'))");
+        break;
         case 'letzterek':
+        default:
             return("'E'");
         break;
         }
@@ -76,19 +79,18 @@ class Lager extends GenLager {
   {
     switch($typ)
     {
-        case 'letzterek':
-          return "ifnull(ek.preis,0)";
+        case 'kalkulierterek':
+          return "if(ifnull(art.verwendeberechneterek,0) <> 0,art.berechneterek,ek.preis)";
         break;
         case 'inventurwert':
-          return "if(ifnull(art.inventurekaktiv,0) <> 0,art.inventurek,ifnull(ek.preis,0))";
+          return "if(ifnull(art.inventurekaktiv,0) <> 0,art.inventurek,ek.preis)";
         break;
+        case 'inventurkalkwert':
+          return "if(ifnull(art.inventurekaktiv,0) <> 0,art.inventurek,if(ifnull(art.verwendeberechneterek,0) <> 0,art.berechneterek,ek.preis))";
+        break;
+        case 'letzterek':
         default:
-          return "
-            if(ifnull(art.verwendeberechneterek,0) <> 0,art.berechneterek
-              ,
-              ifnull(ek.preis,0)
-            )
-          ";
+          return "ek.preis";
         break;
     }
   }
@@ -321,16 +323,18 @@ class Lager extends GenLager {
 
         // Column 14 is invisible, reason unknown, as a workaround there is one dummy column
 
-        $heading = array('Datum','Artikel-Nr.','Artikel','Artikelkategorie','Lager','Adresse','Lagerplatz','gesp.','Adresse','Menge','Gewicht','Volumen','Preistyp','','EK-Preis','W&auml;hrung','Kurs', 'Gesamt','');
+        $heading = array('Datum','Artikel-Nr.','Artikel','Herstellernummer','Artikelkategorie','Lager','Adresse','Lagerplatz','gesp.','Adresse','Menge','Gewicht','Volumen','Hidden','Preistyp','EK-Preis','W&auml;hrung','Kurs', 'Gesamt','');
         $width = array(  '5%',   '5%',         '20%',    '10%',             '10%', ' 5%',     '5%'        ,'5%',   '1%',     '5%',   '5%',     '1%',     '1%',      '','1%',      '1%',          '1%',   '1%',    '1%');
-        $findcols = array('lw.datum','art.nummer','art.name_de','(select bezeichnung from artikelkategorien where id=(select SUBSTRING_INDEX(SUBSTRING_INDEX(art.typ, \'kat\', 1), \'_\', 1) as type from artikel where id=art.id))', 'lagername','lageradressename', 'lagerplatzname','lagerplatz.sperrlager','lagerplatzadressename','lw.menge',$colgewicht,$colvolumen);
+        $findcols = array('lw.datum','art.nummer','art.name_de','art.herstellernummer','(select bezeichnung from artikelkategorien where id=(select SUBSTRING_INDEX(SUBSTRING_INDEX(art.typ, \'kat\', 1), \'_\', 1) as type from artikel where id=art.id))', 'lagername','lageradressename', 'lagerplatzname','lagerplatz.sperrlager','lagerplatzadressename','lw.menge',$colgewicht,$colvolumen);
+
+        $preisfinal = self::EinzelPreis($preisart);
 
         if ($preiseineuro) {
-            $preisEUR = "((SELECT preisfinal)*if((SELECT waehrungfinal) = 'EUR' OR (SELECT waehrungfinal) = NULL,1,kurs))";
+            $preisEUR = "($preisfinal*if((SELECT waehrungfinal) = 'EUR' OR (SELECT waehrungfinal) = NULL,1,kurs))";
             $gesamtcol = "(".$preisEUR."* lw.menge)";
             $kurs = $app->erp->FormatPreis('kurs',2);
         } else {
-            $gesamtcol = "((SELECT preisfinal)*lw.menge)";
+            $gesamtcol = "($preisfinal*lw.menge)";
             $kurs = 1;
         }
 
@@ -342,8 +346,8 @@ class Lager extends GenLager {
             $gesamtcol = "if (lagerplatz.lagerplatzadresse OR lagerplatz.lageradresse,0,".$gesamtcol.")";
         }
 
+        $findcols[] = 'art.id'; // Hidden
         $findcols[] = self::PreisTypErgebnis($preisart);
-        $findcols[] = 'art.id'; // Dummy
         $findcols[] = self::EinzelPreis($preisart);
         $findcols[] = 'waehrung';
         $findcols[] = 'kurs';
@@ -496,11 +500,21 @@ class Lager extends GenLager {
 
         $lagerplatz_sql = "(SELECT lager_platz.id, lager.bezeichnung lagername, lager_platz.kurzbezeichnung lagerplatzname, lager_platz.adresse lagerplatzadresse, lager_platz.sperrlager, lager.adresse lageradresse from lager INNER JOIN lager_platz on lager_platz.lager = lager.id) lagerplatz";
 
+        $artikellink = array (
+            '<a href="index.php?module=artikel&action=edit&id=',
+            ['sql' => 'art.id'],
+            '">',
+            ['sql' => 'art.nummer'],
+            '</a>'
+        );
+
+
         $sql = "SELECT DISTINCT SQL_CALC_FOUND_ROWS
                             art.id,
                             ".$app->erp->FormatDate('lw.datum')." as datum,
-                            art.nummer,
+                            ".$app->erp->ConcatSQL($artikellink)." AS nummer,
                             art.name_de,
+                            art.herstellernummer,
                             (select bezeichnung from artikelkategorien where id=(select SUBSTRING_INDEX(SUBSTRING_INDEX(art.typ, 'kat', 1), '_', 1) as type from artikel where id=art.id)) as artikelkategorie,
                             lagerplatz.lagername,
                             lageradressename,
@@ -510,9 +524,9 @@ class Lager extends GenLager {
                             ".$app->erp->FormatMenge('lw.menge',2).",
                             ".$app->erp->FormatPreis($colgewicht,2).",
                             ".$app->erp->FormatPreis($colvolumen,2)." as menge,
-                            ".self::PreisTypErgebnis($preisart)." as preisart,
                             '',
-                            ".$app->erp->FormatPreis(self::EinzelPreis($preisart),2)." AS preisfinal,
+                            ".self::PreisTypErgebnis($preisart)." as preisart,
+                            if(isnull(".$preisfinal."),'',".$app->erp->FormatPreis($preisfinal,2).") AS preisfinal,
                             ".self::Waehrung($preisart)." AS waehrungfinal,
                             ".$kurs." AS kurs,
                             ".$app->erp->FormatPreis($gesamtcol,2)." as gesamt,
@@ -1742,6 +1756,11 @@ class Lager extends GenLager {
     $this->app->User->SetParameter('datum', $datum);
 
     $preisart = $this->app->Secure->GetPOST('preisart');
+
+    if (empty($preisart)) {
+        $preisart = "inventurkalkwert";
+    }
+
     $this->app->User->SetParameter('preisart', $preisart);
 
     $sperrlager_nicht_bewerten = $this->app->Secure->GetPOST('sperrlager_nicht_bewerten');
@@ -1765,7 +1784,6 @@ class Lager extends GenLager {
     $this->app->YUI->TableSearch('TAB1', 'lager_wert', 'show','','',basename(__FILE__), __CLASS__);
     $this->app->Tpl->Parse('PAGE','lager_wert.tpl');
   }
-
 
   public function LagerBuchenZwischenlagerDelete()
   {
