@@ -30,6 +30,8 @@ use Xentral\Modules\SystemMailer\Data\EmailBackupAccount;
 use Xentral\Components\Mailer\Data\EmailRecipient;
 use Xentral\Modules\SuperSearch\Scheduler\SuperSearchFullIndexTask;
 
+class RechnungFehlbestandException extends DomainException {}
+
 class erpAPI
 {
   var $verbrauchslagervorhanden = null;
@@ -1891,6 +1893,9 @@ public function NavigationHooks(&$menu)
     switch($typ)
     {
       case "rechnung":
+        if ($this->app->DB->Select('SELECT lager_neubuchung FROM rechnung WHERE id = ' . (int)$id)) {
+          $this->RechnungArchivieren((int)$id, 'pdf');
+        }
         $this->app->erp->BriefpapierHintergrunddisable = $versandart === 'email'?true:!$this->app->erp->BriefpapierHintergrunddisable;
         if(class_exists('RechnungPDFCustom'))
         {
@@ -2170,6 +2175,20 @@ public function NavigationHooks(&$menu)
   // @refactor DocumentPdf Komponente
   public function PDFArchivieren($type,$id, $force = false)
   {
+    if ($type === 'rechnung' && $force) {
+      try {
+        $this->RechnungArchivieren((int)$id, 'pdf');
+        return true;
+      } catch (DomainException $e) {
+        $this->logger->error($e->getMessage());
+        return false;
+      }
+    }
+    return $this->PDFDateienArchivieren($type, $id, $force);
+  }
+
+  private function PDFDateienArchivieren($type, $id, $force)
+  {
     $id = (int)$id;
     if($id <= 0){
       return false;
@@ -2231,15 +2250,23 @@ public function NavigationHooks(&$menu)
   }
 
     // Rechnung special treatment because of XML
-    function RechnungArchivieren($id) {
-        $sql = "SELECT xmlrechnung FROM rechnung WHERE id = '".$id."' LIMIT 1";
-        $xmlrechnung = $this->app->DB->Select($sql);
-        if ($xmlrechnung) {
-            $rechnungsmodul = $this->app->loadModule('rechnung', false);
-            return($rechnungsmodul->RechnungArchiviereXML($id));
-        } else {
-            $this->PDFArchivieren('rechnung',$id,true);
+    public function RechnungArchivieren(int $id, ?string $format = null): void {
+      $db = $this->app->DB;
+      $this->MitBelegLagersperre(fn() => $this->MitBelegLagerTransaktion(function () use ($id, $format, $db) {
+        $rechnung = $db->SelectRow("SELECT xmlrechnung, belegnr FROM rechnung WHERE id = $id FOR UPDATE");
+        if (!$rechnung || in_array((string)$rechnung['belegnr'], ['', '0'], true)) {
+          throw new DomainException('Bitte geben Sie die Rechnung vor dem Archivieren frei.');
         }
+        $xml = $format === 'xml' || ($format === null && $rechnung['xmlrechnung']);
+        $archiviert = $xml
+          ? $this->app->loadModule('rechnung', false)->RechnungXMLDateiArchivieren($id)
+          : $this->PDFDateienArchivieren('rechnung', $id, true);
+        if (!$archiviert) {
+          throw new DomainException('Die Rechnung konnte nicht archiviert werden.');
+        }
+        $this->RechnungLagerErneutBuchenGesperrt($id);
+        $db->Update("UPDATE rechnung SET schreibschutz = 1, zuarchivieren = 0 WHERE id = $id");
+      }));
     }
 
   // @refactor in Location Klasse
@@ -2717,10 +2744,160 @@ function LieferscheinEinlagern($id,$grund="Lieferschein Einlagern", $lpiids = nu
   // @refactor LagerBeleg Modul
   // Returns Array:
   // storageMovements => array('lager_platz', 'artikel', 'menge');
+  private function MitBelegLagersperre(callable $operation)
+  {
+    $db = $this->app->DB;
+    $lock = "SHA2(CONCAT(DATABASE(), ':beleg-lagerentnahme'), 256)";
+    if ((int)$db->Select("SELECT GET_LOCK($lock, 10)") !== 1) {
+      throw new DomainException('Lagerbuchung ist gerade belegt. Bitte erneut versuchen.');
+    }
+    try {
+      return $operation();
+    } finally {
+      $db->Select("SELECT RELEASE_LOCK($lock)");
+    }
+  }
+
+  private function MitBelegLagerTransaktion(callable $operation)
+  {
+    $db = $this->app->DB;
+    $inTransaction = (int)$db->Select('SELECT @@in_transaction') === 1;
+    if (!$inTransaction) {
+      $db->Query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+    }
+    $db->Query($inTransaction ? 'SAVEPOINT beleg_lagerbuchung' : 'START TRANSACTION');
+    try {
+      $result = $operation();
+      $db->Query($inTransaction ? 'RELEASE SAVEPOINT beleg_lagerbuchung' : 'COMMIT');
+      return $result;
+    } catch (Throwable $e) {
+      $db->Query($inTransaction ? 'ROLLBACK TO SAVEPOINT beleg_lagerbuchung' : 'ROLLBACK');
+      throw $e;
+    }
+  }
+
+  public function LieferscheinAusgelagerteMengen(int $lieferschein): array
+  {
+    $positionen = $this->app->DB->SelectArr(
+      "SELECT olp.parameter, SUM(olp.menge) AS menge
+       FROM objekt_lager_platz olp
+       JOIN lieferschein_position p ON p.id = olp.parameter AND p.artikel = olp.artikel
+       WHERE olp.objekt = 'lieferschein' AND p.lieferschein = $lieferschein
+       GROUP BY olp.parameter"
+    );
+    return array_column($positionen ?: [], 'menge', 'parameter');
+  }
+
+  public function LieferscheinRechnungsLagerMengen(int $lieferschein, bool $planen = false): array
+  {
+    if ($planen) {
+      return $this->LieferscheinRechnungsLagerZuteilen($lieferschein, false);
+    }
+
+    $zeilen = $this->app->DB->SelectArr(
+      "SELECT p.id, LEAST(p.menge, SUM(z.menge)) AS menge
+       FROM lieferschein_position p
+       JOIN lager_rechnung_lieferschein z ON z.lieferschein_position = p.id AND z.artikel = p.artikel
+       WHERE p.lieferschein = $lieferschein AND p.menge > 0 GROUP BY p.id, p.menge"
+    );
+    return array_column($zeilen ?: [], 'menge', 'id');
+  }
+
+  private function LieferscheinRechnungsLagerZuteilen(int $lieferschein, bool $buchen): array
+  {
+    $db = $this->app->DB;
+    $verknuepft = "r.id = l.rechnungid OR r.lieferschein = l.id
+         OR (l.auftragid > 0 AND l.auftragid = r.auftragid AND l.adresse = r.adresse)";
+    if ($buchen) {
+      // Wait for a concurrent invoice transaction to commit before reading its stock movements.
+      $db->SelectArr("SELECT r.id FROM lieferschein l JOIN rechnung r ON ($verknuepft)
+        WHERE l.id = $lieferschein ORDER BY r.id FOR UPDATE");
+    }
+    $zugeteilt = $this->LieferscheinRechnungsLagerMengen($lieferschein);
+    $gebucht = $db->SelectArr(
+      "SELECT r.id AS rechnung, m.artikel, SUM(IF(m.eingang = 0, m.menge, -m.menge)) AS menge
+       FROM lieferschein l
+       JOIN rechnung r ON ($verknuepft)
+       JOIN lager_bewegung m ON m.doctype = 'rechnung' AND m.doctypeid = r.id
+       WHERE l.id = $lieferschein AND l.status <> 'storniert' AND EXISTS (
+         SELECT 1 FROM lieferschein_position p WHERE p.lieferschein = l.id AND p.artikel = m.artikel AND p.menge > 0
+       )
+       GROUP BY r.id, m.artikel HAVING menge > 0 ORDER BY r.id"
+    );
+    if (empty($gebucht)) {
+      return $zugeteilt;
+    }
+
+    $rechnungIds = implode(',', array_map('intval', array_unique(array_column($gebucht, 'rechnung'))));
+    $belegt = $db->SelectArr(
+      "SELECT z.rechnung, z.artikel, SUM(z.menge) AS menge
+       FROM lager_rechnung_lieferschein z
+       JOIN lieferschein_position p ON p.id = z.lieferschein_position AND p.artikel = z.artikel
+       JOIN lieferschein l ON l.id = p.lieferschein AND l.status <> 'storniert'
+       WHERE z.rechnung IN ($rechnungIds)
+       GROUP BY z.rechnung, z.artikel"
+    );
+    $verfuegbar = [];
+    foreach ($gebucht as $row) {
+      $verfuegbar[$row['artikel']][$row['rechnung']] = (float)$row['menge'];
+    }
+    foreach ($belegt ?: [] as $row) {
+      if (isset($verfuegbar[$row['artikel']][$row['rechnung']])) {
+        $verfuegbar[$row['artikel']][$row['rechnung']] -= (float)$row['menge'];
+      }
+    }
+
+    $ausgelagert = $this->LieferscheinAusgelagerteMengen($lieferschein);
+    $positionen = $db->SelectArr("SELECT id, artikel, menge, geliefert FROM lieferschein_position
+      WHERE lieferschein = $lieferschein AND menge > 0 ORDER BY sort, id");
+    foreach ($positionen ?: [] as $position) {
+      $pos = (int)$position['id'];
+      $artikel = (int)$position['artikel'];
+      if (!isset($verfuegbar[$artikel])) {
+        continue;
+      }
+      $zugeteilt[$pos] = (float)($zugeteilt[$pos] ?? 0);
+      $geliefert = max((float)$position['geliefert'], (float)($ausgelagert[$pos] ?? 0));
+      $offen = round($position['menge'] - $zugeteilt[$pos] - $geliefert, 4);
+      foreach ($verfuegbar[$artikel] as $rechnung => $rest) {
+        $menge = min($offen, round($rest, 4));
+        if ($menge <= 0) {
+          continue;
+        }
+        if ($buchen) {
+          $db->Query("INSERT INTO lager_rechnung_lieferschein (rechnung, lieferschein_position, artikel, menge)
+            VALUES ($rechnung, $pos, $artikel, $menge)
+            ON DUPLICATE KEY UPDATE menge = menge + VALUES(menge)");
+        }
+        $offen -= $menge;
+        $zugeteilt[$pos] += $menge;
+        $verfuegbar[$artikel][$rechnung] -= $menge;
+      }
+    }
+    return $zugeteilt;
+  }
+
   function LieferscheinAuslagern($lieferschein,$anzeige_lagerplaetze_in_lieferschein=false, $belegtyp = 'lieferschein', $chargenmhdnachprojekt = 0, $forceseriennummerngeliefertsetzen = false,$nurrestmenge = false, $lager_platz_vpe = 0, $lpiid = 0, $simulieren = false, $ziellagerplatz = null,$text = null)
+  {
+    $auslagern = fn() => $this->BelegAuslagern($lieferschein, $anzeige_lagerplaetze_in_lieferschein, $belegtyp, $chargenmhdnachprojekt,
+      $forceseriennummerngeliefertsetzen, $nurrestmenge, $lager_platz_vpe, $lpiid, $simulieren, $ziellagerplatz, $text);
+    if (in_array($belegtyp, ['lieferschein', 'auftrag'], true) && !$simulieren) {
+      return $this->MitBelegLagersperre(fn() => $this->MitBelegLagerTransaktion($auslagern));
+    }
+    return $auslagern();
+  }
+
+  private function BelegAuslagern($lieferschein,$anzeige_lagerplaetze_in_lieferschein=false, $belegtyp = 'lieferschein', $chargenmhdnachprojekt = 0, $forceseriennummerngeliefertsetzen = false,$nurrestmenge = false, $lager_platz_vpe = 0, $lpiid = 0, $simulieren = false, $ziellagerplatz = null,$text = null, array $rechnungMengen = [])
   {
     if($lieferschein <= 0) {
       throw new exception("Kein Beleg angegeben");
+    }
+    if ($belegtyp === 'auftrag' && !$simulieren && $this->app->DB->Select(
+      "SELECT r.id FROM rechnung r JOIN lager_bewegung m ON m.doctype = 'rechnung' AND m.doctypeid = r.id
+       WHERE r.auftragid = " . (int)$lieferschein . " GROUP BY r.id, m.artikel
+       HAVING SUM(IF(m.eingang = 0, m.menge, -m.menge)) > 0 LIMIT 1 FOR UPDATE"
+    )) {
+      throw new DomainException('Rechnung bereits ausgelagert. Offene Mengen direkt per Lieferschein ausbuchen.');
     }
     if(!$anzeige_lagerplaetze_in_lieferschein) {
       $anzeige_lagerplaetze_in_lieferschein = true;
@@ -2739,6 +2916,9 @@ function LieferscheinEinlagern($id,$grund="Lieferschein Einlagern", $lpiids = nu
       )
     );
     $standardlager = $this->GetBelegStandardlager($lieferschein, $belegtyp);
+    $rechnungsMengen = $belegtyp === 'lieferschein' && $ziellagerplatz === null
+      ? $this->LieferscheinRechnungsLagerZuteilen((int)$lieferschein, !$simulieren) : [];
+    $lieferscheinMengen = $rechnungsMengen ? $this->LieferscheinAusgelagerteMengen((int)$lieferschein) : [];
 
     $kommissionskonsignationslager = 0;
     if($belegtyp === 'lieferschein'){
@@ -2751,6 +2931,7 @@ function LieferscheinEinlagern($id,$grund="Lieferschein Einlagern", $lpiids = nu
     $seriennummernerfassen = 0;
     $kommissionierverfahren = '';
     $projekt = 0;
+    $projektlager = 0;
     $belegnr = '';
     if(!empty($belegarr)) {
       $projekt = (int)$belegarr['projekt'];
@@ -2770,6 +2951,7 @@ function LieferscheinEinlagern($id,$grund="Lieferschein Einlagern", $lpiids = nu
           $seriennummernerfassen = 1;
         }
         $kommissionierverfahren = $projektarr['kommissionierverfahren'];
+        $projektlager = $belegtyp === 'rechnung' ? (int)$projektarr['projektlager'] : 0;
       }
       $belegnr = $belegarr['belegnr'];
     }
@@ -2798,6 +2980,12 @@ function LieferscheinEinlagern($id,$grund="Lieferschein Einlagern", $lpiids = nu
       $beschreibung = $artikelarr[$i]['beschreibung'];
       $artikel = $artikelarr[$i]['artikel'];
       $menge = $artikelarr[$i]['menge'];
+      if ($belegtyp === 'rechnung') {
+        $menge = $rechnungMengen[$artikelarr[$i]['id']] ?? 0;
+        if ($menge <= 0) {
+          continue;
+        }
+      }
       if($nurrestmenge && $belegtyp=='produktion')
       {
         $menge = $artikelarr[$i]['menge'] - $artikelarr[$i]['geliefert_menge'];
@@ -2829,6 +3017,10 @@ function LieferscheinEinlagern($id,$grund="Lieferschein Einlagern", $lpiids = nu
         $regal = 0;
         $timeout=0;
         $restmenge = $menge;
+        if (array_key_exists($subid, $rechnungsMengen)) {
+          $bereitsGeliefert = max((float)$artikelarr[$i]['geliefert'], (float)($lieferscheinMengen[$subid] ?? 0));
+          $restmenge = round($menge - $rechnungsMengen[$subid] - $bereitsGeliefert, 4);
+        }
         $lager_string = '';
         $mindesthaltbarkeitsdatum = $articleRow['mindesthaltbarkeitsdatum'];
         $chargenverwaltung = $articleRow['chargenverwaltung'];
@@ -3130,7 +3322,7 @@ function LieferscheinEinlagern($id,$grund="Lieferschein Einlagern", $lpiids = nu
                 $grund = $text;
               }
 
-              $this->LagerAuslagernRegal($artikel,$lager_max[0]['lager_platz'],$menge_auslagern,$projekt,$grund,"",$belegtyp,$lieferschein, $lager_max[0]['lager_platz_vpe'], $lager_max[0]['id']);
+              $this->LagerAuslagernRegal($artikel,$lager_max[0]['lager_platz'],$menge_auslagern,$projekt,$grund,"",$belegtyp,$lieferschein, $lager_max[0]['lager_platz_vpe'] ?? 0, $lager_max[0]['id']);
               $storageLocations[] = $lager_max[0]['lager_platz'];
               if($anzeige_lagerplaetze_in_lieferschein){
                   $this->LagerAuslagernText($artikel, $subid, $lager_max[0]['lager_platz'], $menge_auslagern, $belegtyp);
@@ -3149,6 +3341,9 @@ function LieferscheinEinlagern($id,$grund="Lieferschein Einlagern", $lpiids = nu
 
           }
           $restmenge = round($restmenge - $menge_auslagern, 8);
+        }
+        if ($belegtyp === 'rechnung' && $restmenge > 0) {
+          throw new RechnungFehlbestandException('Lagerbestand reicht nicht aus. Artikel-ID: ' . (int)$artikel);
         }
       }
 
@@ -5696,6 +5891,7 @@ title: 'Abschicken',
 
     function GetBelegStandardlager(int $doctypeid, string $doctype) : int {
         
+        $beleglager = $doctype === 'rechnung' ? '0' : 'b.standardlager';
         $sql = "
             SELECT
                 l.id standardlager_beleg,
@@ -5703,7 +5899,7 @@ title: 'Abschicken',
             FROM
                 $doctype b
             LEFT JOIN
-                lager l ON (l.id = b.standardlager) AND (IFNULL(l.geloescht,0) = 0)
+                lager l ON (l.id = $beleglager) AND (IFNULL(l.geloescht,0) = 0)
             LEFT JOIN
                 projekt p ON p.id = b.projekt
             WHERE
@@ -15608,13 +15804,13 @@ function Gegenkonto($ust_befreit,$ustid='', $doctype = '', $doctypeId = 0)
     }
 
     $rechnungarr = $this->app->DB->SelectRow(
-      "SELECT adresse, email, name,belegnr,projekt,sprache,schreibschutz,zuarchivieren,xmlrechnung
+      "SELECT adresse, email, name,belegnr,projekt,sprache,schreibschutz,zuarchivieren,xmlrechnung,lager_neubuchung
       FROM rechnung WHERE id='$id' LIMIT 1"
     );
     if(empty($rechnungarr)) {
       return;
     }
-    if(!empty($rechnungarr['schreibschutz']) && !empty($rechnungarr['zuarchivieren'])) {
+    if(!empty($rechnungarr['lager_neubuchung']) || (!empty($rechnungarr['schreibschutz']) && !empty($rechnungarr['zuarchivieren']))) {
       $this->app->erp->RechnungArchivieren($id);
     }
     $adresse = $rechnungarr['adresse'];
@@ -15754,6 +15950,7 @@ function Gegenkonto($ust_befreit,$ustid='', $doctype = '', $doctypeId = 0)
     {
       return;
     }
+    $this->RechnungLagerErneutBuchen((int)$invoiceId);
     if($invoiceArr['status'] !== 'versendet')
     {
       $this->RunHook('closeInvoice',1, $invoiceId);
@@ -19215,7 +19412,7 @@ function CheckShopTabelle($artikel)
     $this->app->DB->Insert("INSERT INTO lager_charge (artikel,menge,lager_platz,datum,internebemerkung,charge,zwischenlagerid) 
       VALUES ('$artikel','$menge','$lagerplatz','$datum','$internebemerkung','$charge','$zid')");
     $this->app->DB->Insert("INSERT INTO chargen_log (artikel,lager_platz,eingang,bezeichnung,zeit,adresse_mitarbeiter,menge,internebemerkung,doctype,doctypeid, is_interim) 
-      VALUES ('$artikel','$lagerplatz','1','$charge',NOW(),".$this->app->User->GetAdresse().",'$menge','$internebemerkung','$doctype','$doctypeid',".(int)$isInterim.")");
+      VALUES ('$artikel','$lagerplatz','1','$charge',NOW(),".(int)(($this->app->User ?? null)?->GetAdresse()).",'$menge','$internebemerkung','$doctype','$doctypeid',".(int)$isInterim.")");
     $id = $this->app->DB->GetInsertID();
     $bestand = $this->app->DB->Select("SELECT ifnull(sum(menge),0) FROM lager_charge WHERE artikel = '$artikel' AND lager_platz = '$lagerplatz' AND charge = '$charge'");
     $this->app->DB->Update("UPDATE chargen_log SET bestand = '$bestand' WHERE id = '$id' LIMIT 1");
@@ -19235,7 +19432,7 @@ function CheckShopTabelle($artikel)
     $this->app->DB->Insert("INSERT INTO lager_mindesthaltbarkeitsdatum (artikel,menge,lager_platz,datum,internebemerkung,charge,zwischenlagerid,mhddatum) VALUES ('$artikel','$menge','$lagerplatz',NOW(),'$internebemerkung','$charge','$zid','$mhd')");
     $bestand = (float)$this->app->DB->Select("SELECT ifnull(sum(menge),0) FROM lager_mindesthaltbarkeitsdatum WHERE artikel = '$artikel' AND lager_platz = '$lagerplatz' AND mhddatum = '$mhd' AND ifnull(charge,'') = '$charge' ");
     $this->app->DB->Insert("INSERT INTO mhd_log (artikel,lager_platz,eingang,mhddatum,zeit,adresse_mitarbeiter,menge,internebemerkung,doctype,doctypeid,bestand,adresse,is_interim) 
-      VALUES ('$artikel','$lagerplatz','1','$mhd',NOW(),".$this->app->User->GetAdresse().",'$menge','$internebemerkung','$doctype','$doctypeid','$bestand','$adresse',".(int)$isInterim.")");
+      VALUES ('$artikel','$lagerplatz','1','$mhd',NOW(),".(int)(($this->app->User ?? null)?->GetAdresse()).",'$menge','$internebemerkung','$doctype','$doctypeid','$bestand','$adresse',".(int)$isInterim.")");
     $insid = $this->app->DB->GetInsertID();
     if($charge != '') {
       $this->app->DB->Update("UPDATE mhd_log SET charge = '$charge' WHERE id = '$insid' LIMIT 1");
@@ -19550,8 +19747,8 @@ function SeriennummernLog($artikel, $lagerplatz, $seriennummer, $eingang, $inter
       );
       // Bewegung buchen
       $bestand = $this->ArtikelImLagerPlatz($artikel,$regal);
-      $this->app->DB->Insert("INSERT INTO lager_bewegung (id,lager_platz,artikel,menge,vpe,eingang,zeit,referenz,bearbeiter,projekt,firma,bestand,doctype,doctypeid) VALUES
-          ('','$regal','$artikel','$menge','','0',NOW(6),'$grund','" . $username. "','$projekt','','$bestand','$doctype','$doctypeid')");
+      $this->app->DB->Insert("INSERT INTO lager_bewegung (id,lager_platz,artikel,menge,vpe,eingang,zeit,referenz,bearbeiter,projekt,firma,bestand,doctype,doctypeid,vpeid) VALUES
+          ('','$regal','$artikel','$menge','','0',NOW(6),'$grund','" . $username. "','$projekt','','$bestand','$doctype','$doctypeid','".(int)$lager_platz_vpe."')");
     }else{
       $lpis = $this->app->DB->SelectArr("SELECT id, menge,lager_platz_vpe FROM lager_platz_inhalt WHERE artikel = '$artikel' AND lager_platz='$regal' ORDER BY ".($lager_platz_vpe && $lpiid?" id = '$lpiid' DESC, ":'')." lager_platz_vpe = '$lager_platz_vpe' DESC, id");
       if($lpis)
@@ -19595,8 +19792,8 @@ function SeriennummernLog($artikel, $lagerplatz, $seriennummer, $eingang, $inter
             $bestandalt = round($bestandalt - $m, 8);
             $_grund = $grund;
             if($vpeid)$_grund = $grund . $this->GetVPEBezeichnung($vpeid);
-            $this->app->DB->Insert("INSERT INTO lager_bewegung (id,lager_platz,artikel,menge,vpe,eingang,zeit,referenz,bearbeiter,projekt,firma,bestand,doctype,doctypeid) VALUES
-                ('','$regal','$artikel','$m','','0',NOW(),'$_grund','" . $username. "','$projekt','','$bestandalt','$doctype','$doctypeid')");
+            $this->app->DB->Insert("INSERT INTO lager_bewegung (id,lager_platz,artikel,menge,vpe,eingang,zeit,referenz,bearbeiter,projekt,firma,bestand,doctype,doctypeid,vpeid) VALUES
+                ('','$regal','$artikel','$m','','0',NOW(),'$_grund','" . $username. "','$projekt','','$bestandalt','$doctype','$doctypeid','".(int)$vpeid."')");
           }
         }
       }
@@ -20464,8 +20661,8 @@ function ChargenMHDAuslagern($artikel, $menge, $lagerplatztyp, $lpid,$typ,$wert,
       if($vpeid) {
         $grund .= $this->GetVPEBezeichnung($vpeid);
       }
-      $this->app->DB->Insert("INSERT INTO lager_bewegung (id,lager_platz, artikel, menge,vpe, eingang,zeit,referenz, bearbeiter,projekt,firma,logdatei,bestand,paketannahme,doctype,doctypeid, permanenteinventur, adresse)
-          VALUES('','$regal','$artikel','$menge','$vpe','1',NOW(),'$grund','".$username."','$projekt','',NOW(),'$bestand','$paketannahme','$doctype','$doctypeid', '$permanenteinventur','$adresse')");
+      $this->app->DB->Insert("INSERT INTO lager_bewegung (id,lager_platz, artikel, menge,vpe, eingang,zeit,referenz, bearbeiter,projekt,firma,logdatei,bestand,paketannahme,doctype,doctypeid, permanenteinventur, adresse, vpeid)
+          VALUES('','$regal','$artikel','$menge','$vpe','1',NOW(),'$grund','".$username."','$projekt','',NOW(),'$bestand','$paketannahme','$doctype','$doctypeid', '$permanenteinventur','$adresse','".(int)$vpeid."')");
       if($vpeid)$this->app->DB->Update("UPDATE lager_platz_inhalt SET lager_platz_vpe = '$vpeid' WHERE id = '$insid' LIMIT 1");
       $this->LagerArtikelZusammenfassen($artikel, $regal);
       $this->app->DB->Update("UPDATE artikel SET cache_lagerplatzinhaltmenge = -999, `laststorage_changed` = NOW() WHERE id = '$artikel' LIMIT 1");
@@ -23402,6 +23599,10 @@ function ChargenMHDAuslagern($artikel, $menge, $lagerplatztyp, $lpid,$typ,$wert,
       $this->app->User->SetParameter("dokumente_abschickenmask_".$typ."_sonstiges","0");
       $this->app->User->SetParameter("dokumente_abschickenmask_".$typ."_telefon","0");
       $this->app->User->SetParameter("dokumente_abschickenmask_".$typ."_fax","0");
+    }
+
+    if ($typ === 'rechnung' && !empty($tmpsenden)) {
+      $this->RechnungArchivieren((int)$id);
     }
 
     for($tmpis=0;$tmpis<(!empty($tmpsenden)?count($tmpsenden):0);$tmpis++)
@@ -27614,7 +27815,7 @@ function Firmendaten($field,$projekt="")
         return ($nummer);
       }
 
-      function GetNextNummer($type,$projekt="",$data="")
+      function GetNextNummer($type,$projekt="",$data="", $nummernsperre = null)
       {
         $doctype = $type;
         if(in_array($doctype,['kundennummer', 'lieferantennummer', 'mitarbeiternummer'])) {
@@ -27622,7 +27823,7 @@ function Firmendaten($field,$projekt="")
         }
         $checkprojekt = $this->app->DB->Select("SELECT id FROM projekt WHERE id='$projekt' LIMIT 1");
 
-        $process_lock = $this->app->erp->ProzessLock("erpapi_getnextnummer");
+        $process_lock = $nummernsperre ?? $this->app->erp->ProzessLock("erpapi_getnextnummer");
 
         $eigenernummernkreis = $this->app->DB->Select("SELECT eigenernummernkreis FROM projekt WHERE id='$projekt' LIMIT 1");
         $belegnr = '';
@@ -27798,7 +27999,9 @@ function Firmendaten($field,$projekt="")
 
           $this->FirmendatenSet("next_$type",$newbelegnr);
         }
-        $this->app->erp->ProzessUnlock($process_lock);
+        if ($nummernsperre === null) {
+          $this->app->erp->ProzessUnlock($process_lock);
+        }
 
         // alle spalten aus Adress als Variable
         $doctypeid = $data;
@@ -29619,6 +29822,13 @@ function Firmendaten($field,$projekt="")
         }
 
         $projekt = $doc['projekt'];
+        if ($beleg === 'rechnung' && $this->RechnungLagerentnahmeAktiv((int)$projekt)) {
+          // An invoice header may be created before its positions are copied or entered.
+          if ($this->app->DB->Select("SELECT id FROM rechnung_position WHERE rechnung = " . (int)$id . " LIMIT 1")) {
+            $this->BelegFreigabe('rechnung', $id);
+          }
+          return;
+        }
         $belegnr = (String)$doc['belegnr'];
         $status = $doc['status'];
         if($belegnr === '' || $belegnr === '0') {
@@ -29663,24 +29873,346 @@ function Firmendaten($field,$projekt="")
         return 0;
       }
 
-      function BelegFreigabe($beleg,$id)
+      private function RechnungLagerentnahmeAktiv(int $projekt): bool
       {
-        if($id <= 0 || empty($beleg)) {
+        return (string)$this->app->DB->Select("SELECT rechnung_lagerentnahme FROM projekt WHERE id = $projekt") !== '0';
+      }
+
+      private function RechnungLagerAuslagern(int $id, array $doc): void
+      {
+        if (!$this->RechnungLagerentnahmeAktiv((int)$doc['projekt'])) {
           return;
         }
-        $doc = $this->app->DB->SelectRow(sprintf('SELECT `projekt`, `status`, `belegnr` FROM `%s` WHERE `id` = %d', $beleg, $id));
+
+        $db = $this->app->DB;
+        $auftrag = (int)$doc['auftragid'];
+        $lieferschein = (int)$doc['lieferschein'];
+        $adresse = (int)$doc['adresse'];
+        if ($auftrag > 0 && $db->Select("SELECT olp.id FROM auftrag_position p
+            JOIN objekt_lager_platz olp ON olp.objekt = 'auftrag' AND olp.parameter = p.id AND olp.menge > 0
+            WHERE p.auftrag = $auftrag LIMIT 1")) {
+          return;
+        }
+        $lieferMengen = !empty($doc['lager_neubuchung']) ? $this->RechnungZugeordneteLagermengen($id) : [];
+        if (!$lieferMengen && $db->Select("SELECT l.id FROM lieferschein l
+            WHERE (l.id = $lieferschein OR l.rechnungid = $id
+              OR ($auftrag > 0 AND l.auftragid = $auftrag AND l.adresse = $adresse))
+              AND (l.status <> 'storniert' OR EXISTS (
+                SELECT 1 FROM lieferschein_position p
+                JOIN objekt_lager_platz olp ON olp.objekt = 'lieferschein' AND olp.parameter = p.id AND olp.menge > 0
+                WHERE p.lieferschein = l.id
+              )) LIMIT 1")) {
+          return;
+        }
+
+        $zeilen = $db->SelectArr("SELECT p.id, p.artikel,
+            GREATEST(0, p.menge - COALESCE(l.menge, 0)) AS menge,
+            a.seriennummern = 'vomprodukteinlagern' AS lager_seriennummern,
+            a.mindesthaltbarkeitsdatum = 1 AS lager_mhd,
+            a.chargenverwaltung IN (1, 2) AS lager_charge
+          FROM rechnung_position p
+          JOIN artikel a ON a.id = p.artikel AND a.lagerartikel = 1
+          LEFT JOIN (
+            SELECT s.rechnung_position_id, SUM(s.menge) AS menge
+            FROM sammelrechnung_position s
+            WHERE s.rechnung = $id AND (s.lieferschein_position_id > 0 OR EXISTS (
+              SELECT 1 FROM lieferschein_position lp JOIN lieferschein ls ON ls.id = lp.lieferschein
+              WHERE lp.auftrag_position_id = s.auftrag_position_id AND lp.auftrag_position_id > 0 AND ls.status <> 'storniert'
+            ))
+            GROUP BY s.rechnung_position_id
+          ) l ON l.rechnung_position_id = p.id
+          WHERE p.rechnung = $id AND p.menge > 0
+          HAVING menge > 0 ORDER BY p.artikel, p.id");
+        if (empty($zeilen)) {
+          return;
+        }
+
+        if ($lieferMengen) {
+          // A later delivery can contain both invoice allocations and its own stock movements.
+          $lieferBewegungen = $db->SelectArr("SELECT m.artikel, SUM(IF(m.eingang = 0, m.menge, -m.menge)) AS menge
+            FROM lager_bewegung m JOIN lieferschein l ON m.doctype = 'lieferschein' AND m.doctypeid = l.id
+            WHERE l.status <> 'storniert' AND (l.id = $lieferschein OR l.rechnungid = $id
+              OR ($auftrag > 0 AND l.auftragid = $auftrag AND l.adresse = $adresse)
+              OR EXISTS (SELECT 1 FROM lager_rechnung_lieferschein z JOIN lieferschein_position lp ON lp.id = z.lieferschein_position
+                WHERE z.rechnung = $id AND lp.lieferschein = l.id))
+            GROUP BY m.artikel HAVING menge > 0");
+          foreach ($lieferBewegungen ?: [] as $bewegung) {
+            $artikel = (int)$bewegung['artikel'];
+            $lieferMengen[$artikel] = ($lieferMengen[$artikel] ?? 0) + $bewegung['menge'];
+          }
+          foreach ($zeilen as $index => $zeile) {
+            $artikel = (int)$zeile['artikel'];
+            $gedeckt = min($zeile['menge'], $lieferMengen[$artikel] ?? 0);
+            $lieferMengen[$artikel] = round(($lieferMengen[$artikel] ?? 0) - $gedeckt, 4);
+            $zeilen[$index]['menge'] = round($zeile['menge'] - $gedeckt, 4);
+            if ($zeilen[$index]['menge'] <= 0) {
+              unset($zeilen[$index]);
+            }
+          }
+          if (!$zeilen) {
+            return;
+          }
+        }
+
+        $positionen = [];
+        foreach ($zeilen as $zeile) {
+          $artikelId = (int)$zeile['artikel'];
+          if (!isset($positionen[$artikelId])) {
+            $positionen[$artikelId] = $zeile;
+          } else {
+            $positionen[$artikelId]['menge'] += $zeile['menge'];
+          }
+        }
+
+        foreach ($positionen as $position) {
+          if ($position['lager_seriennummern']) {
+            throw new DomainException('Im Lager gefuehrte Seriennummern bitte per Lieferschein ausbuchen. Artikel-ID: ' . (int)$position['artikel']);
+          }
+        }
+
+        $artikel = implode(',', array_map('intval', array_column($positionen, 'artikel')));
+        $db->SelectArr("SELECT id FROM lager_platz_inhalt WHERE artikel IN ($artikel) FOR UPDATE");
+        $letzteBewegung = (int)$db->Select("SELECT MAX(id) FROM lager_bewegung WHERE doctype = 'rechnung' AND doctypeid = $id");
+        $letztesMerkmal = (int)$db->Select("SELECT MAX(id) FROM beleg_chargesnmhd WHERE doctype = 'rechnung' AND doctypeid = $id");
+        $this->BelegAuslagern($id, belegtyp: 'rechnung', text: "Rechnung ID $id",
+          rechnungMengen: array_column($zeilen, 'menge', 'id'));
+
+        $bewegungen = $db->SelectArr("SELECT artikel, SUM(menge) AS menge FROM lager_bewegung
+          WHERE doctype = 'rechnung' AND doctypeid = $id AND eingang = 0 AND id > $letzteBewegung GROUP BY artikel");
+        $gebucht = array_column($bewegungen ?: [], 'menge', 'artikel');
+        foreach ($positionen as $position) {
+          $artikelId = (int)$position['artikel'];
+          $menge = round((float)$position['menge'], 4);
+          if (round((float)($gebucht[$artikelId] ?? 0), 4) !== $menge) {
+            throw new DomainException('Lagerentnahme unvollstaendig. Artikel-ID: ' . $artikelId);
+          }
+          if ($position['lager_mhd'] || $position['lager_charge']) {
+            $merkmale = $db->SelectRow("SELECT SUM(IF(b.type = 'mhd', b.menge, 0)) AS mhd,
+                SUM(IF(b.type = 'charge', b.menge, 0)) AS charge
+              FROM beleg_chargesnmhd b JOIN rechnung_position p ON p.id = b.pos
+              WHERE b.doctype = 'rechnung' AND b.doctypeid = $id AND b.id > $letztesMerkmal AND p.rechnung = $id AND p.artikel = $artikelId");
+            if (($position['lager_mhd'] && (float)$merkmale['mhd'] < $menge)
+              || ($position['lager_charge'] && (float)$merkmale['charge'] < $menge)) {
+              throw new RechnungFehlbestandException('Chargen- oder MHD-Bestand reicht nicht aus. Artikel-ID: ' . $artikelId);
+            }
+          }
+        }
+        $db->Update("UPDATE rechnung SET schreibschutz = 1 WHERE id = $id");
+      }
+
+      private function RechnungZugeordneteLagermengen(int $id): array
+      {
+        $rows = $this->app->DB->SelectArr("SELECT z.artikel, SUM(z.menge) AS menge
+          FROM lager_rechnung_lieferschein z
+          JOIN lieferschein_position p ON p.id = z.lieferschein_position AND p.artikel = z.artikel
+          JOIN lieferschein l ON l.id = p.lieferschein AND l.status <> 'storniert'
+          WHERE z.rechnung = $id GROUP BY z.artikel HAVING menge > 0");
+        return array_column($rows ?: [], 'menge', 'artikel');
+      }
+
+      private function RechnungMerkmaleZurueckbuchen(int $id, int $artikel, int $platz, float $menge): void
+      {
+        $db = $this->app->DB;
+        $filter = "doctype = 'rechnung' AND doctypeid = $id AND artikel = $artikel AND lager_platz = $platz";
+        $netto = "SUM(IF(eingang = 0, menge, -menge))";
+        $mhds = $db->SelectArr("SELECT mhddatum, charge, $netto AS offen FROM mhd_log WHERE $filter
+          GROUP BY mhddatum, charge HAVING offen > 0 ORDER BY MAX(id) DESC");
+        $rest = $menge;
+        $mhdChargen = [];
+        foreach ($mhds ?: [] as $mhd) {
+          $teil = min($rest, (float)$mhd['offen']);
+          $charge = $mhd['charge'];
+          $this->AddMindesthaltbarkeitsdatumLagerOhneBewegung($artikel, $teil, $platz, $mhd['mhddatum'],
+            $db->real_escape_string($charge), 0, 'rechnung', $id, 'Schreibschutz entfernt');
+          $this->RechnungLagerzuordnungKuerzen($id, $artikel, $platz, $teil, 'mhd', $mhd['mhddatum'], $charge);
+          $mhdChargen[$charge] = ($mhdChargen[$charge] ?? 0) + $teil;
+          $rest = round($rest - $teil, 4);
+          if ($rest <= 0) {
+            break;
+          }
+        }
+
+        $chargen = $db->SelectArr("SELECT bezeichnung, $netto AS offen FROM chargen_log WHERE $filter
+          GROUP BY bezeichnung HAVING offen > 0 ORDER BY MAX(id) DESC");
+        $rest = $menge;
+        $chargenMengen = array_column($chargen ?: [], 'offen', 'bezeichnung');
+        $mhdAnteile = [];
+        foreach ($mhdChargen as $name => $gewuenscht) {
+          $mhdAnteile[$name] = min($gewuenscht, $chargenMengen[$name] ?? 0);
+          $rest = round($rest - $mhdAnteile[$name], 4);
+        }
+        foreach ($chargenMengen as $name => $offen) {
+          $mitMhd = $mhdAnteile[$name] ?? 0;
+          $ohneMhd = min($rest, round($offen - $mitMhd, 4));
+          $teil = round($mitMhd + $ohneMhd, 4);
+          if ($teil > 0) {
+            $this->AddChargeLagerOhneBewegung($artikel, $teil, $platz, date('Y-m-d'),
+              $db->real_escape_string($name), 'Schreibschutz entfernt', 0, 'rechnung', $id);
+            $this->RechnungLagerzuordnungKuerzen($id, $artikel, $platz, $teil, 'charge', $name);
+            $rest = round($rest - $ohneMhd, 4);
+          }
+        }
+      }
+
+      private function RechnungLagerzuordnungKuerzen(int $id, int $artikel, int $platz, float $menge,
+        string $typ = '', string $wert = '', string $charge = ''): void
+      {
+        $db = $this->app->DB;
+        $zuordnung = "FROM objekt_lager_platz o JOIN rechnung_position p ON p.id = o.parameter
+          WHERE o.objekt = 'rechnung' AND p.rechnung = $id AND o.artikel = $artikel AND o.lager_platz = $platz AND o.menge > 0";
+        $tabelle = 'objekt_lager_platz';
+        $sql = "SELECT o.id, o.menge $zuordnung ORDER BY o.id DESC";
+        if ($typ !== '') {
+          $tabelle = 'beleg_chargesnmhd';
+          $wert = $db->real_escape_string($wert);
+          $charge = $db->real_escape_string($charge);
+          $sql = "SELECT b.id, b.menge FROM beleg_chargesnmhd b WHERE b.doctype = 'rechnung' AND b.doctypeid = $id
+            AND b.lagerplatz = $platz AND b.type = '$typ' AND b.wert = '$wert' AND b.wert2 = '$charge' AND b.menge > 0
+            AND EXISTS (SELECT 1 $zuordnung AND o.parameter = b.pos) ORDER BY b.id DESC";
+        }
+        foreach ($db->SelectArr($sql) ?: [] as $zeile) {
+          $zeilenId = (int)$zeile['id'];
+          $teil = min($menge, (float)$zeile['menge']);
+          if ($teil >= (float)$zeile['menge']) {
+            $db->Delete("DELETE FROM $tabelle WHERE id = $zeilenId");
+          } else {
+            $db->Update("UPDATE $tabelle SET menge = menge - $teil WHERE id = $zeilenId");
+          }
+          $menge = round($menge - $teil, 4);
+          if ($menge <= 0) {
+            break;
+          }
+        }
+      }
+
+      private function RechnungLagerZurueckbuchen(int $id): void
+      {
+        $db = $this->app->DB;
+        $gebunden = $this->RechnungZugeordneteLagermengen($id);
+        $bewegungen = $db->SelectArr("SELECT artikel, lager_platz, projekt, vpeid, SUM(IF(eingang = 0, menge, -menge)) AS offen
+          FROM lager_bewegung WHERE doctype = 'rechnung' AND doctypeid = $id
+          GROUP BY artikel, lager_platz, projekt, vpeid HAVING offen > 0 ORDER BY artikel, MIN(id)");
+        foreach ($bewegungen ?: [] as $bewegung) {
+          $artikel = (int)$bewegung['artikel'];
+          $platz = (int)$bewegung['lager_platz'];
+          $zugeteilt = min($gebunden[$artikel] ?? 0, $bewegung['offen']);
+          $gebunden[$artikel] = round(($gebunden[$artikel] ?? 0) - $zugeteilt, 4);
+          $menge = round($bewegung['offen'] - $zugeteilt, 4);
+          if ($menge <= 0) {
+            continue;
+          }
+          $db->SelectArr("SELECT id FROM lager_platz_inhalt WHERE artikel = $artikel AND lager_platz = $platz FOR UPDATE");
+          $filter = "doctype = 'rechnung' AND doctypeid = $id AND artikel = $artikel AND lager_platz = $platz AND eingang = 1";
+          $vorher = (float)$db->Select("SELECT SUM(menge) FROM lager_bewegung WHERE $filter");
+          $this->LagerEinlagern($artikel, $menge, $platz, $bewegung['projekt'], "Rechnung ID $id entsperrt",
+            importer: empty($this->app->User) ? 1 : '', doctype: 'rechnung', doctypeid: $id, vpeid: $bewegung['vpeid']);
+          $nachher = (float)$db->Select("SELECT SUM(menge) FROM lager_bewegung WHERE $filter");
+          if (round($nachher - $vorher, 4) !== $menge) {
+            throw new DomainException("Lagerrueckbuchung unvollstaendig. Artikel-ID: $artikel");
+          }
+          $this->RechnungMerkmaleZurueckbuchen($id, $artikel, $platz, $menge);
+          $this->RechnungLagerzuordnungKuerzen($id, $artikel, $platz, $menge);
+        }
+      }
+
+      public function RechnungLagerEntsperren(int $id): void
+      {
+        $db = $this->app->DB;
+        $this->MitBelegLagersperre(fn() => $this->MitBelegLagerTransaktion(function () use ($id, $db) {
+          $doc = $db->SelectRow("SELECT schreibschutz, lager_neubuchung FROM rechnung WHERE id = $id FOR UPDATE");
+          if (!$doc || $doc['lager_neubuchung'] || !$doc['schreibschutz']) {
+            return;
+          }
+          $neubuchung = (int)($db->Select("SELECT id FROM lager_bewegung WHERE doctype = 'rechnung' AND doctypeid = $id AND eingang = 0 LIMIT 1")
+            || $db->Select("SELECT id FROM rechnung_protokoll WHERE rechnung = $id AND grund LIKE 'Fehlbestand:%' LIMIT 1"));
+          if ($neubuchung) {
+            $this->RechnungLagerZurueckbuchen($id);
+          }
+          $db->Update("UPDATE rechnung SET zuarchivieren = 1, schreibschutz = 0, lager_neubuchung = $neubuchung WHERE id = $id");
+          $this->RechnungProtokoll($id, 'Schreibschutz entfernt');
+        }));
+      }
+
+      public function RechnungLagerErneutBuchen(int $id): void
+      {
+        $this->MitBelegLagersperre(fn() => $this->MitBelegLagerTransaktion(
+          fn() => $this->RechnungLagerErneutBuchenGesperrt($id)));
+      }
+
+      private function RechnungLagerErneutBuchenGesperrt(int $id): void
+      {
+        $db = $this->app->DB;
+        $doc = $db->SelectRow("SELECT * FROM rechnung WHERE id = $id FOR UPDATE");
+        if (!$doc || !$doc['lager_neubuchung'] || $doc['status'] === 'storniert') {
+          return;
+        }
+        // A credited delivery may have been cancelled while the invoice was open.
+        $this->RechnungLagerZurueckbuchen($id);
+        $this->RechnungLagerFreigabeBuchen($id, $doc);
+        $db->Update("UPDATE rechnung SET schreibschutz = 1, lager_neubuchung = 0 WHERE id = $id");
+      }
+
+      private function RechnungLagerFreigabeBuchen(int $id, array $doc): void
+      {
+        $db = $this->app->DB;
+        $db->Query('SAVEPOINT rechnung_lagerentnahme');
+        try {
+          $this->RechnungLagerAuslagern($id, $doc);
+        } catch (RechnungFehlbestandException $e) {
+          $db->Query('ROLLBACK TO SAVEPOINT rechnung_lagerentnahme');
+          $db->Update("UPDATE rechnung SET schreibschutz = 1 WHERE id = $id");
+          $this->RechnungProtokoll($id, 'Fehlbestand: ' . $e->getMessage() . ' Keine Lagerentnahme gebucht.');
+        }
+        $db->Query('RELEASE SAVEPOINT rechnung_lagerentnahme');
+      }
+
+      public function RechnungHatLagerentnahme(int $id): bool
+      {
+        return (bool)$this->app->DB->Select("SELECT 1 FROM lager_bewegung
+          WHERE doctype = 'rechnung' AND doctypeid = $id GROUP BY artikel HAVING SUM(IF(eingang = 0, menge, -menge)) > 0 LIMIT 1");
+      }
+
+      public function RechnungLagerwarnung(int $id): string
+      {
+        return (string)$this->app->DB->Select("SELECT grund FROM rechnung_protokoll
+          WHERE rechnung = $id AND grund LIKE 'Fehlbestand:%' AND id > (
+            SELECT COALESCE(MAX(id), 0) FROM rechnung_protokoll WHERE rechnung = $id AND grund = 'Schreibschutz entfernt'
+          ) ORDER BY id DESC LIMIT 1");
+      }
+
+      public function RechnungLagerAenderungenGesperrt(int $id): bool
+      {
+        return $this->RechnungHatLagerentnahme($id) || $this->RechnungLagerwarnung($id) !== '';
+      }
+
+      private function BelegFreigabeSpeichern($beleg, int $id, &$nummernsperre = null): ?string
+      {
+        $doc = $beleg === 'rechnung'
+          ? $this->app->DB->SelectRow("SELECT * FROM rechnung WHERE id = $id FOR UPDATE")
+          : $this->app->DB->SelectRow(sprintf('SELECT `projekt`, `status`, `belegnr` FROM `%s` WHERE `id` = %d', $beleg, $id));
         if(
             empty($doc)
           || ($doc['status'] === 'freigegeben' && (string)$doc['belegnr'] !== '0' && (string)$doc['belegnr'] !=='')
+          || ($beleg === 'rechnung' && in_array($doc['status'], ['storniert', 'versendet', 'abgeschlossen'], true))
         ) {
-          return;
+          return null;
+        }
+
+        if ($beleg === 'rechnung' && in_array((string)$doc['belegnr'], ['', '0'], true)) {
+          $this->RechnungLagerFreigabeBuchen($id, $doc);
         }
 
         $projekt = $doc['projekt'];
         $belegnr = (String)$doc['belegnr'];
         $status = $doc['status'];
         if($belegnr === '' || $belegnr === '0') {
-          $belegnr = $this->app->erp->GetNextNummer($beleg,$projekt,$id);
+          if ($beleg === 'rechnung') {
+            $nummernsperre = $this->ProzessLock('erpapi_getnextnummer');
+            if (!$nummernsperre) {
+              throw new DomainException('Rechnungsnummernkreis ist gerade nicht verfuegbar.');
+            }
+          }
+          $belegnr = $this->app->erp->GetNextNummer($beleg, $projekt, $id, $nummernsperre);
         }
 
         if(!empty($this->app->User) && method_exists($this->app->User, 'GetParameter')
@@ -29693,6 +30225,33 @@ function Firmendaten($field,$projekt="")
 
         // schutzt fals kein Datum gefunden
         $this->app->DB->Update("UPDATE $beleg SET datum=NOW() WHERE id='$id' AND (datum='0000-00-00' OR datum='1970-01-01' OR datum IS NULL OR datum='') LIMIT 1");
+
+        return $status;
+      }
+
+      function BelegFreigabe($beleg,$id)
+      {
+        if ($id <= 0 || empty($beleg)) {
+          return;
+        }
+
+        $id = (int)$id;
+        if ($beleg === 'rechnung') {
+          $nummernsperre = null;
+          $freigeben = function () use ($id, &$nummernsperre) {
+            return $this->BelegFreigabeSpeichern('rechnung', $id, $nummernsperre);
+          };
+          try {
+            $status = $this->MitBelegLagersperre(fn() => $this->MitBelegLagerTransaktion($freigeben));
+          } finally {
+            $this->ProzessUnlock($nummernsperre);
+          }
+        } else {
+          $status = $this->BelegFreigabeSpeichern($beleg, $id);
+        }
+        if ($status === null) {
+          return;
+        }
 
         $methodname = ucfirst($beleg).'Protokoll';
         if(method_exists($this,$methodname) && $status != 'freigegeben') {
@@ -33319,6 +33878,14 @@ function Firmendaten($field,$projekt="")
           // was ist denn bei rechnung bar oder nachnahme wenn ein auftragsguthaben vorhanden ist
 
 
+        try {
+          $this->SchnellFreigabe('rechnung', $newid);
+        } catch (DomainException $e) {
+          $this->RechnungProtokoll($newid, $e->getMessage());
+          $this->ANABREGSNeuberechnen($newid, 'rechnung');
+          return $newid;
+        }
+
         if($this->Firmendaten("auftragabschliessen")!="1")
         {
           $this->app->DB->Update("UPDATE auftrag SET status='abgeschlossen',schreibschutz='1' WHERE id='$id' LIMIT 1");
@@ -33328,9 +33895,6 @@ function Firmendaten($field,$projekt="")
           // erstmal nicht mehr umstellen
           //if($this->app->DB->Select("SELECT id FROM auftrag WHERE art <> 'rechnung' AND id = '$id' LIMIT 1"))$this->app->DB->Update("UPDATE auftrag SET art='lieferung' WHERE id='$id' LIMIT 1");
         }
-
-        // auftrag freigeben!!!
-      $this->SchnellFreigabe("rechnung",$newid);
 
       $this->ANABREGSNeuberechnen($newid,"rechnung");
       return $newid;
