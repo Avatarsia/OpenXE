@@ -29247,6 +29247,41 @@ function Firmendaten($field,$projekt="")
         return $id;
       }
 
+      private $deferInvoiceAutoPayment = false;
+
+      // Composite creators set the final payment method after CreateRechnung returns.
+      public function createInvoiceForInitialization($address)
+      {
+        $previous = $this->deferInvoiceAutoPayment;
+        $this->deferInvoiceAutoPayment = true;
+        try {
+          return $this->CreateRechnung($address);
+        } finally {
+          $this->deferInvoiceAutoPayment = $previous;
+        }
+      }
+
+      public function markInvoicePaidOnRelease(int $invoiceId): void
+      {
+        $message = 'Automatisch als bezahlt markiert (Zahlungsweise)';
+        $this->app->DB->Update(
+          "UPDATE rechnung AS r
+           SET zahlungsstatus = 'bezahlt', bezahlt_am = CURRENT_DATE, mahnwesenfestsetzen = 1,
+               mahnwesen_internebemerkung = CONCAT_WS('\r\n', NULLIF(r.mahnwesen_internebemerkung, ''), '$message')
+           WHERE r.id = $invoiceId AND r.status = 'freigegeben' AND r.belegnr NOT IN ('','0')
+             AND COALESCE(r.zahlungsstatus, '') IN ('', 'offen') AND r.zahlungsweise <> ''
+             AND 1 = (
+               SELECT z.automatischbezahlt FROM zahlungsweisen z
+               WHERE z.type = r.zahlungsweise AND z.aktiv = 1 AND z.geloescht = 0
+                 AND z.projekt IN (0, r.projekt)
+               ORDER BY (z.projekt = r.projekt) DESC, z.id LIMIT 1
+             )"
+        );
+        if ($this->app->DB->affected_rows() === 1) {
+          $this->RechnungProtokoll($invoiceId, $message);
+        }
+      }
+
       function SchnellFreigabe($beleg,$id)
       {
         if($id <= 0 || empty($beleg) || $this->app->erp->Firmendaten('schnellanlegen_ohnefreigabe')!='1') {
@@ -29267,6 +29302,9 @@ function Firmendaten($field,$projekt="")
           $belegnr = $this->app->erp->GetNextNummer($beleg,$projekt,$id);
         }
         $this->app->DB->Update("UPDATE $beleg SET datum=NOW(),belegnr='$belegnr', status='freigegeben' WHERE id='$id' LIMIT 1");
+        if ($beleg === 'rechnung' && !$this->deferInvoiceAutoPayment && ($status === 'angelegt' || empty($doc['belegnr']))) {
+          $this->markInvoicePaidOnRelease((int)$id);
+        }
         $methodname = ucfirst($beleg).'Protokoll';
         if(method_exists($this,$methodname) && $status != 'freigegeben') {
           $this->app->erp->$methodname($id,ucfirst($beleg).' freigegeben');
@@ -29405,6 +29443,9 @@ function Firmendaten($field,$projekt="")
           );
         }
         if ($beleg === 'rechnung') {
+          if ($status === 'angelegt' || empty($doc['belegnr'])) {
+            $this->markInvoicePaidOnRelease((int)$id);
+          }
           $this->SetXMLRechnung($id);
         }
         $this->app->DB->Update("UPDATE $beleg SET zuarchivieren = 1 WHERE id='$id' LIMIT 1");
@@ -32412,7 +32453,7 @@ function Firmendaten($field,$projekt="")
       function WeiterfuehrenLieferscheinZuRechnung($id)
       {
         $adresse = $this->app->DB->Select("SELECT adresse FROM lieferschein WHERE id='$id' LIMIT 1");
-        $newid = $this->CreateRechnung($adresse);
+        $newid = $this->createInvoiceForInitialization($adresse);
 
         if($this->Firmendaten('dateienweiterfuehren')){
           $this->WeiterfuehrenDateianhang("Lieferschein", $id, "Rechnung", $newid);
@@ -32585,7 +32626,7 @@ function Firmendaten($field,$projekt="")
 
         $this->app->DB->Update("UPDATE lieferschein SET schreibschutz='1' WHERE id='$id' LIMIT 1");
 
-        //$this->SchnellFreigabe("rechnung",$newid); // braucht man nicht wegen create
+        $this->markInvoicePaidOnRelease((int)$newid);
         $this->SetXMLRechnung($newid);
         $this->ANABREGSNeuberechnen($newid,"rechnung");
         return $newid;
@@ -32839,8 +32880,11 @@ function Firmendaten($field,$projekt="")
 
 
         //angebot aus offene Angebote entfernen
+        $newOrDraft = $newid <= 0 || $this->app->DB->Select(
+          sprintf("SELECT id FROM rechnung WHERE id=%d AND status='angelegt'", $newid)
+        );
         if($newid <= 0) {
-          $newid = $this->CreateRechnung($adresseid);
+          $newid = $this->createInvoiceForInitialization($adresseid);
         }
 
         if($this->Firmendaten('dateienweiterfuehren')){
@@ -32861,6 +32905,9 @@ function Firmendaten($field,$projekt="")
 
         $arr_zahlung = $this->app->DB->SelectArr("SELECT zahlungsweise,zahlungszieltage,zahlungszieltageskonto,zahlungszielskonto,versandart,projekt FROM auftrag WHERE id='$id' LIMIT 1");
         $arr[0]['bundesstaat'] = $this->app->DB->Select("SELECT bundesstaat FROM auftrag WHERE id = '$id' LIMIT 1");
+        if (!$newOrDraft) {
+          unset($arr[0]['status']);
+        }
         $this->app->DB->UpdateArr('rechnung',$newid,'id',$arr[0], true);
         $bundesland = $this->app->DB->Select("SELECT bundesland FROM auftrag WHERE id = '$id' LIMIT 1");
         if(!empty($bundesland)) {
@@ -33016,7 +33063,9 @@ function Firmendaten($field,$projekt="")
         }
 
         // auftrag freigeben!!!
-      $this->SchnellFreigabe("rechnung",$newid);
+      if ($newOrDraft) {
+        $this->SchnellFreigabe("rechnung",$newid);
+      }
       $this->SetXMLRechnung($newid);
       $this->ANABREGSNeuberechnen($newid,"rechnung");
       return $newid;
