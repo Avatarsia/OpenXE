@@ -498,6 +498,7 @@ if (!function_exists('getallheaders')) {
           'standard_preiseedit',
           'list_articles', // /v1/artikel - GET
           'view_article', // /v1/artikel/{id:\d+} - GET
+          'edit_sales_price_validity', // /v1/verkaufspreise/{id}/gueltigkeit - PUT
         ],
         'article_categories' => [
           'standard_artikelkategorienlist',
@@ -505,6 +506,16 @@ if (!function_exists('getallheaders')) {
           'list_article_categories', // /v1/artikelkategorien - GET
           'view_article_category', // /v1/artikelkategorien/{id:\d+} - GET
           'edit_article_category', // /v1/artikelkategorien/{id:\d+} - PUT
+          'list_article_tree_assignments', // /v1/artikelbaum_artikel - GET
+          'view_article_tree_assignment', // /v1/artikelbaum_artikel/{id:\d+} - GET
+          'create_article_tree_assignment', // /v1/artikelbaum_artikel - POST
+          'edit_article_tree_assignment', // /v1/artikelbaum_artikel/{id:\d+} - PUT
+          'delete_article_tree_assignment', // /v1/artikelbaum_artikel/{id:\d+} - DELETE
+          'list_article_onlineshops', // /v1/artikel_onlineshops - GET
+          'view_article_onlineshop', // /v1/artikel_onlineshops/{id:\d+} - GET
+          'create_article_onlineshop', // /v1/artikel_onlineshops - POST
+          'edit_article_onlineshop', // /v1/artikel_onlineshops/{id:\d+} - PUT
+          'delete_article_onlineshop', // /v1/artikel_onlineshops/{id:\d+} - DELETE
         ],
         'contacts' => [
           'standard_ansprechpartnercreate',
@@ -8339,7 +8350,7 @@ XML;
     return $deXml;
   }
 
-  function XMLPost()
+  function XMLPost(&$articleHtmlEncoded = false)
   {
     if(isset($this->app->Secure->POST['xml'])) {
       $xml = $this->app->Secure->POST['xml'];
@@ -8442,6 +8453,7 @@ XML;
     }
     else if(in_array($action, ['ArtikelEdit', 'ArtikelCreate','ArtikelGet']))
     {
+      $articleHtmlEncoded = $isHtmlTransformation;
       if($api_cleanutf8 == true){
         $this->XMLCleanUTF8($tmp, false, $isHtmlTransformation);
       }
@@ -10289,9 +10301,31 @@ XML;
   }
 
 
+  private function updateArticleFields($id, array $fields, $htmlEncoded)
+  {
+    $id = (int)$id;
+    $columns = $this->app->DB->SelectFirstCols("SHOW COLUMNS FROM artikel");
+    $allowed = array_flip($columns);
+    unset($allowed['id']);
+    foreach ($fields as $key => $value) {
+      if (!isset($allowed[$key])) {
+        continue;
+      }
+      $value = is_array($value) ? '' : (string)$value;
+      if ($htmlEncoded) {
+        $value = html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+      }
+      if ($key === 'internerkommentar') {
+        $value = strip_tags($value);
+      }
+      $value = $this->app->DB->real_escape_string($value);
+      $this->app->DB->Update("UPDATE artikel SET `$key`='$value' WHERE id='$id' LIMIT 1");
+    }
+  }
+
   function ApiArtikelCreate($internal = false)
   {
-    $xmldata = $this->XMLPost();
+    $xmldata = $this->XMLPost($articleHtmlEncoded);
     // anlegen der adresse
     $felder = array();
     if($xmldata['name_de']!="" && !is_array($xmldata['name_de'])) {
@@ -10372,26 +10406,7 @@ XML;
 
     $this->app->DB->Update("UPDATE artikel SET logdatei=now() WHERE id='$id' LIMIT 1");
 
-    foreach($xmldata as $key=>$value)
-    {
-      if(is_array($value))$value="";
-      if(is_array($value))$value="";
-      if($key=="beschreibung_de") $value = html_entity_decode($value);
-      if($key=="beschreibung_en") $value = html_entity_decode($value);
-      if($key=="uebersicht_de") $value = html_entity_decode($value);
-      if($key=="uebersicht_en") $value = html_entity_decode($value);
-      if($key=="links_de") $value = html_entity_decode($value);
-      if($key=="links_en") $value = html_entity_decode($value);
-      if($key=="startseite_de") $value = html_entity_decode($value);
-      if($key=="startseite_en") $value = html_entity_decode($value);
-      if($key=="katalogtext_de") $value = html_entity_decode($value);
-      if($key=="katalogtext_de") $value = html_entity_decode($value);
-      if($key=="internerkommentar") $value = strip_tags(html_entity_decode($value));
-
-
-      if($key!="id")
-        $this->app->DB->Update("UPDATE artikel SET $key='$value' WHERE id='$id' LIMIT 1");
-    }
+    $this->updateArticleFields($id, $xmldata, $articleHtmlEncoded);
     // alle positionen der reihe nach
     if($xmldata['stueckliste_artikel']['artikel']['menge']  > 0)
     {
@@ -10543,7 +10558,7 @@ XML;
     $id = $this->app->Secure->GetGET("id");
     $nummer = $this->app->Secure->GetGET("nummer");
     $projekt = $this->app->Secure->GetGET("projekt");
-    $xmldata = $this->XMLPost();
+    $xmldata = $this->XMLPost($articleHtmlEncoded);
     if($nummer=="" && !empty($xmldata['nummer']))
       $nummer = $xmldata['nummer'];
 
@@ -10645,24 +10660,7 @@ XML;
 
     $this->app->DB->Update("UPDATE artikel SET logdatei=now() WHERE id='$id' LIMIT 1");
 
-    foreach($xmldata as $key=>$value)
-    {
-      if(is_array($value))$value="";
-      if($key=="beschreibung_de") $value = html_entity_decode($value);
-      if($key=="beschreibung_en") $value = html_entity_decode($value);
-      if($key=="uebersicht_de") $value = html_entity_decode($value);
-      if($key=="uebersicht_en") $value = html_entity_decode($value);
-      if($key=="links_de") $value = html_entity_decode($value);
-      if($key=="links_en") $value = html_entity_decode($value);
-      if($key=="startseite_de") $value = html_entity_decode($value);
-      if($key=="startseite_en") $value = html_entity_decode($value);
-      if($key=="katalogtext_de") $value = html_entity_decode($value);
-      if($key=="katalogtext_de") $value = html_entity_decode($value);
-      if($key=="internerkommentar") $value = strip_tags(html_entity_decode($value));
-
-      if($key!="id")
-        $this->app->DB->Update("UPDATE artikel SET $key='$value' WHERE id='$id' LIMIT 1");
-    }
+    $this->updateArticleFields($id, $xmldata, $articleHtmlEncoded);
 
     if($xmldata['stueckliste_artikel']['artikel']['menge']  > 0)
     {
@@ -10976,38 +10974,55 @@ XML;
     $xmldata = $this->XMLPostPlain();
 
     foreach ($xmldata->xml->artikel as $artikel){
-      if($artikel->id > 0)
-        $id = $this->app->DB->Select("SELECT id FROM artikel WHERE id='$artikel->id' LIMIT 1");
-      else if ($artikel->nummer!="")
-        $id = $this->app->DB->Select("SELECT id FROM artikel WHERE nummer='".$artikel->nummer."' LIMIT 1");
+      $id = 0;
+      $artikelId = (int)$artikel->id;
+      $artikelNummer = (string)$artikel->nummer;
+      if($artikelId > 0)
+        $id = (int)$this->app->DB->Select("SELECT id FROM artikel WHERE id='".$artikelId."' LIMIT 1");
+      else if ($artikelNummer !== "")
+        $id = (int)$this->app->DB->Select("SELECT id FROM artikel WHERE nummer='".$this->app->DB->real_escape_string($artikelNummer)."' LIMIT 1");
 
       if($id<=0) continue;
       $this->app->erp->SetzteSperreAPIArtikelPreise($id);
 
       foreach ($artikel->verkaufspreise as $vk) {
         foreach ($vk->staffelpreis as $staffelpreis) {
+          $kundennummer = (string)$staffelpreis->kundennummer;
+          $gruppe       = (int)$staffelpreis->gruppe;
+          $abmenge      = (float)str_replace(',', '.', (string)$staffelpreis->ab_menge);
+          $preis        = (float)str_replace(',', '.', (string)$staffelpreis->preis);
+          $adresse      = (int)$staffelpreis->adresse;
 
-          if($staffelpreis->kundennummer!="")
-            $staffelpreis->adresse = $this->app->DB->Select("SELECT id FROM adresse WHERE kundennummer='".$staffelpreis->kundennummer."' LIMIT 1");
-          if($staffelpreis->gruppe > 0)
-            $this->app->erp->AddVerkaufspreisGruppe($id,$staffelpreis->ab_menge,$staffelpreis->gruppe,$staffelpreis->preis);
-          else if($staffelpreis->adresse > 0)
-            $this->app->erp->AddVerkaufspreis($id,$staffelpreis->ab_menge,$staffelpreis->adresse,$staffelpreis->preis);
-          else if($staffelpreis->kundennummer=="" && $staffelpreis->adresse <= 0)
-            $this->app->erp->AddVerkaufspreis($id,$staffelpreis->ab_menge,0,$staffelpreis->preis);
+          if($kundennummer !== "")
+            $adresse = (int)$this->app->DB->Select("SELECT id FROM adresse WHERE kundennummer='".$this->app->DB->real_escape_string($kundennummer)."' LIMIT 1");
+          if($gruppe > 0)
+            $this->app->erp->AddVerkaufspreisGruppe($id, $abmenge, $gruppe, $preis);
+          else if($adresse > 0)
+            $this->app->erp->AddVerkaufspreis($id, $abmenge, $adresse, $preis);
+          else if($kundennummer === "" && $adresse <= 0)
+            $this->app->erp->AddVerkaufspreis($id, $abmenge, 0, $preis);
         }
       }
 
       // test
       foreach ($artikel->einkaufspreise as $ek) {
         foreach ($ek->staffelpreis as $staffelpreis) {
-
-    $lieferantadresse = $this->app->DB->Select("SELECT id FROM adresse WHERE lieferantennummer='".$staffelpreis->lieferantennummer."' AND lieferantennummer!='' LIMIT 1");
-    if($lieferantadresse > 0)
-    {
-            $this->app->erp->AddEinkaufspreis($id,$staffelpreis->ab_menge,$lieferantadresse,$staffelpreis->bestellnummer,$staffelpreis->bezeichnunglieferant,
-    $staffelpreis->preis,$staffelpreis->waehrung);
-    }
+          $lieferantennummer = (string)$staffelpreis->lieferantennummer;
+          $lieferantadresse = (int)$this->app->DB->Select("SELECT id FROM adresse WHERE lieferantennummer='".$this->app->DB->real_escape_string($lieferantennummer)."' AND lieferantennummer!='' LIMIT 1");
+          if($lieferantadresse > 0)
+          {
+            $abmenge = (float)str_replace(',', '.', (string)$staffelpreis->ab_menge);
+            $preis   = (float)str_replace(',', '.', (string)$staffelpreis->preis);
+            $this->app->erp->AddEinkaufspreis(
+              $id,
+              $abmenge,
+              $lieferantadresse,
+              (string)$staffelpreis->bestellnummer,
+              (string)$staffelpreis->bezeichnunglieferant,
+              $preis,
+              (string)$staffelpreis->waehrung
+            );
+          }
         }
       }
 
