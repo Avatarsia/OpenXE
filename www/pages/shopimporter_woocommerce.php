@@ -94,6 +94,7 @@ class Shopimporter_Woocommerce extends ShopimporterBase
 
   /** @var bool $ssl_ignore Whether to ignore SSL certificate validation */
   public $ssl_ignore = false;
+  public $debug = false;
 
   /** @var string $lastImportTimestamp ISO-8601 UTC timestamp of the last successful import */
   public $lastImportTimestamp;
@@ -986,6 +987,12 @@ class Shopimporter_Woocommerce extends ShopimporterBase
       $return[$i]->success = true;
       $artikel = $tmp[$i]['artikel'];
 
+      $this->logger->debug("WooCommerce ImportSendList start artikel ".$tmp[$i]['nummer'], $tmp[$i]);
+
+      if ($artikel === 'ignore') {
+        continue;
+      }
+
         if (!empty($this->productsmarty)) {
             $smarty = new Smarty;
             $directory = $this->app->erp->GetTMP().'/smarty/templates';
@@ -997,6 +1004,8 @@ class Shopimporter_Woocommerce extends ShopimporterBase
             }
             $transformed = json_decode($smarty->fetch('string:'.$this->productsmarty),true);
             $tmp[$i] = array_merge((array) $tmp[$i], $transformed);
+
+            $this->logger->debug("WooCommerce Productsmarty angewendet", $tmp[$i]);
         }
 
       $return[$i]->articleId = intval($artikel);
@@ -1089,6 +1098,7 @@ class Shopimporter_Woocommerce extends ShopimporterBase
             foreach ($transformed as $key => $value) {
                 $commonMetaData[] = array('key' => $key, 'value' => $value);
             }
+            $this->logger->debug("WooCommerce Metadatasmarty angewendet", $commonMetaData);
         }
 
       $productSync = new ProductSynchronizer($this->client);
@@ -1174,7 +1184,7 @@ class Shopimporter_Woocommerce extends ShopimporterBase
    *
    * @return string
    */
-  public function ImportAuth()
+  public function ImportAuth(?bool $ssl_ignore = null)
   {
     try {
       $orders = $this->client->get('orders', ['per_page' => '1']);
@@ -1183,7 +1193,7 @@ class Shopimporter_Woocommerce extends ShopimporterBase
     }
 
     if (!empty($this->ImportWordpressUserName)) {
-        $result = $this->wordpress_request('users/me', debug: true, ssl_ignore: $this->ssl_ignore);
+        $result = $this->wordpress_request('users/me', debug: $this->debug, ssl_ignore: $ssl_ignore ?? $this->ssl_ignore);
         if ($result['status'] != 1) {
             return 'failed: Verbindung zur Wordpress API '.$result['message'];
         }
@@ -1213,6 +1223,7 @@ class Shopimporter_Woocommerce extends ShopimporterBase
 
     $this->protokoll = $felder['protokoll'] ?? null;
     $this->ssl_ignore = $felder['ssl_ignore'] ?? false;
+    $this->debug = $felder['debug'] ?? false;
     $ImportWooCommerceApiSecret = $felder['ImportWoocommerceApiSecret'] ?? '';
     $ImportWooCommerceApiKey = $felder['ImportWoocommerceApiKey'] ?? '';
     $ImportWooCommerceApiUrl = $felder['ImportWoocommerceApiUrl'] ?? '';
@@ -1410,6 +1421,7 @@ class Shopimporter_Woocommerce extends ShopimporterBase
     $ImportWooCommerceApiKey = $this->app->Secure->GetPOST('ImportWoocommerceApiKey');
     $ImportWooCommerceApiSecret = $this->app->Secure->GetPOST('ImportWoocommerceApiSecret');
     $ImportWooCommerceApiUrl = $this->app->Secure->GetPOST('ImportWoocommerceApiUrl');
+    $ssl_ignore = $this->app->Secure->GetPOST('ssl_ignore');
 
     if (empty($ImportWooCommerceApiUrl)) {
       return new JsonResponse(['error' => 'Bitte die API-Url angeben'], JsonResponse::HTTP_BAD_REQUEST);
@@ -1426,9 +1438,9 @@ class Shopimporter_Woocommerce extends ShopimporterBase
       $ImportWooCommerceApiSecret,
       ['query_string_auth' => true],
       $this->logger,
-      $this->ssl_ignore
+      $ssl_ignore
     );
-    $auth = $this->ImportAuth();
+    $auth = $this->ImportAuth($ssl_ignore);
 
     if ($auth !== 'success') {
       return new JsonResponse(['error' => $auth], JsonResponse::HTTP_BAD_REQUEST);
@@ -1529,7 +1541,7 @@ class Shopimporter_Woocommerce extends ShopimporterBase
         'ausblenden' => array('abholmodus' => array('zeitbereich')),
         'archiv' => array('ab_nummer'),
         'felder' => array(
-        //          'protokoll'=>array('typ'=>'checkbox','bezeichnung'=>'Protokollierung im Logfile:'),
+        'debug' => array('typ' => 'checkbox', 'bezeichnung' => 'Debugging im Log:'),
         'ssl_ignore' => array('typ' => 'checkbox', 'bezeichnung' => 'SSL-Prüfung abschalten:', 'info' => 'Nur für Testzwecke!'),
         'ImportWoocommerceApiKey' => array('typ' => 'text', 'bezeichnung' => '{|API Key:', 'size' => 60),
         'ImportWoocommerceApiSecret' => array('typ' => 'text', 'bezeichnung' => '{|API Secret|}:', 'size' => 60),
@@ -1632,9 +1644,16 @@ class Shopimporter_Woocommerce extends ShopimporterBase
       $options[CURLOPT_HTTPHEADER] = $headers;
     }
     curl_setopt_array($ch, $options);
-    $raw = curl_exec($ch);
-    $error = curl_error($ch);
-    $information = curl_getinfo($ch);
+    // Retry transient read failures; repeating a media POST can create duplicates.
+    $maxAttempts = $postdata === null ? 3 : 1;
+    for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
+      $raw = curl_exec($ch);
+      $error = curl_error($ch);
+      $information = curl_getinfo($ch);
+      if ($error === '' && $information['http_code'] < 500) {
+        break;
+      }
+    }
     curl_close($ch);
     $response = $raw === false ? null : json_decode($raw, true);
     $result = [
@@ -1676,7 +1695,7 @@ class Shopimporter_Woocommerce extends ShopimporterBase
                     getdata: [
                         'search' => $datei['filename']
                     ],
-                    debug: true,
+                    debug: $this->debug,
                     ssl_ignore: $this->ssl_ignore
             );
 
@@ -1692,12 +1711,10 @@ class Shopimporter_Woocommerce extends ShopimporterBase
                             method: 'POST',
                             content_disposition: 'attachment; filename="' . $datei['filename'] . '"',
                             content_type: $datei['mimetype'] ?: 'application:octet-stream',
-                            debug: true,
+                            debug: $this->debug,
                             ssl_ignore: $this->ssl_ignore
                     );
-
                     $response = $result['response'];
-
                     if ($result['status'] != 1 || $response['id'] != $file_wordpress_id) {
                         $uploadFilesResult['success'] = false;
                         $fileResult['success'] = false;
@@ -1714,7 +1731,7 @@ class Shopimporter_Woocommerce extends ShopimporterBase
                             method: 'POST',
                             content_disposition: 'attachment; filename="' . $datei['filename'] . '"',
                             content_type: $datei['mimetype'] ?: 'application:octet-stream',
-                            debug: true,
+                            debug: $this->debug,
                             ssl_ignore: $this->ssl_ignore
                     );
                     $response = $result['response'] ?? [];
@@ -1732,12 +1749,17 @@ class Shopimporter_Woocommerce extends ShopimporterBase
                 $uploadFilesResult['success'] = false;
                 $fileResult['success'] = false;
                 $fileResult['status'] = 'media search failed';
+        		$fileResult['result'] = $result;
+                $this->logger->error(
+	                'WooCommerce upload file',
+                    $fileResult
+	            );
             }
             $uploadFilesResult['files'][] = $fileResult;
         }
         $this->logger->debug(
-                'WooCommerce upload files',
-                $uploadFilesResult
+            'WooCommerce upload files',
+            $uploadFilesResult
         );
 
         return($uploadFilesResult);
