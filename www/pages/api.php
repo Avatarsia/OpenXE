@@ -8350,7 +8350,7 @@ XML;
     return $deXml;
   }
 
-  function XMLPost()
+  function XMLPost(&$articleHtmlEncoded = false)
   {
     if(isset($this->app->Secure->POST['xml'])) {
       $xml = $this->app->Secure->POST['xml'];
@@ -8453,6 +8453,7 @@ XML;
     }
     else if(in_array($action, ['ArtikelEdit', 'ArtikelCreate','ArtikelGet']))
     {
+      $articleHtmlEncoded = $isHtmlTransformation;
       if($api_cleanutf8 == true){
         $this->XMLCleanUTF8($tmp, false, $isHtmlTransformation);
       }
@@ -10272,9 +10273,31 @@ XML;
   }
 
 
+  private function updateArticleFields($id, array $fields, $htmlEncoded)
+  {
+    $id = (int)$id;
+    $columns = $this->app->DB->SelectFirstCols("SHOW COLUMNS FROM artikel");
+    $allowed = array_flip($columns);
+    unset($allowed['id']);
+    foreach ($fields as $key => $value) {
+      if (!isset($allowed[$key])) {
+        continue;
+      }
+      $value = is_array($value) ? '' : (string)$value;
+      if ($htmlEncoded) {
+        $value = html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+      }
+      if ($key === 'internerkommentar') {
+        $value = strip_tags($value);
+      }
+      $value = $this->app->DB->real_escape_string($value);
+      $this->app->DB->Update("UPDATE artikel SET `$key`='$value' WHERE id='$id' LIMIT 1");
+    }
+  }
+
   function ApiArtikelCreate($internal = false)
   {
-    $xmldata = $this->XMLPost();
+    $xmldata = $this->XMLPost($articleHtmlEncoded);
     // anlegen der adresse
     $felder = array();
     if($xmldata['name_de']!="" && !is_array($xmldata['name_de'])) {
@@ -10355,26 +10378,7 @@ XML;
 
     $this->app->DB->Update("UPDATE artikel SET logdatei=now() WHERE id='$id' LIMIT 1");
 
-    foreach($xmldata as $key=>$value)
-    {
-      if(is_array($value))$value="";
-      if(is_array($value))$value="";
-      if($key=="beschreibung_de") $value = html_entity_decode($value);
-      if($key=="beschreibung_en") $value = html_entity_decode($value);
-      if($key=="uebersicht_de") $value = html_entity_decode($value);
-      if($key=="uebersicht_en") $value = html_entity_decode($value);
-      if($key=="links_de") $value = html_entity_decode($value);
-      if($key=="links_en") $value = html_entity_decode($value);
-      if($key=="startseite_de") $value = html_entity_decode($value);
-      if($key=="startseite_en") $value = html_entity_decode($value);
-      if($key=="katalogtext_de") $value = html_entity_decode($value);
-      if($key=="katalogtext_de") $value = html_entity_decode($value);
-      if($key=="internerkommentar") $value = strip_tags(html_entity_decode($value));
-
-
-      if($key!="id")
-        $this->app->DB->Update("UPDATE artikel SET $key='$value' WHERE id='$id' LIMIT 1");
-    }
+    $this->updateArticleFields($id, $xmldata, $articleHtmlEncoded);
     // alle positionen der reihe nach
     if($xmldata['stueckliste_artikel']['artikel']['menge']  > 0)
     {
@@ -10526,7 +10530,7 @@ XML;
     $id = $this->app->Secure->GetGET("id");
     $nummer = $this->app->Secure->GetGET("nummer");
     $projekt = $this->app->Secure->GetGET("projekt");
-    $xmldata = $this->XMLPost();
+    $xmldata = $this->XMLPost($articleHtmlEncoded);
     if($nummer=="" && !empty($xmldata['nummer']))
       $nummer = $xmldata['nummer'];
 
@@ -10628,24 +10632,7 @@ XML;
 
     $this->app->DB->Update("UPDATE artikel SET logdatei=now() WHERE id='$id' LIMIT 1");
 
-    foreach($xmldata as $key=>$value)
-    {
-      if(is_array($value))$value="";
-      if($key=="beschreibung_de") $value = html_entity_decode($value);
-      if($key=="beschreibung_en") $value = html_entity_decode($value);
-      if($key=="uebersicht_de") $value = html_entity_decode($value);
-      if($key=="uebersicht_en") $value = html_entity_decode($value);
-      if($key=="links_de") $value = html_entity_decode($value);
-      if($key=="links_en") $value = html_entity_decode($value);
-      if($key=="startseite_de") $value = html_entity_decode($value);
-      if($key=="startseite_en") $value = html_entity_decode($value);
-      if($key=="katalogtext_de") $value = html_entity_decode($value);
-      if($key=="katalogtext_de") $value = html_entity_decode($value);
-      if($key=="internerkommentar") $value = strip_tags(html_entity_decode($value));
-
-      if($key!="id")
-        $this->app->DB->Update("UPDATE artikel SET $key='$value' WHERE id='$id' LIMIT 1");
-    }
+    $this->updateArticleFields($id, $xmldata, $articleHtmlEncoded);
 
     if($xmldata['stueckliste_artikel']['artikel']['menge']  > 0)
     {
