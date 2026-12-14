@@ -108,6 +108,9 @@ feature/api-artikelbaum-onlineshops
 # Legacy API ArtikelLagerKorrektur: absolute stock correction (inventory) without documents
 feature/api-artikel-lagerkorrektur
 
+# DHL REST: additional insurance, mandatory profile attribute, DHL warnings on created labels
+feature/dhl-rest-additional-insurance
+
 integration/briefpapier-logo-formate
 
 # Briefpapier PDF layout enhancements: subtle gray labels, item divider lines, total separator line
