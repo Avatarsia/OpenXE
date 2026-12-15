@@ -164,7 +164,10 @@ class fpdi extends fpdf_tpl
             foreach ($this->parsers as $filename => $p) {
                 $this->current_parser =& $this->parsers[$filename];
                 if (is_array($this->obj_stack[$filename])) {
-                    foreach ($this->obj_stack[$filename] as $n => $obj_data) {
+                    // Writing an object can enqueue more references (e.g. fonts in nested forms).
+                    while (!empty($this->obj_stack[$filename])) {
+                        $obj_data = reset($this->obj_stack[$filename]);
+                        $n = key($this->obj_stack[$filename]);
                         $nObj = $this->current_parser->pdf_resolve_object($this->current_parser->c, $obj_data[1]);
 
                         $this->_newobj($obj_data[0]);
