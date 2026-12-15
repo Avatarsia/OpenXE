@@ -709,6 +709,15 @@ function upgrade_main(string $directory,bool $verbose, bool $check_git, bool $do
             }
         }
 
+        // Preserve existing schedules and explicit deactivation.
+        if ($do_db) {
+            $upgrade_sql[] = "INSERT INTO prozessstarter
+                (bezeichnung, bedingung, art, startzeit, letzteausfuerhung, periode, recommended_period,
+                 typ, parameter, aktiv, mutex, mutexcounter, firma, art_filter, status)
+                SELECT 'DHL REST Sendungsverfolgung', '', 'periodisch', '2020-01-01 00:00:00',
+                       '2020-01-01 00:00:00', 1, 1, 'cronjob', 'dhl_tracking', 1, 0, 0, 1, '', ''
+                WHERE NOT EXISTS (SELECT 1 FROM prozessstarter WHERE parameter = 'dhl_tracking')";
+        }
         echo_out(count($upgrade_sql)." upgrade statements\n");
 
         if ($do_db) {
