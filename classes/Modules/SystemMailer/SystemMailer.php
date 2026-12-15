@@ -24,6 +24,13 @@ final class SystemMailer
     /** @var MailerTransportFactory $factory */
     private $factory;
 
+    private $lastSentMimeMessage = '';
+
+    public function getLastSentMimeMessage(): string
+    {
+        return $this->lastSentMimeMessage;
+    }
+
     /** @var MailLogService $emailLog */
     private $emailLog;
 
@@ -59,11 +66,15 @@ final class SystemMailer
      */
     public function send(EmailMessage $email, EmailBackupAccount $account, &$mailerror_text): bool
     {
+        $this->lastSentMimeMessage = '';
         $transport = $this->factory->createMailerTransport($account);
         $email = $this->cleaner->cleanEmailBody($email);
         $mailer = new Mailer($transport);
         try {
             $success = $mailer->send($email);
+            if ($success && method_exists($transport, 'getLastMimeMessage')) {
+                $this->lastSentMimeMessage = $transport->getLastMimeMessage();
+            }
             $this->emailLog->logOutgoingMail($email, $account, $transport->getStatus());
             if ($transport->hasErrors()) {               
 
@@ -116,6 +127,7 @@ final class SystemMailer
         $bccs = [],
         &$mailerror_text
     ): bool {
+        $this->lastSentMimeMessage = '';
         //cannot use Mailer component if no emailbackup account exists
         $account = null;
 

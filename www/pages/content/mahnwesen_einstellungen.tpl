@@ -13,6 +13,11 @@
                 <input type="submit" name="submit" value="Speichern">
             </fieldset>
         </form>
+        <fieldset>
+            <legend>{|Verzugskosten|}</legend>
+            <a class="button button-secondary" href="index.php?module=verzugskosten&amp;action=basiszins">{|Basiszinss&auml;tze|}</a>
+            <span style="margin-left:8px;color:#666;"><i>{|Basiszinss&auml;tze nach &sect; 247 BGB verwalten und bei der Bundesbank abrufen|}</i></span>
+        </fieldset>
         [TAB1]
         [TAB1NEXT]
     </div>

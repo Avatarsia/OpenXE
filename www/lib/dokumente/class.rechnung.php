@@ -26,6 +26,8 @@ class RechnungPDF extends BriefpapierCustom {
   public $doctype;
   /** @var int $doctypeid */
   public $doctypeid;
+  /** @var array|null $verzugskosten */
+  protected $verzugskosten = null;
 
   /**
    * RechnungPDF constructor.
@@ -41,6 +43,53 @@ class RechnungPDF extends BriefpapierCustom {
     $this->doctype="rechnung";
     $this->doctypeOrig="Rechnung";
     parent::__construct($this->app,$projekt,$styleData);
+  }
+
+  /**
+   * Setzt optionale Verzugskosten-Daten fuer das Mahnungs-PDF.
+   *
+   * Erwartet das Array-Format von VerzugskostenErgebnis::toArray() sowie optional
+   * 'rechnungsbetrag' (float) und 'bezahlt' (float).
+   *
+   * @param array|null $daten
+   *
+   * @return void
+   */
+  public function setVerzugskosten(?array $daten): void
+  {
+    $this->verzugskosten = $daten;
+    if(isset($this->totals) && is_array($this->totals))
+    {
+      if($daten === null)
+      {
+        unset($this->totals['verzugskosten']);
+      } else
+      {
+        $verzugskosten = $daten;
+        if(!isset($verzugskosten['rechnungsbetrag']) && isset($this->totals['total']))
+        {
+          $verzugskosten['rechnungsbetrag'] = round((float)$this->totals['total'], 2);
+        }
+        if(!isset($verzugskosten['bezahlt']) && isset($verzugskosten['rechnungsbetrag'], $verzugskosten['offen']))
+        {
+          $verzugskosten['bezahlt'] = max(0.0, round((float)$verzugskosten['rechnungsbetrag'] - (float)$verzugskosten['offen'], 2));
+        }
+        $this->totals['verzugskosten'] = $verzugskosten;
+      }
+    }
+  }
+
+  /**
+   * Suffix fuer den Archiv-Dateinamen bei abweichendem Titel. Der PDF-Archiv-Tab zeigt den Teil
+   * nach dem letzten "_" als Belegnr; Mahnwesen-Dokumente sollen dort als solche erkennbar sein.
+   */
+  public static function archivSuffix(string $titel): string
+  {
+    if(preg_match('/^\s*(Zahlungserinnerung|Mahnung)/i', $titel, $treffer))
+    {
+      return ucfirst(strtolower($treffer[1]));
+    }
+    return 'INFO';
   }
 
   public function GetRechnung($id, $titel_abw="",$doppeltmp=0, $_datum = null, $text_abw = '')
@@ -654,18 +703,32 @@ class RechnungPDF extends BriefpapierCustom {
     if($this->app->erp->RechnungMitUmsatzeuer($id))
     {
       //$this->setTotals(array("totalArticles"=>$summe,"total"=>$summe + $summeV + $summeR,"totalTaxV"=>$summeV,"totalTaxR"=>$summeR,"totalR"=>$totalR,"totalV"=>$totalV));
-      $this->setTotals(array("totalArticles"=>$summe,"total"=>($gesamtsumme != 0?$gesamtsumme:( $summe + $gesamtsteuern)),"summen"=>$summen,"totalTaxV"=>0,"totalTaxR"=>0));
+      $totals = array("totalArticles"=>$summe,"total"=>($gesamtsumme != 0?$gesamtsumme:( $summe + $gesamtsteuern)),"summen"=>$summen,"totalTaxV"=>0,"totalTaxR"=>0);
     } else
     {
-      $this->setTotals(array("totalArticles"=>$summe,"total"=>($gesamtsumme != 0?$gesamtsumme:$summe)));
+      $totals = array("totalArticles"=>$summe,"total"=>($gesamtsumme != 0?$gesamtsumme:$summe));
     }
+    if($this->verzugskosten !== null)
+    {
+      $verzugskosten = $this->verzugskosten;
+      if(!isset($verzugskosten['rechnungsbetrag']))
+      {
+        $verzugskosten['rechnungsbetrag'] = round((float)$totals['total'], 2);
+      }
+      if(!isset($verzugskosten['bezahlt']) && isset($verzugskosten['offen']))
+      {
+        $verzugskosten['bezahlt'] = max(0.0, round((float)$verzugskosten['rechnungsbetrag'] - (float)$verzugskosten['offen'], 2));
+      }
+      $totals['verzugskosten'] = $verzugskosten;
+    }
+    $this->setTotals($totals);
 
     /* Dateiname */
     $tmp_name = str_replace(' ','',trim($this->recipient['enterprise']));
     $tmp_name = str_replace('.','',$tmp_name);
 
     if($titel_abw != "")
-      $this->filename = $datum2."_RE".$belegnr."_INFO.pdf";
+      $this->filename = $datum2."_RE".$belegnr."_".self::archivSuffix($titel_abw).".pdf";
     else
       $this->filename = $datum2."_RE".$belegnr.".pdf";
 

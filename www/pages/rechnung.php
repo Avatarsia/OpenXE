@@ -15,6 +15,8 @@
 <?php
 use Xentral\Components\Pdf\Exception\PdfComponentExceptionInterface;
 use Xentral\Components\Pdf\PdfMerger;
+use Xentral\Components\Http\Session\SessionHandler;
+use Xentral\Modules\Verzugskosten\Service\MahnungEmlService;
 
 include_once __DIR__.'/_gen/rechnung.php';
 //require_once("Payment/DTA.php"); //PEAR
@@ -959,6 +961,129 @@ class Rechnung extends GenRechnung
     $tmp = new EasyTable($this->app);
     $tmp->Query("SELECT zeit,bearbeiter,grund FROM rechnung_protokoll WHERE rechnung='$id' ORDER by zeit DESC",0,"");
     $tmp->DisplayNew('PROTOKOLL',"Protokoll","noAction");
+
+    $emlRows = $this->app->DB->SelectArr("SELECT DISTINCT d.id, d.titel, v.datum, v.ersteller
+        FROM datei d INNER JOIN datei_stichwoerter s ON s.datei=d.id
+        INNER JOIN datei_version v ON v.datei=d.id
+        WHERE d.geloescht=0 AND s.subjekt='mahnung' AND s.objekt='rechnung' AND s.parameter='".(int)$id."'
+        AND v.version=(SELECT MAX(v2.version) FROM datei_version v2 WHERE v2.datei=d.id)
+        AND LOWER(v.dateiname) LIKE '%.eml' ORDER BY v.datum DESC, d.id DESC");
+    $esc = static function ($value) { return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8'); };
+    $theme = $esc(!empty($this->app->Conf->WFconf['defaulttheme']) ? $this->app->Conf->WFconf['defaulttheme'] : 'new');
+    $canResend = $this->app->erp->RechteVorhanden('mahnwesen', 'emlresend')
+        && $this->app->erp->RechteVorhanden('mahnwesen', 'list')
+        && $this->app->erp->RechteVorhanden('rechnung', 'edit');
+    $token = '';
+    if ($emlRows && $canResend) {
+      $session = $this->app->Container->get('Session');
+      $token = $session->createCsrfToken('mahnung_eml_'.(int)$id);
+      SessionHandler::commitSession($session);
+    }
+    $emlHtml = '<style>'
+      .'table.mkTable.mahnung-eml-table{width:100%;max-width:100%;border-collapse:collapse;border:0;box-sizing:border-box;font-size:12px;color:var(--grey,#48494B);}'
+      .'table.mkTable.mahnung-eml-table thead th{background:#e0e0e0;color:var(--grey,#48494B);font-weight:bold;text-align:left;padding:5px;border-right:1px solid #fff;border-bottom:1px solid #fff;white-space:nowrap;}'
+      .'table.mkTable.mahnung-eml-table thead th:last-child,table.mkTable.mahnung-eml-table tbody tr td:last-child{border-right:0;}'
+      .'table.mkTable.mahnung-eml-table thead th.mahnung-eml-col-actions{text-align:center;width:1%;}'
+      .'table.mkTable.mahnung-eml-table tbody tr.mahnung-eml-even td{background:#fff;}'
+      .'table.mkTable.mahnung-eml-table tbody tr.mahnung-eml-odd td{background:#f5f6f8;}'
+      .'table.mkTable.mahnung-eml-table tbody tr.mahnung-eml-row td{padding:6px 5px;vertical-align:top;border-right:1px solid #fff;border-bottom:0;line-height:1.35;}'
+      .'table.mkTable.mahnung-eml-table tbody tr.mahnung-eml-row.mahnung-eml-last td,table.mkTable.mahnung-eml-table tbody tr.mahnung-eml-action-row td{border-bottom:1px solid #e0e2e6;}'
+      .'table.mkTable.mahnung-eml-table tbody tr.mahnung-eml-action-row td{padding:2px 5px 7px 5px;border-right:0;}'
+      .'.mahnung-eml-date{width:68px;white-space:normal;}'
+      .'.mahnung-eml-date-part{display:inline-block;white-space:nowrap;}'
+      .'.mahnung-eml-time-part{display:inline-block;white-space:nowrap;color:var(--text-color,#7a7c80);font-size:11px;}'
+      .'.mahnung-eml-subject,.mahnung-eml-recipient{word-break:break-word;overflow-wrap:anywhere;}'
+      .'.mahnung-eml-user{white-space:nowrap;}'
+      .'.mahnung-eml-actions{text-align:center;white-space:nowrap;width:1%;}'
+      .'.mahnung-eml-dl{display:inline-flex;align-items:center;gap:3px;padding:2px 4px;border-radius:3px;border:1px solid transparent;color:var(--grey,#48494B);text-decoration:none;font-size:11px;line-height:1.2;white-space:nowrap;}'
+      .'.mahnung-eml-dl:hover{background:#eceef2;border-color:#d5d8de;color:#222;text-decoration:none;}'
+      .'.mahnung-eml-dl img{display:block;flex:0 0 auto;}'
+      .'.mahnung-eml-resend-bar{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;}'
+      .'.mahnung-eml-input{flex:1 1 180px;min-width:0;height:26px;box-sizing:border-box;padding:2px 8px;margin:0;font-size:12px;font-family:inherit;color:var(--grey,#48494B);background:var(--textfield-background,#fff);border:1px solid var(--textfield-border,#d9d9d9);border-radius:3px;}'
+      .'.mahnung-eml-input:focus{outline:none;border-color:var(--button-secondary-border-color,#2DCA73);box-shadow:0 0 0 2px rgba(45,202,115,0.15);}'
+      .'.mahnung-eml-input::placeholder{color:var(--text-color,#929292);}'
+      .'button.button.button-secondary.mahnung-eml-btn{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 10px;margin:0;font-size:11px;line-height:1;white-space:nowrap;flex:0 0 auto;}'
+      .'button.button.button-secondary.mahnung-eml-btn:hover:not([disabled]){background-color:rgba(45,202,115,0.1);}'
+      .'button.button.button-secondary.mahnung-eml-btn[disabled]{opacity:0.6;}'
+      .'table.mkTable.mahnung-eml-table tbody tr.mahnung-eml-empty td{background:#fff;padding:8px 6px;color:var(--text-color,#929292);font-style:italic;}'
+      .'</style>'
+      .'<div class="table-responsive"><table class="mkTable easytable mahnung-eml-table"><thead><tr>'
+      .'<th>Datum</th><th>Betreff</th><th>Empf&auml;nger</th><th>Bearbeiter</th><th class="mahnung-eml-col-actions">Aktionen</th>'
+      .'</tr></thead><tbody>';
+    if (empty($emlRows)) {
+      $emlHtml .= '<tr class="mahnung-eml-empty"><td colspan="5">Keine archivierten Mahnungen vorhanden.</td></tr>';
+    }
+    $rowIndex = 0;
+    foreach ($emlRows ?: [] as $emlRow) {
+      try {
+        $mime = MahnungEmlService::load($this->app, (int)$id, (int)$emlRow['id']);
+        $recipient = MahnungEmlService::decodedHeader($mime, 'To');
+      } catch (Throwable $e) {
+        $recipient = 'EML nicht lesbar';
+      }
+      $fileId = (int)$emlRow['id'];
+      $zebraClass = ($rowIndex % 2 === 0) ? 'mahnung-eml-even' : 'mahnung-eml-odd';
+      $datumRaw = trim((string)$emlRow['datum']);
+      $datumParts = preg_split('/\s+/', $datumRaw, 2);
+      if (count($datumParts) === 2) {
+        $datumHtml = '<span class="mahnung-eml-date-part">'.$esc($datumParts[0]).'</span> '
+          .'<span class="mahnung-eml-time-part">'.$esc($datumParts[1]).'</span>';
+      } else {
+        $datumHtml = '<span class="mahnung-eml-date-part">'.$esc($datumRaw).'</span>';
+      }
+      $rowClass = 'mahnung-eml-row '.$zebraClass.($canResend ? '' : ' mahnung-eml-last');
+      $emlHtml .= '<tr class="'.$rowClass.'">'
+        .'<td class="mahnung-eml-date">'.$datumHtml.'</td>'
+        .'<td class="mahnung-eml-subject">'.$esc($emlRow['titel']).'</td>'
+        .'<td class="mahnung-eml-recipient">'.$esc($recipient).'</td>'
+        .'<td class="mahnung-eml-user">'.$esc($emlRow['ersteller']).'</td>'
+        .'<td class="mahnung-eml-actions">'
+        .'<a class="mahnung-eml-dl" href="index.php?module=dateien&amp;action=send&amp;id='.$fileId.'" title="EML herunterladen" aria-label="EML herunterladen">'
+        .'<img src="themes/'.$theme.'/images/download.svg" alt="" width="15" height="15"><span>EML</span></a>'
+        .'</td></tr>';
+      if ($canResend) {
+        // Associate controls explicitly with their per-archive POST form.
+        $formId = 'mahnung_eml_'.$fileId;
+        $emlHtml .= '<tr class="mahnung-eml-action-row '.$zebraClass.'"><td colspan="5">'
+          .'<form id="'.$formId.'" class="mahnung-eml-form" method="post" action="index.php?module=mahnwesen&amp;action=emlresend" data-original-recipient="'.$esc($recipient).'"></form>'
+          .'<input form="'.$formId.'" type="hidden" name="rechnung_id" value="'.(int)$id.'">'
+          .'<input form="'.$formId.'" type="hidden" name="file_id" value="'.$fileId.'">'
+          .'<input form="'.$formId.'" type="hidden" name="csrf_token" value="'.$esc($token).'">'
+          .'<div class="mahnung-eml-resend-bar">'
+          .'<input form="'.$formId.'" type="email" name="empfaenger_neu" maxlength="254" class="mahnung-eml-input" placeholder="andere Adresse (optional)" title="Leer lassen f&uuml;r Versand an urspr&uuml;ngliche Empf&auml;nger" aria-label="Andere Empf&auml;ngeradresse (optional)">'
+          .'<button form="'.$formId.'" type="submit" class="button button-secondary mahnung-eml-btn" title="Mahnung erneut senden">Erneut senden</button>'
+          .'</div></td></tr>';
+      }
+      $rowIndex++;
+    }
+    $emlHtml .= '</tbody></table></div>';
+    if ($emlRows && $canResend) {
+      $emlHtml .= '<script>(function(){'
+        .'if(window.__mahnungEmlResendBound){return;}'
+        .'window.__mahnungEmlResendBound=true;'
+        .'document.addEventListener("submit",function(e){'
+        .'var form=e.target;'
+        .'if(!form||!form.classList||!form.classList.contains("mahnung-eml-form")){return;}'
+        .'if(form.dataset.submitting==="1"){e.preventDefault();return;}'
+        .'var input=form.elements["empfaenger_neu"]||null;'
+        .'var override=input?input.value.trim():"";'
+        .'if(input){input.value=override;}'
+        .'var orig=(form.getAttribute("data-original-recipient")||"").trim();'
+        .'var msg=override!==""'
+        .'?("Mahnung erneut an "+override+" senden?")'
+        .':(orig!==""'
+        .'?("Mahnung erneut an die urspr\\u00fcnglichen Empf\\u00e4nger ("+orig+") senden?")'
+        .':"Mahnung erneut an die urspr\\u00fcnglichen Empf\\u00e4nger senden?");'
+        .'if(!window.confirm(msg)){e.preventDefault();return;}'
+        .'form.dataset.submitting="1";'
+        .'for(var i=0;i<form.elements.length;i++){'
+        .'var el=form.elements[i];'
+        .'if(el.tagName==="BUTTON"&&el.type==="submit"){el.disabled=true;el.setAttribute("aria-busy","true");}'
+        .'}'
+        .'});'
+        .'})();</script>';
+    }
+    $this->app->Tpl->Set('MAHNPROTOKOLL', $emlHtml);
 
 /*
     $query = $this->app->DB->SelectArr("SELECT zeit,bearbeiter,grund FROM rechnung_protokoll WHERE rechnung='$id' ORDER by zeit");

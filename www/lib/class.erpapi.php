@@ -36,6 +36,7 @@ class erpAPI
   var $commonreadonly=0;
   var $menucounter=0;
   var $mail_error=0;
+  public $mail_last_mime = '';
   var $beschriftung_sprache="";
   var $check_column_missing_run=false;
   var $check_column_missing=array();
@@ -25326,6 +25327,7 @@ function ChargenMHDAuslagern($artikel, $menge, $lagerplatztyp, $lpid,$typ,$wert,
 */
 function MailSendFinal($from,$from_name,$to,$to_name,$betreff,$text,$files="",$projekt="",$signature=true,$cc="",$bcc="", $system = false)
 {
+  $this->mail_last_mime = '';
   // keine leeren email versenden
   if($text=="" && $betreff=="") {
      $this->mail_error =  "Mailer Error: " . "Empty mail.";
@@ -25487,9 +25489,7 @@ function MailSendFinal($from,$from_name,$to,$to_name,$betreff,$text,$files="",$p
 
       if (!empty($recipients)) {
           // This will build the mail with phpmailer 6 and send it out
-          // There is no way to retrieve the created mail e.g. for IMAP output
-          // This should be migrated to laminas-mail (used for imap)
-          // Phpmailer 6 can then be removed
+          // Capture the actual sent MIME for optional document archiving.
           $sysMailerSent = $sysMailer->composeAndSendEmail(
               $from,
               $from_name,
@@ -25501,6 +25501,9 @@ function MailSendFinal($from,$from_name,$to,$to_name,$betreff,$text,$files="",$p
               $bccRecipients,
               $sendmail_error
           );
+          if ($sysMailerSent) {
+              $this->mail_last_mime = $sysMailer->getLastSentMimeMessage();
+          }
       } else {
         $sendmail_error = "Kein Empf&auml;nger angegeben";
       }    
