@@ -2,6 +2,9 @@
   "first": "feature/ci-workflow",
   "last": "config/production-remote-override",
   "requires": {
+    "feature/dhl-rest-tracking": [
+      "feature/dhl-rest-additional-insurance"
+    ],
     "integration/briefpapier-logo-formate": [
       "php85-upgrade",
       "feature/dark-theme"
