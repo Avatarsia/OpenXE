@@ -111,6 +111,9 @@ feature/api-artikel-lagerkorrektur
 # DHL REST: additional insurance, mandatory profile attribute, DHL warnings on created labels
 feature/dhl-rest-additional-insurance
 
+# DHL REST: scheduled shipment tracking with request limits
+feature/dhl-rest-tracking
+
 integration/briefpapier-logo-formate
 
 # Briefpapier PDF layout enhancements: subtle gray labels, item divider lines, total separator line
