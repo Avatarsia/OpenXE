@@ -8,6 +8,49 @@ class SalesPriceResource extends AbstractResource
 {
     const TABLE_NAME = 'verkaufspreise';
 
+    /**
+     * Change only the validity end of one existing, non-deleted price.
+     *
+     * @param int   $id
+     * @param array $input
+     * @return \Xentral\Modules\Api\Resource\Result\ItemResult
+     */
+    public function editValidity($id, array $input)
+    {
+        if (array_keys($input) !== ['gueltig_bis']) {
+            throw new \Xentral\Modules\Api\Exception\InvalidArgumentException('Expected only gueltig_bis');
+        }
+        $date = $input['gueltig_bis'];
+        if ($date !== null && (!is_string($date)
+            || !preg_match('/^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$/D', $date)
+            || !checkdate((int)substr($date, 5, 2), (int)substr($date, 8, 2), (int)substr($date, 0, 4)))) {
+            throw new \Xentral\Modules\Api\Exception\InvalidArgumentException('Invalid gueltig_bis date');
+        }
+        $date = $date === null ? '0000-00-00' : $date;
+        $this->db->beginTransaction();
+        try {
+            $row = $this->db->fetchRow(
+                'SELECT id FROM verkaufspreise WHERE id = :id AND geloescht <> 1 FOR UPDATE',
+                ['id' => $id]
+            );
+            if (empty($row)) {
+                throw new \Xentral\Modules\Api\Exception\ResourceNotFoundException();
+            }
+            $this->db->perform(
+                'UPDATE verkaufspreise SET gueltig_bis = :gueltig_bis WHERE id = :id AND geloescht <> 1',
+                ['id' => $id, 'gueltig_bis' => $date]
+            );
+            $this->db->commit();
+        } catch (\Throwable $exception) {
+            $this->db->rollBack();
+            throw $exception;
+        }
+
+        return new \Xentral\Modules\Api\Resource\Result\ItemResult([
+            'id' => (int)$id, 'gueltig_bis' => $date,
+        ]);
+    }
+
     protected function configure()
     {
         $this->setTableName(self::TABLE_NAME);
