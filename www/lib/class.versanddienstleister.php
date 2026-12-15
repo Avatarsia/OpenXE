@@ -222,6 +222,9 @@ abstract class Versanddienstleister
       foreach ($fields as $name => $val) {
 
         if ($modul === $this->app->Secure->GetPOST('modul_name')) {
+          if (($val['typ'] ?? '') === 'password' && $this->app->Secure->GetPOST($name) === '********') {
+            continue;
+          }
           $json[$name] = $this->app->Secure->GetPOST($name, '', '', 1);
         }
 
@@ -265,6 +268,10 @@ abstract class Versanddienstleister
         }
       }
       switch ($val['typ'] ?? 'text') {
+        case 'password':
+          $html .= '<input type="password" autocomplete="new-password" name="' . $name . '" id="' . $name
+              . '" value="' . (empty($form[$name]) ? '' : '********') . '" />';
+          break;
         case 'textarea':
           $html .= '<textarea name="' . $name . '" id="' . $name . '">' . ($form[$name] ?? '') . '</textarea>';
           break;

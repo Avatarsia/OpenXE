@@ -10,6 +10,7 @@ use Xentral\Components\Logger\Logger;
 use Xentral\Carrier\DhlRest\AdditionalInsurance;
 use Xentral\Carrier\DhlRest\DhlRestApi;
 use Xentral\Carrier\DhlRest\DhlRestApiException;
+use Xentral\Carrier\DhlRest\DhlTrackingApi;
 use Xentral\Modules\ShippingMethod\Model\AddressType;
 use Xentral\Modules\ShippingMethod\Model\CreateShipmentResult;
 use Xentral\Modules\ShippingMethod\Model\Product;
@@ -31,6 +32,7 @@ require_once dirname(__DIR__) . '/class.versanddienstleister.php';
 class Versandart_dhl_rest extends Versanddienstleister
 {
 
+    private ?DhlTrackingApi $trackingApi = null;
     protected Logger $logger;
 
     public function __construct(ApplicationCore $app, ?int $id)
@@ -57,6 +59,8 @@ class Versandart_dhl_rest extends Versanddienstleister
                                'info' => 'Passwort des DHL Geschäftskunden-Kontos'],
             'api_key'      => ['typ' => 'text', 'bezeichnung' => 'API Key:',
                                'info' => 'API Key aus dem DHL Developer Portal – anlegen unter <a href="https://developer.dhl.com/" target="_blank">https://developer.dhl.com/</a> DHL Paket DE Versenden (Post & Paket Deutschland) / Parcel DE Shipping (Post & Parcel Germany)'],
+            'tracking_api_key' => ['typ' => 'password', 'bezeichnung' => 'Tracking API Key:',
+                                   'info' => 'DHL Shipment Tracking - Unified. Leer verwendet DHL_TRACKING_API_KEY.'],
             'sandbox'      => ['typ' => 'checkbox', 'bezeichnung' => 'Testumgebung (Sandbox):'],
 
             'profile'     => ['typ' => 'text', 'bezeichnung' => 'Gruppenprofil:',
@@ -107,6 +111,9 @@ class Versandart_dhl_rest extends Versanddienstleister
 
     public function ValidateSettings(array &$form): array
     {
+        if (($form['tracking_api_key'] ?? '') === '********') {
+            $form['tracking_api_key'] = $this->settings->tracking_api_key ?? '';
+        }
         try {
             AdditionalInsurance::parseArticleAmounts((string)($form['insurance_articles'] ?? ''));
         } catch (InvalidArgumentException $e) {
@@ -247,9 +254,29 @@ class Versandart_dhl_rest extends Versanddienstleister
         return $result;
     }
 
+    public function trackingClient(): ?DhlTrackingApi
+    {
+        $apiKey = trim($this->settings->tracking_api_key ?? '');
+        if ($apiKey === '') {
+            $apiKey = trim((string) getenv('DHL_TRACKING_API_KEY'));
+        }
+        if ($apiKey === '' || !empty($this->settings->sandbox)) {
+            return null;
+        }
+        return $this->trackingApi ??= new DhlTrackingApi($apiKey);
+    }
+
     public function GetShipmentStatus(string $tracking): ShipmentStatus|null
     {
-        return null;
+        if (trim($tracking) === '') {
+            return null;
+        }
+        try {
+            return $this->trackingClient()?->getStatus(trim($tracking));
+        } catch (RuntimeException $exception) {
+            $this->logger->warning('DHL shipment tracking: ' . $exception->getMessage());
+            return null;
+        }
     }
 
     // ── private helpers ──────────────────────────────────────────────────────
