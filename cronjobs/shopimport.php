@@ -920,7 +920,16 @@ if($shops) {
         $app->DB->Update("UPDATE prozessstarter SET letzteausfuerhung=NOW(), mutex = 1,mutexcounter=0 WHERE parameter = 'shopimport'");
         $gesamtanzahl = $app->remote->RemoteGetAuftraegeAnzahl($id);
         $app->DB->Update("UPDATE prozessstarter SET letzteausfuerhung=NOW(), mutex = 1,mutexcounter=0 WHERE parameter = 'shopimport'");
-        //if($gesamtanzahl > 1)$gesamtanzahl = 1;
+        // Shopware 6 returns a boolean. RemoteCommand can also return an error array.
+        if(is_bool($gesamtanzahl)) {
+          $gesamtanzahl = (int)$gesamtanzahl;
+        } elseif(is_string($gesamtanzahl) && ctype_digit($gesamtanzahl)) {
+          $gesamtanzahl = filter_var(ltrim($gesamtanzahl, '0') ?: '0', FILTER_VALIDATE_INT);
+        }
+        if(!is_int($gesamtanzahl) || $gesamtanzahl < 0) {
+          $logger->warning('Ungueltige Auftragsanzahl fuer Shop '.$id);
+          continue;
+        }
         if($gesamtanzahl > 0)
         {
           $logger->info("Hole ".$gesamtanzahl." aus Shop ".$id);
@@ -929,8 +938,10 @@ if($shops) {
             $app->DB->Update("UPDATE prozessstarter SET letzteausfuerhung=NOW(), mutex = 1,mutexcounter=0 WHERE parameter = 'shopimport'");
             $result = $app->remote->RemoteGetAuftrag($id);
 
-            if(is_array($result))
-            {
+            if(!is_array($result) || isset($result['errors']) || !isset($result[0]['id'])) {
+              $logger->warning('Auftragsabruf fuer Shop '.$id.' abgebrochen');
+              continue 2;
+            } else {
               $auftrag = $result[0]['id'];
               unset($tmpwarenkorb);
               if(isset($result[0]['warenkorbjson']))
