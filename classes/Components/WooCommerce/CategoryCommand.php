@@ -32,6 +32,7 @@ final class CategoryCommand
     private const ERP_NAME_LENGTH = 64;
     private const SHOP_NAME_LENGTH = 200;
     private const NOTE_BLOCKED = 'Kategorie ist fuer den Shop gesperrt';
+    private const LISTED_ARTICLES = 20;
     private const NOTE_WAS_BLOCKED = 'Die Kategorie war fuer den Shop gesperrt. Geaendert wurde nur das ERP.';
     private const NOTE_SETTLED = 'Zuvor offene ERP-Aenderungen wurden in den Shop uebernommen.';
     private const NOTE_ADDITIVE = 'Der Shop ergaenzt Kategorien nur (Kategoriezuordnung "Ergaenzen"). Entfernte Kategorien bleiben in WooCommerce stehen.';
@@ -293,7 +294,7 @@ final class CategoryCommand
         }
         if ($action === 'uebertragen') {
             $queued = $this->coupling->queueAll();
-            $notes = $this->exports ? [] : [self::NOTE_EXPORT_OFF];
+            $notes = [...($this->exports ? [] : [self::NOTE_EXPORT_OFF]), ...$this->uncategorizedNotes()];
             $failed = array_keys($this->coupling->queueErrors());
             if ($failed !== []) {
                 $notes[] = count($failed) . ' Artikel nicht vorgemerkt (Artikel-ID ' . implode(', ', $failed) . '). Bitte spaeter erneut versuchen.';
@@ -322,6 +323,23 @@ final class CategoryCommand
         );
         // Without any decision left, it has to be set up again.
         return ['kopplung' => $this->coupling->isSetUp(), 'artikel_geaendert' => $changed, 'vorgemerkt' => $queued, 'hinweise' => $notes];
+    }
+
+    /** @return list<string> */
+    private function uncategorizedNotes(): array
+    {
+        $entries = $this->coupling->entries($this->coupling->visibleArticles())[0];
+        $articles = array_keys(array_filter($entries, static fn (array $entry): bool => $entry['categories'] === []));
+        if ($articles === []) {
+            return [];
+        }
+        $note = 'Ohne Shop-Kategorie: ' . CategoryCoupling::productCount(count($articles)) . ' (Artikel-ID '
+            . implode(', ', array_slice($articles, 0, self::LISTED_ARTICLES))
+            . (count($articles) > self::LISTED_ARTICLES ? ' und weitere' : '') . ').';
+        if ($this->replaces) {
+            $note .= ' In WooCommerce ' . (count($articles) === 1 ? 'verliert es' : 'verlieren sie') . ' mit der Uebertragung alle Kategorien.';
+        }
+        return [$note];
     }
 
     /**
@@ -393,11 +411,7 @@ final class CategoryCommand
             $remove, $main);
         $before = $this->coupled ? $this->store->categoriesOf($articleId) : [];
         if ($target === self::BOTH) {
-            foreach ($added as $id) {
-                if (self::isBlocked($locked, $id)) {
-                    $notes[] = self::NOTE_BLOCKED;
-                }
-            }
+            $blocked = array_filter($added, static fn (int $id): bool => self::isBlocked($locked, $id));
             $erpChanged = $write();
             $remaining = $this->erp->ofArticle($articleId, true);
             $waiting = $this->waitingMains($remaining, $locked);
@@ -410,10 +424,11 @@ final class CategoryCommand
             $shopChanged = $this->coupling->reconcileArticle($articleId);
             // The named categories apply even if the ERP did not change, which ends an earlier exception.
             $named = $this->coupling->project($added);
-            $justified = $this->coupling->project($remaining);
-            $dropped = $this->coupling->project($remove);
-            $enforced = $this->writeShopAssignment($articleId, $named['main'], array_diff($dropped['main'], $justified['main']),
-                $named['filter'], array_diff($dropped['filter'], $justified['filter']));
+            $dropped = $this->coupling->endAssignment($articleId, $remove);
+            $enforced = $this->writeShopAssignment($articleId, $named['main'], $dropped['main'], $named['filter'], $dropped['filter']);
+            if ($blocked !== []) {
+                $notes[] = self::NOTE_BLOCKED . (in_array($main, $blocked, true) ? $this->stayNote($articleId, $remaining, $tree) : '');
+            }
             return [$erpChanged, $shopChanged || $enforced, $before];
         }
 
@@ -424,10 +439,23 @@ final class CategoryCommand
         $shopChanged = $this->settle($articleId, $locked, $notes);
         $erpChanged = $write();
         if ($erpChanged) {
-            $state = $this->coupling->project($this->erp->ofArticle($articleId, true));
-            $this->store->setCouplingState($articleId, $state['main'], $state['filter']);
+            $this->coupling->acceptAssignment($articleId, $assigned);
         }
         return [$erpChanged, $shopChanged, $before];
+    }
+
+    /** Why an article with a blocked main category stays in the shop. Empty if it does not. */
+    private function stayNote(int $articleId, array $erpIds, array $tree): string
+    {
+        $actual = $this->store->categoriesOf($articleId);
+        $reasons = array_filter(array_map(static fn (array $ids): array => array_intersect($ids, $actual), $this->coupling->reasons($erpIds)));
+        if ($reasons === []) {
+            return '';
+        }
+        $quoted = static fn (array $names): string => '"' . implode('", "', $names) . '"';
+        $nodes = array_intersect_key(self::nodes($this->store->tree()), array_flip(array_merge(...$reasons)));
+        return '. Der Artikel bleibt wegen ' . $quoted(array_column(array_intersect_key($tree, $reasons), 'pfad'))
+            . ' in der Shop-Kategorie ' . $quoted(array_column($nodes, 'name')) . '.';
     }
 
     /** Changes made before this command still belong to the shop. Returns whether the shop changed. */
@@ -674,7 +702,7 @@ final class CategoryCommand
         $nodeName = self::nodes($this->store->lockTree())[$link['node'] ?? 0]['name'] ?? $name;
         if ($moved && $link !== null && $link['status'] === self::LINKED) {
             $notes[] = 'Die Verknuepfung mit der Shop-Kategorie "' . $nodeName . '" wurde beendet, die Artikel bleiben dort.';
-        } elseif ($renamed && $nodeName !== $name) {
+        } elseif ($renamed && $nodeName !== ProductFilterExporter::plain($name)) {
             $notes[] = 'Die Shop-Kategorie heisst weiterhin "' . $nodeName . '".';
         }
         return [$notes, $moved];

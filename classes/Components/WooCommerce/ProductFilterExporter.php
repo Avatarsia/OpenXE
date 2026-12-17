@@ -153,7 +153,8 @@ final class ProductFilterExporter
         return $names;
     }
 
-    private static function plain($value): string
+    /** ERP names may contain HTML entities. */
+    public static function plain($value): string
     {
         $name = html_entity_decode((string) $value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
         // WordPress also collapses whitespace in term names.

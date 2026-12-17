@@ -191,7 +191,9 @@ runApiTests([
         couplingArticle($db, 111, [], '', 0, 0);
         foreach ([1, 2] as $run) {
             $data = apiData($db, 'PUT', '/v1/shopkategorien/kopplung', [], ['shop' => 2, 'aktion' => 'uebertragen']);
-            expectSame(['kopplung' => true, 'artikel_geaendert' => 0, 'vorgemerkt' => 5, 'hinweise' => []], $data, "Run $run");
+            expectSame(['kopplung' => true, 'artikel_geaendert' => 0, 'vorgemerkt' => 5, 'hinweise' => [
+                'Ohne Shop-Kategorie: 1 sichtbares Produkt (Artikel-ID 104). In WooCommerce verliert es mit der Uebertragung alle Kategorien.',
+            ]], $data, "Run $run");
             expectSame([100, 101, 102, 103, 104], transfers($db), 'Transfers');
         }
     },

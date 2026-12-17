@@ -6494,7 +6494,9 @@ documentation:
 
         `einschalten` uebertraegt nichts und sagt das in `hinweise`: Filterwerte kommen erst mit der naechsten Uebertragung jedes Artikels oder mit `uebertragen` in den Shop.
 
-        `uebertragen` laesst gesperrte Artikel aus und antwortet trotzdem mit 200: `vorgemerkt` zaehlt die erfolgreichen, `hinweise` nennt die ausgelassenen.
+        `uebertragen` laesst gesperrte Artikel aus und antwortet trotzdem mit 200: `vorgemerkt` zaehlt die erfolgreichen, `hinweise` nennt die ausgelassenen. Ein weiterer Hinweis nennt sichtbare Produkte ohne Shop-Kategorie.
+
+        Solange eine Hauptkategorie unentschieden ist, behalten ihre Artikel Shop-Kategorie und Filter. Nach `verknuepfen`, `freigeben` oder `sperren` folgen sie.
 
         Permission: `edit_shop_categories`
       body:

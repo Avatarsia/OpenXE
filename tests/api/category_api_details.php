@@ -2,6 +2,7 @@
 
 use Xentral\Components\Database\Exception\QueryFailureException;
 use Xentral\Components\WooCommerce\CategoryCommand;
+use Xentral\Components\WooCommerce\ShopCategoryStore;
 
 require __DIR__ . '/fixtures/category_api.php';
 
@@ -324,7 +325,8 @@ runApiTests([
         expectSame([37], erpSide($db, 112)['erp'], 'Deleted category');
     },
     'transfer_all_continues_after_a_locked_article' => function () use ($db, $other) {
-        apiShop($db);
+        [, $store, $nodes] = apiShop($db);
+        $store->assign(104, [$nodes['achsen']]);
         $other->beginTransaction();
         $other->fetchValue('SELECT id FROM artikel WHERE id = 102 FOR UPDATE');
         $data = apiData($db, 'PUT', '/v1/shopkategorien/kopplung', [], ['shop' => 2, 'aktion' => 'uebertragen']);
@@ -333,6 +335,66 @@ runApiTests([
         expectSame(['1 Artikel nicht vorgemerkt (Artikel-ID 102). Bitte spaeter erneut versuchen.'], $data['hinweise'], 'Notes');
         $data = apiData($db, 'PUT', '/v1/shopkategorien/kopplung', [], ['shop' => 2, 'aktion' => 'uebertragen']);
         expectSame([5, []], [$data['vorgemerkt'], $data['hinweise']], 'Repeated');
+    },
+    'transfer_all_names_products_without_category' => function () use ($db, $couple) {
+        apiShop($db);
+        $db->beginTransaction();
+        for ($id = 1000; $id < 1020; $id++) {
+            couplingArticle($db, $id);
+        }
+        couplingArticle($db, 1100, [], '', 1);
+        $db->commit();
+        $ids = implode(', ', [104, ...range(1000, 1018)]);
+        expectSame(["Ohne Shop-Kategorie: 21 sichtbare Produkte (Artikel-ID $ids und weitere). In WooCommerce verlieren sie mit der Uebertragung alle Kategorien."],
+            $couple('uebertragen')['hinweise'], 'Replace');
+        $db->exec("UPDATE shopexport SET einstellungen_json = REPLACE(einstellungen_json, '\"replace\"', '\"additive\"')");
+        expectSame(["Ohne Shop-Kategorie: 21 sichtbare Produkte (Artikel-ID $ids und weitere)."], $couple('uebertragen')['hinweise'], 'Additive');
+    },
+    'blocked_main_category_names_what_keeps_the_article' => function () use ($db) {
+        [$coupling, $store] = apiShop($db);
+        $before = shopSide($store, 103);
+        $data = articleCategories($db, 103, ['hauptkategorie' => 10]);
+        expectSame(['Kategorie ist fuer den Shop gesperrt. Der Artikel bleibt wegen "Duesen > Volcano", "Hotends > Heatbreaks" in der Shop-Kategorie "Druckkopf".'],
+            $data['hinweise'], 'Other categories');
+        expectSame(['unveraendert', $before], [$data['shop'], shopSide($store, 103)], 'Shop');
+        $data = articleCategories($db, 102, ['hauptkategorie' => 10, 'entfernen' => [37]]);
+        expectSame([['Kategorie ist fuer den Shop gesperrt'], [[], []]], [$data['hinweise'], shopSide($store, 102)], 'No other category');
+    },
+    'article_below_an_undecided_category' => function () use ($db, $couple) {
+        $setup = static function (string $statement) use ($db): array {
+            $shop = apiShop($db);
+            erpCategory($db, 60, 'Neuheiten');
+            $db->exec($statement);
+            $shop[0]->reconcile();
+            return $shop;
+        };
+        $top = 'UPDATE artikelkategorien SET parent = 0 WHERE id = 15';
+        $settled = static function (object $coupling, ShopCategoryStore $store, int $id, array $expected, string $name): void {
+            expectSame($expected, shopSide($store, $id), $name);
+            $coupling->reconcile();
+            expectSame($expected, shopSide($store, $id), "$name, next run");
+        };
+        // An explicit removal applies to the shop, and a later assignment is mirrored again.
+        [$coupling, $store, $nodes] = $setup('INSERT INTO artikelbaum_artikel (artikel, kategorie) VALUES (102, 60)');
+        articleCategories($db, 102, ['entfernen' => [37]]);
+        $settled($coupling, $store, 102, [[], []], 'Removed');
+        assignErp($db, 102, 37);
+        $coupling->reconcile();
+        $settled($coupling, $store, 102, [[$nodes['achsen']], [37]], 'Assigned again');
+
+        [$coupling, $store, $nodes] = $setup($top);
+        articleCategories($db, 103, ['entfernen' => [22]]);
+        $settled($coupling, $store, 103, [[$nodes['druckkopf']], [15]], 'Undecided category stays');
+        articleCategories($db, 100, ['hinzufuegen' => [37], 'ziel' => 'erp']);
+        $settled($coupling, $store, 100, [[$nodes['druckkopf']], [15]], 'ERP only');
+        $couple('sperren', ['gesperrt' => [15]]);
+        $settled($coupling, $store, 100, [[], []], 'Decided after ERP only');
+
+        [$coupling, $store, $nodes] = $setup($top);
+        articleCategories($db, 100, ['entfernen' => [15], 'hinzufuegen' => [60], 'ziel' => 'erp']);
+        $settled($coupling, $store, 100, [[$nodes['druckkopf']], [15]], 'ERP only, other undecided category');
+        articleCategories($db, 103, ['entfernen' => [15]]);
+        $settled($coupling, $store, 103, [[$nodes['druckkopf']], [22]], 'Undecided category removed');
     },
     'switch_without_decisions_is_not_coupled' => function () use ($db) {
         $nodes = resetCoupling($db);

@@ -32,11 +32,15 @@ final class CategoryCoupling
     private const LINKED = 'verknuepft';
     private const RELEASED = 'freigegeben';
     private const BLOCKED_BY_DEFAULT = ['Einmalartikel', 'Dienstleistungen'];
+    private const NOTE_NO_DECISIONS = 'Fuer die Kategorie-Kopplung sind keine Entscheidungen gespeichert. Es wurde nichts abgeglichen. Bitte erneut einschalten.';
     private const DELETED = 'geloescht';
     private const MOVED = 'verschoben';
     private const NODE_DELETED = 'shop';
-    /** umgezogen: earlier shop categories of a link that articles may still have because adopting is not finished. */
-    private const DEFAULTS = ['haupt' => [], 'gesperrt' => [], 'namen' => [], 'ereignisse' => [], 'umgezogen' => []];
+    /**
+     * umgezogen: earlier shop categories of a link that articles may still have because adopting is not finished.
+     * zuletzt: what each ERP category last stood for in the shop. It stays as it is while the category is undecided.
+     */
+    private const DEFAULTS = ['haupt' => [], 'gesperrt' => [], 'namen' => [], 'ereignisse' => [], 'umgezogen' => [], 'zuletzt' => []];
     private const EMPTY_STATE = ['main' => [], 'filter' => []];
 
     private string $key;
@@ -66,7 +70,7 @@ final class CategoryCoupling
         return [
             'haupt' => $coupling['haupt'],
             'gesperrt' => $coupling['gesperrt'],
-            'hinweise' => self::notes($coupling, $this->erp->tree()),
+            'hinweise' => $this->notes($coupling, $this->erp->tree(), $this->nodes()),
         ];
     }
 
@@ -203,6 +207,7 @@ final class CategoryCoupling
                 $coupling['haupt'][(int) $id] = ['status' => self::RELEASED, 'node' => null];
             }
             $coupling['namen'] = array_column($tree, 'name', 'id');
+            $coupling = self::remember($coupling, $tree, $nodes);
 
             $articles = $this->erp->ofAllArticles();
             [$entries, $damaged] = $this->entries(array_keys($articles), !$this->ownTransaction);
@@ -253,14 +258,10 @@ final class CategoryCoupling
                 if ($earlier !== []) {
                     $next['umgezogen'][$erpId] = $earlier;
                 }
-                $others = $next;
-                unset($others['haupt'][$erpId]);
-                $this->rewriteStates(static function (array $state, array $erpIds, array $entry) use ($next, $others, $tree, $nodes): array {
+                $this->rewriteStates(static function (array $state, array $erpIds, array $entry) use ($erpId, $next, $tree, $nodes): array {
                     // Forget what the shop lacks, otherwise articles left out by an earlier link would not be adopted.
-                    $added = self::difference(
-                        self::projection($erpIds, $next, $tree, $nodes),
-                        self::projection($erpIds, $others, $tree, $nodes)
-                    );
+                    $below = array_filter($erpIds, static fn (int $id): bool => in_array($erpId, self::mirroredPath($tree, $id, $next), true));
+                    $added = self::projection($below, $next, $tree, $nodes);
                     $missing = self::difference($added, ['main' => $entry['categories'], 'filter' => $entry['filters'] ?? []]);
                     return self::difference($state, $missing);
                 });
@@ -350,24 +351,83 @@ final class CategoryCoupling
             $this->rewriteStates(static function (array $state, array $erpIds) use ($coupling, $before, $after, $nodes): array {
                 $old = self::projection($erpIds, $coupling, $before, $nodes);
                 $new = self::projection($erpIds, $coupling, $after, $nodes);
-                if ($old === $new) {
+                $ended = self::difference(
+                    self::held($erpIds, $state, $coupling, $before, $nodes),
+                    self::held($erpIds, $state, $coupling, $after, $nodes)
+                );
+                if ($old === $new && $ended === self::EMPTY_STATE) {
                     return $state;
                 }
                 $accepted = array_filter($erpIds, static fn (int $id): bool
                     => self::difference(self::projection([$id], $coupling, $before, $nodes), $state) === self::EMPTY_STATE);
-                $state = self::difference($state, self::difference($old, $new));
-                foreach (self::projection($accepted, $coupling, $after, $nodes) as $field => $ids) {
-                    $state[$field] = self::idSet([...$state[$field], ...$ids]);
-                }
-                return $state;
+                $state = self::difference($state, self::difference(self::union($old, $ended), $new));
+                return self::union($state, self::projection($accepted, $coupling, $after, $nodes));
             });
             foreach (array_intersect_key($after, $before) as $id => $category) {
                 if ($category['name'] !== $before[$id]['name']) {
                     $coupling['namen'][$id] = $category['name'];
                 }
             }
-            $this->writeCoupling($coupling);
+            $this->writeCoupling(self::remember($coupling, $after, $nodes));
         });
+    }
+
+    /**
+     * Takes a changed assignment into account without touching the shop. What undecided categories stand for is
+     * still to be removed later, if the article had them before.
+     *
+     * @param list<int> $former ERP categories of the article before the change
+     */
+    public function acceptAssignment(int $articleId, array $former): void
+    {
+        $this->transactional(function () use ($articleId, $former): void {
+            $erpIds = $this->erp->ofArticle($articleId, true);
+            [$coupling, $tree, $nodes] = $this->lockForChange();
+            $state = $this->store->couplingState($articleId, true);
+            $last = self::lastKnown(array_intersect($former, $erpIds), $coupling, $tree, $nodes);
+            $state = self::union(self::projection($erpIds, $coupling, $tree, $nodes), self::common($last, $state));
+            $this->store->setCouplingState($articleId, $state['main'], $state['filter']);
+        });
+    }
+
+    /**
+     * Ends what removed ERP categories stood for, even if the article now only has undecided ones.
+     *
+     * @param list<int> $removed
+     * @return array{main:list<int>,filter:list<int>} To be removed from the shop, because no other category justifies it
+     */
+    public function endAssignment(int $articleId, array $removed): array
+    {
+        return $this->transactional(function () use ($articleId, $removed): array {
+            $erpIds = $this->erp->ofArticle($articleId, true);
+            [$coupling, $tree, $nodes] = $this->lockForChange();
+            $dropped = self::difference(
+                self::projection($removed, $coupling, $tree, $nodes),
+                self::justified($erpIds, $coupling, $tree, $nodes)
+            );
+            $state = $this->store->couplingState($articleId, true);
+            $next = self::difference($state, $dropped);
+            if ($next !== $state) {
+                $this->store->setCouplingState($articleId, $next['main'], $next['filter']);
+            }
+            return $dropped;
+        });
+    }
+
+    /**
+     * @param list<int> $erpIds
+     * @return array<int,list<int>> Shop categories by the ERP category that justifies them or did so until it became undecided
+     */
+    public function reasons(array $erpIds): array
+    {
+        $coupling = $this->readCoupling();
+        $tree = $this->erp->tree();
+        $nodes = $this->nodes();
+        $reasons = [];
+        foreach ($erpIds as $id) {
+            $reasons[$id] = self::justified([$id], $coupling, $tree, $nodes)['main'];
+        }
+        return array_filter($reasons);
     }
 
     /** Follows renamed, moved and deleted ERP categories and creates released shop categories. */
@@ -393,6 +453,9 @@ final class CategoryCoupling
         $this->requireEnabled();
         $created = $this->syncTree();
         $coupling = $this->readCoupling();
+        if (!self::hasDecisions($coupling)) {
+            return ['artikel' => 0, 'offen' => 0, 'hinweise' => [self::NOTE_NO_DECISIONS], 'fehler' => []];
+        }
         $tree = $this->erp->tree();
         $nodes = $this->nodes();
         $articles = $this->erp->ofAllArticles();
@@ -400,7 +463,7 @@ final class CategoryCoupling
         [$entries, $errors] = $this->entries(array_keys($articles));
         $first = $later = [];
         foreach ($entries as $articleId => $entry) {
-            $target = self::projection($articles[$articleId], $coupling, $tree, $nodes);
+            $target = self::target($articles[$articleId], self::stateOf($entry), $coupling, $tree, $nodes);
             if ($target === self::stateOf($entry)) {
                 continue;
             }
@@ -413,6 +476,10 @@ final class CategoryCoupling
         }
 
         $pending = [...$first, ...$later];
+        if (count($pending) > self::ARTICLE_LIMIT) {
+            $visible = $this->visibleArticles();
+            $pending = [...array_intersect($pending, $visible), ...array_diff($pending, $visible)];
+        }
         $joined = $this->database->inTransaction();
         $changed = $done = 0;
         foreach ($pending as $position => $articleId) {
@@ -437,12 +504,13 @@ final class CategoryCoupling
         if ($coupling['umgezogen'] !== [] && $pending === [] && $errors === []) {
             $this->transactional(function () use ($coupling): void {
                 // Another command may have changed a link in the meantime.
-                if ($this->lockForChange()[0] === $coupling) {
-                    $this->writeCoupling(array_replace($coupling, ['umgezogen' => []]));
+                [$current, $tree, $nodes] = $this->lockForChange();
+                if ($current === $coupling) {
+                    $this->writeCoupling(self::remember(array_replace($coupling, ['umgezogen' => []]), $tree, $nodes));
                 }
             });
         }
-        return ['artikel' => $changed, 'offen' => count($pending), 'hinweise' => self::notes($coupling, $tree), 'fehler' => $errors];
+        return ['artikel' => $changed, 'offen' => count($pending), 'hinweise' => $this->notes($coupling, $tree, $nodes), 'fehler' => $errors];
     }
 
     /** @return bool Whether the article is assigned to the shop and therefore queued */
@@ -500,10 +568,14 @@ final class CategoryCoupling
             ['article' => $articleId, 'shop' => $this->shopId]
         );
         [$coupling, $tree, $nodes] = $this->lockForChange();
-        $target = self::projection($erpIds, $coupling, $tree, $nodes);
-        // An empty target needs no new entry.
-        $entry = $this->store->lockArticleState($articleId, $target !== self::EMPTY_STATE);
+        if (!self::hasDecisions($coupling)) {
+            return false;
+        }
+        // Without any category for the shop, no new entry is needed.
+        $create = self::projection($erpIds, $coupling, $tree, $nodes) !== self::EMPTY_STATE;
+        $entry = $this->store->lockArticleState($articleId, $create);
         $old = self::stateOf($entry);
+        $target = self::target($erpIds, $old, $coupling, $tree, $nodes);
         if ($target === $old) {
             return false;
         }
@@ -537,6 +609,10 @@ final class CategoryCoupling
     private function syncTree(): array
     {
         $coupling = $this->readCoupling();
+        if (!self::hasDecisions($coupling)) {
+            // A lost entry must not be taken for the decision to remove everything.
+            return [];
+        }
         $tree = $this->erp->tree();
         // Includes deleted categories, whose value may still be set for a product in the shop only.
         $renamed = array_filter(
@@ -564,13 +640,16 @@ final class CategoryCoupling
             return [];
         }
         $treeChanged = false;
-        $ended = array_merge(...array_values(self::endedLinks($coupling, $tree, $nodes)));
-        if ($ended !== []) {
+        $links = self::endedLinks($coupling, $tree, $nodes);
+        if ($links !== []) {
             // Release the articles all at once: after this transaction the reason for keeping their category is gone.
-            $this->rewriteStates(static function (array $state, array $erpIds) use ($coupling, $tree, $nodes, $ended): array {
-                $kept = array_intersect(self::keptNodes($erpIds, $state, $coupling, $tree, $nodes), $ended);
-                $target = self::projection($erpIds, $coupling, $tree, $nodes);
-                return self::difference($state, ['main' => array_diff($kept, $target['main']), 'filter' => []]);
+            $this->rewriteStates(static function (array $state, array $erpIds) use ($coupling, $tree, $nodes, $links): array {
+                $kept = array_intersect(self::keptNodes($erpIds, $state, $coupling, $tree, $nodes), array_merge(...array_values($links)));
+                $released = array_diff($kept, self::target($erpIds, $state, $coupling, $tree, $nodes)['main']);
+                // Deleted along with the category itself, so no later decision about another one may remove it.
+                $deleted = array_diff_key(array_intersect_key($links, array_flip($erpIds)), $tree);
+                $deleted = array_diff(array_merge(...array_values($deleted)), self::justified($erpIds, $coupling, $tree, $nodes)['main']);
+                return self::difference($state, ['main' => [...$released, ...$deleted], 'filter' => []]);
             });
         }
         foreach ($coupling['haupt'] as $id => $link) {
@@ -599,12 +678,12 @@ final class CategoryCoupling
             if ($link['status'] !== self::LINKED) {
                 continue;
             }
-            $name = $tree[$id]['name'];
+            $name = ProductFilterExporter::plain($tree[$id]['name']);
             if (!isset($nodes[$link['node']])) {
                 unset($coupling['haupt'][$id], $coupling['umgezogen'][$id]);
                 $coupling = self::withEvent($coupling, $id, self::NODE_DELETED,
                     "Die Shop-Kategorie der Hauptkategorie \"$name\" ($id) wurde geloescht. Die Verknuepfung wurde beendet, bitte neu entscheiden.");
-            } elseif (($coupling['namen'][$id] ?? $name) !== $name && $nodes[$link['node']]['name'] !== $name
+            } elseif (($coupling['namen'][$id] ?? $tree[$id]['name']) !== $tree[$id]['name'] && $nodes[$link['node']]['name'] !== $name
                 && self::linkCount($coupling, $link['node']) === 1) {
                 $this->store->rename($link['node'], $name);
                 $this->store->markExportInvalidationPending($link['node']);
@@ -614,8 +693,9 @@ final class CategoryCoupling
 
         $created = [];
         foreach ($this->releasedWithProduct($coupling, $tree) as $id) {
-            $created[] = $node = $this->store->create($tree[$id]['name']);
+            $created[] = $node = $this->store->create(ProductFilterExporter::plain($tree[$id]['name']));
             $coupling['haupt'][$id] = ['status' => self::LINKED, 'node' => $node];
+            $nodes[$node] = ['name' => $tree[$id]['name'], 'parent' => 0];
             $treeChanged = true;
         }
         if ($treeChanged) {
@@ -623,6 +703,7 @@ final class CategoryCoupling
         }
         $coupling['namen'] = array_column($tree, 'name', 'id');
         $coupling['ereignisse'] = self::currentEvents($coupling, $tree);
+        $coupling = self::remember($coupling, $tree, $nodes);
         if ($coupling !== $expected) {
             $this->writeCoupling($coupling);
         }
@@ -690,6 +771,82 @@ final class CategoryCoupling
         return ['main' => self::idSet($main), 'filter' => self::idSet($filter)];
     }
 
+    /** Whether nobody decided yet if the category may reach the shop, also because its main category is missing. */
+    private static function isUndecided(array $tree, int $id, array $coupling, array $nodes): bool
+    {
+        $path = ErpCategories::path($tree, $id);
+        if (!isset($tree[$id]) || array_intersect($path['ids'], $coupling['gesperrt']) !== []) {
+            return false;
+        }
+        $link = $path['complete'] ? $coupling['haupt'][end($path['ids'])] ?? null : null;
+        return $link === null || ($link['status'] === self::LINKED && !isset($nodes[$link['node']]));
+    }
+
+    private static function remember(array $coupling, array $tree, array $nodes): array
+    {
+        $last = [];
+        foreach ($tree as $id => $category) {
+            if (self::isUndecided($tree, $id, $coupling, $nodes)) {
+                $known = $coupling['zuletzt'][$id] ?? self::EMPTY_STATE;
+            } else {
+                $known = self::projection([$id], $coupling, $tree, $nodes);
+                if ($known['main'] !== []) {
+                    $main = ErpCategories::path($tree, $id)['ids'];
+                    $known['main'] = self::idSet([...$known['main'], ...($coupling['umgezogen'][end($main)] ?? [])]);
+                }
+            }
+            if ($known['main'] !== []) {
+                $last[$id] = $known;
+            }
+        }
+        $coupling['zuletzt'] = $last;
+        return $coupling;
+    }
+
+    /** What the undecided ones of the given categories stood for before. */
+    private static function lastKnown(array $erpIds, array $coupling, array $tree, array $nodes): array
+    {
+        $last = self::EMPTY_STATE;
+        foreach ($erpIds as $id) {
+            if (isset($coupling['zuletzt'][$id]) && self::isUndecided($tree, $id, $coupling, $nodes)) {
+                $last = self::union($last, $coupling['zuletzt'][$id]);
+            }
+        }
+        return $last;
+    }
+
+    private static function justified(array $erpIds, array $coupling, array $tree, array $nodes): array
+    {
+        return self::union(self::projection($erpIds, $coupling, $tree, $nodes), self::lastKnown($erpIds, $coupling, $tree, $nodes));
+    }
+
+    /**
+     * Part of the recorded state that stays until undecided categories are decided. An article that has no others
+     * keeps everything except filter values of deleted or blocked categories.
+     */
+    private static function held(array $erpIds, array $state, array $coupling, array $tree, array $nodes): array
+    {
+        $existing = array_filter($erpIds, static fn (int $id): bool => isset($tree[$id]));
+        $undecided = array_filter($existing, static fn (int $id): bool => self::isUndecided($tree, $id, $coupling, $nodes));
+        if ($undecided === []) {
+            return self::EMPTY_STATE;
+        }
+        $held = count($undecided) === count($existing) ? $state
+            : self::common(self::lastKnown($undecided, $coupling, $tree, $nodes), $state);
+        $held['filter'] = array_values(array_filter($held['filter'], static fn (int $id): bool => isset($tree[$id])
+            && array_intersect(ErpCategories::path($tree, $id)['ids'], $coupling['gesperrt']) === []));
+        return $held;
+    }
+
+    /** State that the article should have now, based on its recorded one. */
+    private static function target(array $erpIds, array $state, array $coupling, array $tree, array $nodes): array
+    {
+        return self::union(
+            self::projection($erpIds, $coupling, $tree, $nodes),
+            self::held($erpIds, $state, $coupling, $tree, $nodes)
+        );
+    }
+
     /**
      * Links whose ERP category is no longer a main category or whose shop category is gone. Blocked categories
      * are left out: their articles have to leave the shop category in any case.
@@ -726,9 +883,7 @@ final class CategoryCoupling
         }
         // Without any valid category left, the assignment may have been removed together with the category.
         foreach ($old['filter'] as $id) {
-            $path = ErpCategories::path($tree, $id);
-            if ((!$anchored || in_array($id, $erpIds, true)) && !$path['complete']
-                && array_intersect($path['ids'], $coupling['gesperrt']) === []) {
+            if ((!$anchored || in_array($id, $erpIds, true)) && !isset($tree[$id]) && !in_array($id, $coupling['gesperrt'], true)) {
                 return $old['main'];
             }
         }
@@ -752,10 +907,13 @@ final class CategoryCoupling
             }
             $new = self::projection($erpIds, $after, $tree, $nodes);
             $state = self::difference($state, self::difference($old, $new));
-            foreach (self::difference($new, self::projection($erpIds, $others, $tree, $nodes)) as $field => $ids) {
-                $state[$field] = self::idSet([...$state[$field], ...$ids]);
-            }
-            return $state;
+            // What was only kept until this decision belongs to the shop from now on.
+            $ended = self::difference(
+                self::held($erpIds, $state, $before, $tree, $nodes),
+                self::target($erpIds, $state, $after, $tree, $nodes)
+            );
+            $added = self::difference($new, self::projection($erpIds, $others, $tree, $nodes));
+            return self::union(self::difference($state, $ended), $added);
         });
     }
 
@@ -858,14 +1016,16 @@ final class CategoryCoupling
     }
 
     /** @return list<string> Recorded events, then everything that currently needs attention */
-    private static function notes(array $coupling, array $tree): array
+    private function notes(array $coupling, array $tree, array $nodes): array
     {
+        $affected = $this->undecidedProducts($coupling, $tree, $nodes);
         $notes = array_map(static fn (array $event): string => $event['text'], self::currentEvents($coupling, $tree));
         $cycles = $orphans = [];
         foreach ($tree as $id => $category) {
             if (self::isMain($tree, $id)) {
                 if (!isset($coupling['haupt'][$id]) && !in_array($id, $coupling['gesperrt'], true)) {
-                    $notes[$id] ??= 'Fuer die Hauptkategorie ' . self::labels($tree, [$id]) . ' ist noch nicht festgelegt, ob sie in den Shop darf.';
+                    $notes[$id] ??= 'Fuer die Hauptkategorie ' . self::labels($tree, [$id]) . ' ist noch nicht festgelegt, ob sie in den Shop darf. Betroffen: '
+                        . self::productCount($affected[$id] ?? 0) . '.';
                 }
                 continue;
             }
@@ -888,6 +1048,33 @@ final class CategoryCoupling
             $notes[] = 'Diese ERP-Kategorien liegen unter einer geloeschten Kategorie und werden nicht gespiegelt: ' . self::labels($tree, $orphans) . '.';
         }
         return array_slice(array_values($notes), 0, self::NOTE_LIMIT);
+    }
+
+    /** @return array<int,int> Number of visible products by undecided main category */
+    private function undecidedProducts(array $coupling, array $tree, array $nodes): array
+    {
+        $undecided = array_filter(array_keys($tree), static fn (int $id): bool
+            => self::isMain($tree, $id) && self::isUndecided($tree, $id, $coupling, $nodes));
+        if ($undecided === []) {
+            return [];
+        }
+        $affected = [];
+        foreach (array_intersect_key($this->erp->ofAllArticles(), array_flip($this->visibleArticles())) as $erpIds) {
+            $mains = [];
+            foreach ($erpIds as $id) {
+                $path = self::mirroredPath($tree, $id, $coupling);
+                $mains[] = end($path);
+            }
+            foreach (array_intersect($undecided, $mains) as $id) {
+                $affected[$id] = ($affected[$id] ?? 0) + 1;
+            }
+        }
+        return $affected;
+    }
+
+    public static function productCount(int $count): string
+    {
+        return $count . ($count === 1 ? ' sichtbares Produkt' : ' sichtbare Produkte');
     }
 
     private static function labels(array $tree, array $ids): string
@@ -954,7 +1141,7 @@ final class CategoryCoupling
 
     private static function comparable(string $name): string
     {
-        return mb_strtolower(trim($name), 'UTF-8');
+        return mb_strtolower(ProductFilterExporter::plain($name), 'UTF-8');
     }
 
     private static function stateOf(array $entry): array
@@ -967,6 +1154,22 @@ final class CategoryCoupling
         return [
             'main' => array_values(array_diff($state['main'], $remove['main'])),
             'filter' => array_values(array_diff($state['filter'], $remove['filter'])),
+        ];
+    }
+
+    private static function union(array $state, array $add): array
+    {
+        return [
+            'main' => self::idSet([...$state['main'], ...$add['main']]),
+            'filter' => self::idSet([...$state['filter'], ...$add['filter']]),
+        ];
+    }
+
+    private static function common(array $state, array $other): array
+    {
+        return [
+            'main' => array_values(array_intersect($state['main'], $other['main'])),
+            'filter' => array_values(array_intersect($state['filter'], $other['filter'])),
         ];
     }
 

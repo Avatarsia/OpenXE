@@ -226,7 +226,7 @@ runApiTests([
             $coupling->reconcile();
             $coupling->reconcile();
             $setCategory(36, $change);
-            expectSame(true, $coupling->reconcile()['offen'] > 0, 'Several runs are needed');
+            expectSame($change !== 'geloescht = 1', $coupling->reconcile()['offen'] > 0, 'Several runs are needed');
             expectSame(0, $coupling->reconcile()['offen'], 'Last run');
             $expected = $change === 'geloescht = 1' ? [$nodes['achsen']] : [$nodes['achsen'], $nodes['druckkopf']];
             foreach ([102, 1000, 1204] as $id) {
@@ -346,12 +346,11 @@ runApiTests([
                         break;
                 }
                 reconcileAll($coupling);
-                $left = $case === 'delete' || $case === 'article first' ? [] : $filters;
                 $moved = [36, ...$erpIds];
                 $expected = match ($case) {
                     'unlink', 'keep', 'keep same' => $before,
                     // Article 102 was one of the first 200.
-                    'delete', 'article first' => [$key([$old], $left) => 101, $key([$new], $left) => 199],
+                    'delete', 'article first' => [$key([$old], $filters) => 101, $key([$new], $filters) => 199],
                     'move' => [$key([$old, $main], $moved) => 101, $key([$new, $main], $moved) => 199],
                     'relink' => [$key([$main], $filters) => 300],
                     'back' => [$key([$old], $filters) => 300],
@@ -388,7 +387,15 @@ runApiTests([
         unassignErp($db, 102, 22);
         $coupling->unlink(36);
         $coupling->reconcile();
-        expectSame([[$nodes['achsen']], [37]], [$store->categoriesOf(102), $store->filtersOf(102)], 'Article');
+        expectSame([[$nodes['achsen'], $nodes['druckkopf']], [22, 37]], [$store->categoriesOf(102), $store->filtersOf(102)], 'Only undecided categories left');
+        $coupling->link(36, $nodes['achsen'], false);
+        $coupling->reconcile();
+        expectSame([[$nodes['achsen'], $nodes['druckkopf']], [22, 37]], [$store->categoriesOf(102), $store->filtersOf(102)], 'Kept by the decision');
+        assignErp($db, 102, 22);
+        $coupling->reconcile();
+        unassignErp($db, 102, 22);
+        $coupling->reconcile();
+        expectSame([[$nodes['achsen']], [37]], [$store->categoriesOf(102), $store->filtersOf(102)], 'Removed again');
     },
     'second_run_writes_nothing' => function () use ($db) {
         [$coupling] = coupledShop($db);
@@ -577,5 +584,201 @@ runApiTests([
         expectSame(false, $coupling->queueTransfer(111), 'Unassigned');
         $db->exec('UPDATE artikel_onlineshops SET aktiv = 0 WHERE artikel = 100');
         expectSame(false, $coupling->queueTransfer(100), 'Inactive assignment');
+    },
+    'linking_two_mains_to_one_category_adopts_shared_products' => function () use ($db) {
+        [$coupling, $store, $nodes] = coupledShop($db);
+        $coupling->link(14, $nodes['sonstiges'], false);
+        $coupling->reconcile();
+        expectSame(2, $coupling->link(20, $nodes['sonstiges'], true), 'Adopted articles');
+        $read = static fn (): array => array_map($store->categoriesOf(...), [100, 101, 103]);
+        expectSame([[$nodes['druckkopf']], [$nodes['sonstiges']], [$nodes['sonstiges']]], $read(), 'Second main category');
+        $coupling->link(14, $nodes['sonstiges'], true);
+        expectSame([$nodes['sonstiges']], $store->categoriesOf(103), 'Both adopted');
+        // An article that lacks the shared category is repaired by adopting again.
+        $store->assign(103, []);
+        $coupling->link(14, $nodes['sonstiges'], true);
+        expectSame([$nodes['sonstiges']], $store->categoriesOf(103), 'Adopted again');
+    },
+    'undecided_tree_change_keeps_products' => function () use ($db, $setCategory) {
+        $changes = [
+            'top level' => [15, ['parent = 0']],
+            'moved and back' => [14, ['parent = 20', 'parent = 0']],
+            'below undecided' => [14, ['parent = 60']],
+            'below a deleted category' => [14, ['parent = 999']],
+            'own parent' => [14, ['parent = 15']],
+            'deleted main category' => [14, ['geloescht = 1']],
+        ];
+        foreach ($changes as $name => [$id, $steps]) {
+            [$coupling, $store, $nodes] = coupledShop($db);
+            erpCategory($db, 60, 'Neuheiten');
+            assignErp($db, 100, 37);
+            $coupling->reconcile();
+            foreach ($steps as $step) {
+                $setCategory($id, $step);
+                expectSame([], $coupling->reconcile()['fehler'], "$name, errors");
+            }
+            $read = static fn (int $article): array => [$store->categoriesOf($article), array_values(array_intersect($store->filtersOf($article), [15, 22, 37]))];
+            expectSame([[$nodes['druckkopf'], $nodes['achsen']], [15, 37]], $read(100), "$name, beside a decided category");
+            expectSame([[$nodes['druckkopf']], [15, 22]], $read(103), "$name, shared shop category");
+            $before = couplingConfig($db);
+            $db->exec('DELETE FROM shopexport_artikeluebertragen');
+            expectSame(0, $coupling->reconcile()['artikel'], "$name, second run");
+            expectSame([$before, []], [couplingConfig($db), transfers($db)], "$name, nothing written");
+            // The decided categories are followed as before.
+            unassignErp($db, 100, 37);
+            unassignErp($db, 103, 22);
+            assignErp($db, 103, 37);
+            $coupling->reconcile();
+            expectSame([[$nodes['druckkopf'], $nodes['achsen']], [15, 37]], $read(103), "$name, changed assignment");
+            unassignErp($db, 103, 15);
+            $coupling->reconcile();
+            expectSame([[$nodes['achsen']], [37]], $read(103), "$name, removed assignment");
+            unassignErp($db, 100, 15);
+            $coupling->reconcile();
+            expectSame([[], []], $read(100), "$name, last assignment removed");
+        }
+    },
+    'product_follows_once_decided' => function () use ($db, $setCategory) {
+        $decisions = [
+            'adopt' => [fn ($coupling, $nodes) => $coupling->link(15, $nodes['sonstiges'], true), 'sonstiges', []],
+            'keep' => [fn ($coupling, $nodes) => $coupling->link(15, $nodes['sonstiges'], false), 'druckkopf', [15]],
+            'release' => [fn ($coupling) => $coupling->release(15), 'Volcano', []],
+            'block' => [fn ($coupling) => $coupling->block(15), null, []],
+            'below linked' => [fn () => $setCategory(15, 'parent = 36'), 'achsen', [15]],
+            'below blocked' => [fn () => $setCategory(15, 'parent = 10'), null, []],
+            'erp only' => [fn ($coupling) => $coupling->changeErpOnly(fn () => $setCategory(15, 'parent = 36')), 'druckkopf', [15]],
+            'erp only, blocked' => [fn ($coupling) => $coupling->changeErpOnly(fn () => $setCategory(15, 'parent = 10')), 'druckkopf', [15]],
+        ];
+        foreach ($decisions as $name => [$decide, $category, $filters]) {
+            [$coupling, $store, $nodes] = coupledShop($db);
+            $setCategory(15, 'parent = 0');
+            $coupling->reconcile();
+            $decide($coupling, $nodes);
+            foreach ([1, 2] as $run) {
+                $coupling->reconcile();
+                $nodes += array_flip(nodeNames($store));
+                $own = $category === null ? [] : [$nodes[$category]];
+                expectSame([$own, $filters], [$store->categoriesOf(100), $store->filtersOf(100)], "$name, run $run");
+                $shared = array_values(array_unique([$nodes['druckkopf'], ...$own]));
+                expectSame([$shared, [...$filters, 22]], [$store->categoriesOf(103), $store->filtersOf(103)], "$name, other category, run $run");
+                expectSame([$nodes['druckkopf']], $store->categoriesOf(101), "$name, unrelated article");
+            }
+            $before = couplingConfig($db);
+            $coupling->reconcile();
+            expectSame($before, couplingConfig($db), "$name is settled");
+        }
+        // A main category that became a subcategory of an undecided one.
+        foreach (['link' => ['sonstiges', [36, 37]], 'block' => [null, []]] as $decision => [$category, $filters]) {
+            [$coupling, $store, $nodes] = coupledShop($db);
+            erpCategory($db, 60, 'Neuheiten');
+            couplingArticle($db, 110, [36, 22]);
+            $coupling->reconcile();
+            $setCategory(36, 'parent = 60');
+            $coupling->reconcile();
+            $coupling->reconcile();
+            expectSame([[$nodes['achsen']], [37]], [$store->categoriesOf(102), $store->filtersOf(102)], 'Undecided');
+            expectSame([$nodes['druckkopf'], $nodes['achsen']], $store->categoriesOf(110), 'Undecided beside a decided category');
+            $decision === 'link' ? $coupling->link(60, $nodes['sonstiges'], true) : $coupling->block(60);
+            $own = $category === null ? [] : [$nodes[$category]];
+            expectSame([$own, $filters], [$store->categoriesOf(102), $store->filtersOf(102)], $decision);
+            expectSame([$nodes['druckkopf'], ...$own], $store->categoriesOf(110), "$decision, other category");
+        }
+    },
+    'blocking_or_linking_another_category_leaves_the_undecided_part' => function () use ($db, $setCategory) {
+        foreach (['block', 'link', 'unlink'] as $change) {
+            [$coupling, $store, $nodes] = coupledShop($db);
+            couplingArticle($db, 110, [22, 37]);
+            $coupling->reconcile();
+            $setCategory(37, 'parent = 0');
+            $coupling->reconcile();
+            match ($change) {
+                'block' => $coupling->block(20),
+                'link' => $coupling->link(20, $nodes['sonstiges'], true),
+                'unlink' => $coupling->unlink(20),
+            };
+            $coupling->reconcile();
+            expectSame(match ($change) {
+                'block' => [[$nodes['achsen']], [37]],
+                'link' => [[$nodes['achsen'], $nodes['sonstiges']], [22, 37]],
+                'unlink' => [[$nodes['druckkopf'], $nodes['achsen']], [22, 37]],
+            }, [$store->categoriesOf(110), $store->filtersOf(110)], $change);
+            $coupling->block(37);
+            expectSame(match ($change) {
+                'block' => [[], []],
+                'link' => [[$nodes['sonstiges']], [22]],
+                'unlink' => [[$nodes['druckkopf']], [22]],
+            }, [$store->categoriesOf(110), $store->filtersOf(110)], "$change, then decided");
+        }
+    },
+    'product_only_below_undecided_is_kept_and_counted' => function () use ($db) {
+        [$coupling, $store, $nodes] = coupledShop($db);
+        erpCategory($db, 60, 'Neuheiten');
+        erpCategory($db, 61, 'Messe', 60);
+        couplingArticle($db, 110, [60], '', 1);
+        // A reference to a category that does not exist any more does not count.
+        relaxed($db, "UPDATE artikel SET typ = '999_kat' WHERE id = 100");
+        $coupling->reconcile();
+        expectNote('"Neuheiten" (60) ist noch nicht festgelegt, ob sie in den Shop darf. Betroffen: 0 sichtbare Produkte.', $coupling->state()['hinweise']);
+        unassignErp($db, 100, 15);
+        assignErp($db, 100, 61);
+        $result = $coupling->reconcile();
+        expectSame([0, 0], [$result['artikel'], $result['offen']], 'Result');
+        expectNote('Betroffen: 1 sichtbares Produkt.', $result['hinweise']);
+        expectSame([[$nodes['druckkopf']], [15]], [$store->categoriesOf(100), $store->filtersOf(100)], 'Kept');
+        assignErp($db, 104, 60);
+        expectNote('Betroffen: 2 sichtbare Produkte.', $coupling->reconcile()['hinweise']);
+        expectSame([], $store->categoriesOf(104), 'Nothing is added');
+        assignErp($db, 100, 37);
+        $coupling->reconcile();
+        expectSame([[$nodes['achsen']], [37]], [$store->categoriesOf(100), $store->filtersOf(100)], 'A decided category replaces the former one');
+        $coupling->block(60);
+        expectSame([], $coupling->state()['hinweise'], 'Decided');
+    },
+    'missing_decisions_change_nothing' => function () use ($db, $setCategory) {
+        $key = 'woocommerce_category_coupling_2';
+        foreach (["DELETE FROM konfiguration WHERE name = '$key'", "UPDATE konfiguration SET wert = '{}' WHERE name = '$key'"] as $statement) {
+            [$coupling, $store] = coupledShop($db);
+            unassignErp($db, 102, 37);
+            $setCategory(36, "bezeichnung = 'Neu'");
+            $db->exec($statement);
+            $before = couplingConfig($db);
+            $result = $coupling->reconcile();
+            expectSame([0, 0, []], [$result['artikel'], $result['offen'], $result['fehler']], 'Result');
+            expectSame(1, count($result['hinweise']), 'Notes');
+            expectNote('keine Entscheidungen', $result['hinweise']);
+            $coupling->reconcileTree();
+            expectSame($before, couplingConfig($db), 'Configuration');
+            expectSame(false, $coupling->reconcileArticle(102), 'Single article');
+            unset($before[$key]);
+            expectSame($before, array_diff_key(couplingConfig($db), [$key => 1]), 'Articles and tree');
+            expectSame([], transfers($db), 'Transfers');
+        }
+    },
+    'visible_products_come_first' => function () use ($db) {
+        [$coupling, $store] = coupledShop($db);
+        $db->beginTransaction();
+        for ($id = 1000; $id < 1250; $id++) {
+            couplingArticle($db, $id, [$id < 1100 ? 81 : 22], '', 0, $id < 1240 ? 0 : 2);
+        }
+        couplingArticle($db, 2000, [81]);
+        $db->commit();
+        expectSame([200, 51], array_values(array_intersect_key($coupling->reconcile(), ['artikel' => 1, 'offen' => 1])), 'First run');
+        foreach ([1240, 1249, 2000] as $id) {
+            expectSame(1, count($store->categoriesOf($id)), "Visible product $id");
+        }
+        expectSame(1, count($store->categoriesOf(1000)), 'Then the new shop category');
+    },
+    'encoded_names_are_decoded_for_the_shop' => function () use ($db, $setCategory) {
+        [$coupling, $store, $nodes] = coupledShop($db);
+        erpCategory($db, 91, 'Filter &amp; Zubeh&ouml;r');
+        couplingArticle($db, 110, [91]);
+        $coupling->release(91);
+        $setCategory(36, "bezeichnung = 'Achsen &amp; Riemen'");
+        $coupling->reconcile();
+        expectSame(['Filter & Zubeh' . "\u{f6}" . 'r', 'Achsen & Riemen'],
+            [nodeNames($store)[$store->categoriesOf(110)[0]], nodeNames($store)[$nodes['achsen']]], 'Created and renamed');
+        $db->exec("DELETE FROM konfiguration WHERE name = 'woocommerce_category_coupling_2'");
+        $suggested = array_column((new CategoryCoupling($db, 2))->preview()['vorschlaege'], 'shop', 'erp');
+        expectSame($nodes['achsen'], $suggested[36] ?? null, 'Suggestion');
     },
 ]);
