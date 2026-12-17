@@ -6256,6 +6256,8 @@ documentation:
       Onlineshops abrufen (ohne Zugangsdaten). Filter und Sortierung werden nicht unterstützt.
 
       `ausblenden_aktiv` ist 1, wenn Produkte nach dem Entfernen der Shop-Zuordnung im Shop ausgeblendet werden.
+      `abgleich_aktiv` ist 1, wenn der automatische Abgleich den Shop verarbeitet; sonst bleiben vorgemerkte Produkte sichtbar.
+      `export_aktiv` ist 1, wenn Artikel an den Shop übertragen werden.
 
       Permission: `list_onlineshops`
     responses:
@@ -6271,7 +6273,9 @@ documentation:
                           "bezeichnung": "WooCommerce",
                           "aktiv": 1,
                           "modulename": "shopimporter_woocommerce",
-                          "ausblenden_aktiv": 1
+                          "ausblenden_aktiv": 1,
+                          "abgleich_aktiv": 1,
+                          "export_aktiv": 1
                       }
                   ]
               }

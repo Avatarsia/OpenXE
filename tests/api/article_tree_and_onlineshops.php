@@ -105,6 +105,31 @@ $tests = [
         expectSame(false, $db->fetchValue('SELECT id FROM artikel_onlineshops WHERE id = 100'), 'Row');
         expectSame([10], array_keys(shopQueue($db, 2)), 'Queue');
     },
+    'repeated_removal_heals_unqueued_row' => function () use ($db, $shops) {
+        $input = ['artikel' => 10, 'shop' => 2, 'aktiv' => 0];
+        foreach ([
+            fn () => $shops->edit(100, $input),
+            fn () => $shops->insert($input),
+            fn () => $shops->delete(100),
+        ] as $write) {
+            $db->exec('UPDATE artikel_onlineshops SET aktiv = 0 WHERE id = 100');
+            $db->exec('DELETE FROM konfiguration');
+            expectSame('hide_queued', $write()->getData()['shop_sync'], 'Sync');
+            expectSame([10], array_keys(shopQueue($db, 2)), 'Queue');
+        }
+    },
+    'put_other_field_never_hides' => function () use ($db, $shops) {
+        $db->exec('UPDATE artikel_onlineshops SET aktiv = 0 WHERE id = 100');
+        $data = $shops->edit(100, ['artikel' => 10, 'shop' => 2, 'pseudolager' => '7'])->getData();
+        expectSame(['unchanged', []], [$data['shop_sync'], shopQueue($db, 2)], 'Sync and queue');
+    },
+    'post_reports_disabled_export' => function () use ($db, $shops, $transfers) {
+        $db->exec('DELETE FROM artikel_onlineshops WHERE id = 100');
+        $db->exec('UPDATE shopexport SET artikelexport = 0 WHERE id = 2');
+        $data = $shops->insert(['artikel' => 10, 'shop' => 2, 'aktiv' => 1])->getData();
+        expectSame('transfer_waiting', $data['shop_sync'], 'Sync');
+        expectSame([['shop' => 2, 'artikel' => 10]], $transfers(), 'Transfers');
+    },
     'post_assigns_and_queues_transfer' => function () use ($db, $shops, $transfers) {
         $input = ['artikel' => 10, 'shop' => 2, 'aktiv' => 1];
         $shops->delete(100);
@@ -165,13 +190,17 @@ $tests = [
             expectSame([true, 1], [$failed, assignmentActive($db, 102)], 'Failure and row');
         }
     },
-    'shop_list_is_minimal' => function () use ($shopList) {
-        $rows = array_map(static fn (array $row): array => ['id' => (int)$row['id'], 'aktiv' => (int)$row['aktiv'],
-            'ausblenden_aktiv' => (int)$row['ausblenden_aktiv']] + $row, $shopList->getList()->getData());
+    'shop_list_is_minimal' => function () use ($db, $shopList) {
+        $db->exec('UPDATE shopexport SET artikelexport = 0 WHERE id = 3');
+        $rows = array_map(static fn (array $row): array => ['id' => (int)$row['id'], 'aktiv' => (int)$row['aktiv']] + $row,
+            $shopList->getList()->getData());
         expectSame([
-            ['id' => 2, 'aktiv' => 1, 'ausblenden_aktiv' => 1, 'bezeichnung' => 'Woocommerce', 'modulename' => 'shopimporter_woocommerce'],
-            ['id' => 3, 'aktiv' => 1, 'ausblenden_aktiv' => 0, 'bezeichnung' => 'B2B', 'modulename' => 'shopimporter_woocommerce'],
-            ['id' => 4, 'aktiv' => 0, 'ausblenden_aktiv' => 0, 'bezeichnung' => 'Shopware', 'modulename' => 'shopimporter_shopware6'],
+            ['id' => 2, 'aktiv' => 1, 'bezeichnung' => 'Woocommerce', 'modulename' => 'shopimporter_woocommerce',
+                'ausblenden_aktiv' => 1, 'abgleich_aktiv' => 1, 'export_aktiv' => 1],
+            ['id' => 3, 'aktiv' => 1, 'bezeichnung' => 'B2B', 'modulename' => 'shopimporter_woocommerce',
+                'ausblenden_aktiv' => 0, 'abgleich_aktiv' => 1, 'export_aktiv' => 0],
+            ['id' => 4, 'aktiv' => 0, 'bezeichnung' => 'Shopware', 'modulename' => 'shopimporter_shopware6',
+                'ausblenden_aktiv' => 0, 'abgleich_aktiv' => 0, 'export_aktiv' => 1],
         ], $rows, 'Shops');
     },
     'shop_list_ignores_filters' => function () use ($shopList) {

@@ -38,6 +38,8 @@ class OnlineShopResource extends AbstractResource
             'aktiv' => $shop['aktiv'],
             'modulename' => $shop['modulename'],
             'ausblenden_aktiv' => ShopAssignmentChange::hidesUnassigned($shop) ? 1 : 0,
+            'abgleich_aktiv' => ShopAssignmentChange::syncsAutomatically($shop) ? 1 : 0,
+            'export_aktiv' => (int)$shop['artikelexport'] === 1 ? 1 : 0,
         ], $result->getData());
 
         return new CollectionResult($shops, $result->getPagination());
@@ -49,7 +51,10 @@ class OnlineShopResource extends AbstractResource
     protected function selectAllQuery()
     {
         return $this->db->select()
-            ->cols(['s.id', 's.bezeichnung', 's.aktiv', 's.modulename', 's.geloescht', 's.einstellungen_json'])
+            ->cols([
+                's.id', 's.bezeichnung', 's.aktiv', 's.modulename', 's.geloescht', 's.einstellungen_json',
+                's.cronjobaktiv', 's.demomodus', 's.artikelexport',
+            ])
             ->from(self::TABLE_NAME . ' AS s')
             ->where('s.geloescht <> 1')
             ->orderBy(['s.id']);
