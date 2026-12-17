@@ -263,13 +263,13 @@ final class ShopCategoryStore
                 // Keep the WooCommerce identity until the exporter confirms deletion.
                 $this->queueTermDeletion($state, $node['wcId'], $node['slug']);
             }
-            $this->recordRedirect($id, $node);
+            $this->replaceRedirectTarget($id, $node);
             unset($state['nodes'][$id]);
         });
     }
 
     /** Called under the tree lock, before the node disappears. */
-    private function recordRedirect(int $nodeId, array $node): void
+    private function replaceRedirectTarget(int $nodeId, array $node): void
     {
         $stored = $this->lockConfig($this->redirectKey, '{}');
         $redirects = $stored;
@@ -280,19 +280,26 @@ final class ShopCategoryStore
         }
         unset($redirect);
         if ($node['wcId'] > 0) {
-            // Insertion order is the age of an entry, so a repeated deletion moves to the end.
-            unset($redirects[$node['wcId']]);
-            $redirects[$node['wcId']] = [
-                'name' => $node['name'],
-                'slug' => $node['slug'],
-                'datum' => date('Y-m-d'),
-                'ziel' => $node['parent'],
-                'status' => self::REDIRECT_OPEN,
-            ];
+            $redirects = self::withRedirect($redirects, $node['wcId'], $node, $node['parent']);
         }
         if ($redirects !== $stored) {
             $this->writeRedirects($redirects);
         }
+    }
+
+    private static function withRedirect(array $redirects, int $wcId, array $node, int $target): array
+    {
+        // One redirect per old address. Insertion order is the age of an entry, so the new one goes last.
+        $redirects = array_filter($redirects, static fn (array $redirect): bool => $redirect['slug'] !== $node['slug']);
+        unset($redirects[$wcId]);
+        $redirects[$wcId] = [
+            'name' => $node['name'],
+            'slug' => $node['slug'],
+            'datum' => date('Y-m-d'),
+            'ziel' => $target,
+            'status' => self::REDIRECT_OPEN,
+        ];
+        return $redirects;
     }
 
     /** Drops the oldest closed entries of a full list; open ones make writeConfig fail instead. */
@@ -317,10 +324,12 @@ final class ShopCategoryStore
      */
     public function redirects(): array
     {
+        // Read the list first: a deletion in between must not show up without its pending term.
+        $redirects = $this->readConfig($this->redirectKey, '{}');
         $state = $this->readConfig($this->treeKey, self::EMPTY_TREE);
         $slugs = array_column($state['nodes'], 'slug');
         $result = [];
-        foreach ($this->readConfig($this->redirectKey, '{}') as $id => $redirect) {
+        foreach ($redirects as $id => $redirect) {
             $result[] = [
                 'id' => $id,
                 'name' => $redirect['name'],
@@ -474,15 +483,22 @@ final class ShopCategoryStore
         });
     }
 
-    /** Bind the remote term or queue it for deletion if the local node disappeared. */
-    public function setWcId(int $id, int $wcId, string $slug): bool
+    /**
+     * Bind the remote term or queue it for deletion if the local node disappeared.
+     *
+     * @param array{name:string,slug:string,parent:int}|null $source Exported node, needed to record its redirect
+     */
+    public function setWcId(int $id, int $wcId, string $slug, ?array $source = null): bool
     {
-        return $this->mutateTree(function (array &$state) use ($id, $wcId, $slug): bool {
+        return $this->mutateTree(function (array &$state) use ($id, $wcId, $slug, $source): bool {
             $nodes = $state['nodes'];
             if (!isset($nodes[$id])) {
                 // An initial import could have adopted the term since the export read the tree.
                 if (!in_array($wcId, array_column($nodes, 'wcId'), true)) {
                     $this->queueTermDeletion($state, $wcId, $slug);
+                    if ($source !== null) {
+                        $this->recordLateRedirect($nodes, $wcId, $source);
+                    }
                 }
                 return false;
             }
@@ -500,6 +516,17 @@ final class ShopCategoryStore
             $state['nodes'][$id]['slug'] = $slug;
             return true;
         });
+    }
+
+    /** The local node is already gone, so a full list must not block the pending term deletion. */
+    private function recordLateRedirect(array $nodes, int $wcId, array $source): void
+    {
+        $target = isset($nodes[$source['parent']]) ? $source['parent'] : 0;
+        try {
+            $this->writeRedirects(self::withRedirect($this->lockConfig($this->redirectKey, '{}'), $wcId, $source, $target));
+        } catch (LengthException $error) {
+            error_log('WooCommerce-Weiterleitung fuer ' . $source['slug'] . ' wurde nicht vermerkt: ' . $error->getMessage());
+        }
     }
 
     public function assign(int $articleId, array $categoryIds): void
@@ -595,9 +622,9 @@ final class ShopCategoryStore
                 throw new RuntimeException('Eine Transaktion ist fuer den Sperrzugriff erforderlich.');
             }
             $this->lockConfig($this->treeKey, self::EMPTY_TREE);
+            return $this->lockArticle($articleId)['coupling'] ?? self::COUPLING_DEFAULTS;
         }
-        // The tree lock serializes all writers of the row, so an absent one is not materialized here.
-        return $this->readConfig($this->articlePrefix . $articleId, '{}', $forUpdate)['coupling'] ?? self::COUPLING_DEFAULTS;
+        return $this->readArticle($articleId)['coupling'] ?? self::COUPLING_DEFAULTS;
     }
 
     public function setCouplingState(int $articleId, array $main, array $filter): void
@@ -732,7 +759,11 @@ final class ShopCategoryStore
     private function changeArticleField(int $articleId, string $field, array $value, array $default): void
     {
         $this->mutate(function () use ($articleId, $field, $value, $default): void {
-            $article = $this->readConfig($this->articlePrefix . $articleId, '{}', true);
+            // The tree lock covers one shop only, and a locking read of an absent row would lock the index gap
+            // for all shops. Accept that only where no row may be created.
+            $article = $value === $default
+                ? $this->readConfig($this->articlePrefix . $articleId, '{}', true)
+                : $this->lockArticle($articleId);
             if (($article[$field] ?? $default) !== $value) {
                 $this->writeArticleField($articleId, $field, $value);
             }

@@ -222,7 +222,7 @@ runTests([
         $db = new CategoryStoreDatabase();
         $store = new ShopCategoryStore($db, 5);
         $store->create('Root');
-        $before = $db->config;
+        $initial = $db->config;
         try {
             $store->couplingState(12, true);
             throw new LogicException('Lock without transaction accepted.');
@@ -231,13 +231,24 @@ runTests([
         }
         $db->beginTransaction();
         same(['main' => [], 'filter' => []], $store->couplingState(12, true));
-        same($before, $db->config);
         $store->setCouplingState(12, [1], [15]);
         $store->setFilters(12, [15]);
         check($db->inTransaction(), 'The outer transaction must stay open.');
         same(['main' => [1], 'filter' => [15]], $store->couplingState(12, true));
         $db->rollBack();
-        same($before, $db->config);
+        same($initial, $db->config);
+    },
+    'article_rows_are_materialized_before_locking' => static function () {
+        $db = new CategoryStoreDatabase();
+        $store = new ShopCategoryStore($db, 5);
+        $store->setCouplingState(12, [1], [15]);
+        $store->setFilters(13, [15]);
+        $db->beginTransaction();
+        $store->couplingState(14, true);
+        $db->commit();
+        same([], $db->gapLocks);
+        same(['main' => [1], 'filter' => [15]], $store->couplingState(12));
+        same([15], $store->filtersOf(13));
     },
     'empty_state_writes_no_row' => static function () {
         $db = new CategoryStoreDatabase();
@@ -308,6 +319,28 @@ runTests([
         same(false, $store->redirects()[0]['hinfaellig']);
         $store->create('Duesen');
         same(true, $store->redirects()[0]['hinfaellig']);
+    },
+    'redirect_is_unique_per_slug' => static function () {
+        [$store, $parent, $child] = storeWithSyncedChild(new CategoryStoreDatabase());
+        $store->delete($child);
+        $store->acknowledgeDeletion(124);
+        $store->updateRedirect(124, 0, 'erledigt');
+        $again = $store->create('Duesen', $parent);
+        $store->setWcId($again, 130, 'duesen');
+        $store->delete($again);
+        same([[130, 'duesen', $parent, 'offen']], array_map(
+            static fn (array $redirect): array => [$redirect['id'], $redirect['slug'], $redirect['zielKategorie'], $redirect['status']],
+            $store->redirects()
+        ));
+    },
+    'redirects_read_during_a_deletion_stay_consistent' => static function () {
+        $db = new CategoryStoreDatabase();
+        [$store, , $child] = storeWithSyncedChild($db);
+        $db->afterRead = static fn () => $store->delete($child);
+        foreach ($store->redirects() as $redirect) {
+            same(true, $redirect['noch_aktiv']);
+        }
+        same([true], array_column($store->redirects(), 'noch_aktiv'));
     },
     'redirect_update_is_validated' => static function () {
         $db = new CategoryStoreDatabase();

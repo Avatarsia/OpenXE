@@ -9,6 +9,10 @@ final class CategoryStoreDatabase
     public array $stockRetries = [];
     public bool $failDeletionReasonWrites = false;
     public bool $failSkipReasonWrites = false;
+    /** Locking reads of absent article rows; in MariaDB they lock the index gap across shops. */
+    public array $gapLocks = [];
+    /** Runs once, right after the next configuration read. */
+    public ?Closure $afterRead = null;
     private ?array $snapshot = null;
     private ?string $lockedTree = null;
 
@@ -46,9 +50,16 @@ final class CategoryStoreDatabase
             if (str_starts_with($name, 'woocommerce_category_tree_')) {
                 check(isset($this->config[$name]), 'Lock must cover the first write.');
                 $this->lockedTree = $name;
+            } elseif (str_starts_with($name, 'woocommerce_article_') && !isset($this->config[$name])) {
+                $this->gapLocks[] = $name;
             }
         }
-        return $this->config[$name] ?? false;
+        $value = $this->config[$name] ?? false;
+        if ($this->afterRead !== null) {
+            [$hook, $this->afterRead] = [$this->afterRead, null];
+            $hook();
+        }
+        return $value;
     }
 
     public function fetchAll(string $sql, array $params): array

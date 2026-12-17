@@ -227,7 +227,8 @@ final class ShopCategoryExporter
             try {
                 $id = $this->syncNode($node, $parent, $terms[$wcId] ?? null, $termsBySlug[$slug] ?? null);
                 $context['term'] = $id;
-                if ($id !== $wcId && !$this->store->setWcId($nodeId, $id, $slug)) {
+                if ($id !== $wcId && !$this->store->setWcId($nodeId, $id, $slug,
+                    ['slug' => $terms[$id]['slug'] ?? $slug] + $node)) {
                     $this->skipNode($node, 'Kategorie wurde waehrend des Exports lokal entfernt.', $context);
                     continue;
                 }

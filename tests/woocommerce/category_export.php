@@ -208,6 +208,68 @@ runTests([
         same(['POST', 'DELETE'], array_column($client->writes, 0));
         same([], $store->pendingDeletions());
     },
+    'a_node_deleted_during_the_export_gets_a_redirect' => static function () {
+        // Newly created term and an existing one recovered by its slug.
+        foreach (['created', 'adopted'] as $case) {
+            foreach ([false, true] as $parentDeleted) {
+                $store = new ShopCategoryStore(new CategoryStoreDatabase(), 7);
+                $root = $store->create('Root');
+                $store->setWcId($root, 10, 'root');
+                $id = $store->create('Parts', $root);
+                $terms = [categoryTerm(10, 'Root', 'root')];
+                $delete = static function () use ($store, $id, $root, $parentDeleted): void {
+                    $store->delete($id);
+                    if ($parentDeleted) {
+                        $store->delete($root);
+                    }
+                };
+                $mayStart = null;
+                if ($case === 'adopted') {
+                    $terms[] = categoryTerm(11, 'Parts', 'parts', 10);
+                    // The tree has been read when the first request starts.
+                    $mayStart = static function () use (&$delete): bool {
+                        if ($delete !== null) {
+                            $delete();
+                            $delete = null;
+                        }
+                        return true;
+                    };
+                }
+                $client = new CategoryExportClient($terms);
+                if ($case === 'created') {
+                    $client->duringPost = $delete;
+                }
+                (new ShopCategoryExporter($client, $store, null, $mayStart))->syncTree();
+                $termId = $case === 'created' ? 1001 : 11;
+                same('parts', $store->pendingDeletions()[$termId] ?? null, $case);
+                $redirect = array_column($store->redirects(), null, 'id')[$termId] ?? null;
+                same([
+                    'id' => $termId, 'name' => 'Parts', 'slug' => 'parts', 'datum' => date('Y-m-d'),
+                    'zielKategorie' => $parentDeleted ? 0 : $root, 'zielSlug' => $parentDeleted ? '' : 'root',
+                    'status' => 'offen', 'noch_aktiv' => true, 'hinfaellig' => false,
+                ], $redirect, $case);
+            }
+        }
+    },
+    'a_full_redirect_list_does_not_lose_the_term_deletion' => static function () {
+        $db = new CategoryStoreDatabase();
+        $store = new ShopCategoryStore($db, 7);
+        $id = $store->create('Parts');
+        $db->config['woocommerce_category_redirects_7'] = $full = json_encode([5 => [
+            'name' => str_repeat('a', 64880), 'slug' => 'old', 'datum' => '2026-01-01', 'ziel' => 0, 'status' => 'offen',
+        ]]);
+        check(strlen($full) < 65000);
+        $client = new CategoryExportClient();
+        $client->duringPost = static fn () => $store->delete($id);
+        $log = ini_set('error_log', '/dev/null');
+        try {
+            (new ShopCategoryExporter($client, $store))->syncTree();
+        } finally {
+            ini_set('error_log', (string) $log);
+        }
+        same([1001 => 'parts'], $store->pendingDeletions());
+        same($full, $db->config['woocommerce_category_redirects_7']);
+    },
     'a_recreated_local_node_is_not_bound_to_the_term_queued_by_the_creation_race' => static function () {
         $store = new ShopCategoryStore(new CategoryStoreDatabase(), 7);
         $id = $store->create('Parts');
