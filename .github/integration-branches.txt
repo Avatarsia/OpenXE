@@ -105,6 +105,10 @@ feature/rechnung-lagerentnahme
 # REST v1 API endpoints for Artikelbaum (artikelbaum_artikel), Onlineshops (artikel_onlineshops) and PHP 8 ApiPreiseEdit fix
 feature/api-artikelbaum-onlineshops
 
+# REST v1: hide products after removing their shop assignment, list online shops
+# (requires assignment-hide-inactive and api-artikelbaum-onlineshops)
+feature/api-shop-zuordnung
+
 # Legacy API ArtikelLagerKorrektur: absolute stock correction (inventory) without documents
 feature/api-artikel-lagerkorrektur
 
