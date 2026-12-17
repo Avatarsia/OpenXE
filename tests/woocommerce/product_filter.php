@@ -186,6 +186,22 @@ runTests([
         }
         same('variable', $client->products[$id]['type']);
     },
+    'export_after_a_failed_filter_step_restores_the_filter' => static function () {
+        $article = filterArticle(9, ['eigenschaften' => [['name' => 'Material', 'values' => 'Messing']]]);
+        $connector = filterConnector([$article], [15 => 'Heatbreaks'], [9 => [15]]);
+        $client = $connector->client;
+        $names = static fn (): array => array_column($client->products[array_key_first($client->products)]['attributes'], 'name');
+        $connector->ImportSendList();
+        same(['Material', 'Produktart'], $names());
+
+        $client->failures = ['GET products/attributes' => 503];
+        $result = $connector->ImportSendList()[0];
+        same([true, true, ['Material']], [$result->success, $result->categoryAssignmentDeferred, $names()]);
+
+        $client->failures = [];
+        $result = $connector->ImportSendList()[0];
+        same([true, false, ['Material', 'Produktart']], [$result->success, $result->categoryAssignmentDeferred, $names()]);
+    },
     'variant_exported_on_its_own_gets_no_filter' => static function () {
         $connector = filterConnector([filterArticle(10)], [15 => 'Heatbreaks'], [10 => [15]]);
         $connector->client->variations[60] = ['id' => 60, 'parent_id' => 40, 'sku' => 'SKU-10'];

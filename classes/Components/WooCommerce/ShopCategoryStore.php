@@ -118,8 +118,12 @@ final class ShopCategoryStore
         return $this->readConfig($this->exportInvalidationKey, '{}') !== [];
     }
 
-    /** Assignment rows are updated outside the tree locks. */
-    public function drainExportInvalidations(): void
+    /**
+     * Assignment rows are updated outside the tree locks.
+     *
+     * @param ?callable $queueTransfer Invalidates an article by its ID and queues its transfer in the open transaction
+     */
+    public function drainExportInvalidations(?callable $queueTransfer = null): void
     {
         $state = $this->readConfig($this->exportInvalidationKey, '{}');
         $nodeIds = $state['nodes'] ?? [];
@@ -136,8 +140,9 @@ final class ShopCategoryStore
                 $articleIds = array_unique(array_merge($articleIds, $this->assignedArticlesMatching($nodeIds)));
             }
             sort($articleIds, SORT_NUMERIC);
+            $invalidate = $queueTransfer ?? $this->invalidateArticleExport(...);
             foreach ($articleIds as $articleId) {
-                $this->invalidateArticleExport($articleId);
+                $invalidate($articleId);
             }
             // Lock the current queue after the assignment rows. Roll back stale invalidations
             // if a concurrent export has already replaced their deadlines.

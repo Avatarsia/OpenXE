@@ -16,6 +16,7 @@ final class ProductFilterClient
     public array $attributes = [];
     public array $products = [];
     public array $variations = [];
+    public array $categories = [];
     public array $reads = [];
     public array $writes = [];
     public bool $paged = false;
@@ -48,8 +49,19 @@ final class ProductFilterClient
                 $this->variations, static fn (array $row): bool => $row['parent_id'] === (int) $match[1]
             )));
         }
-        same('products/categories', $endpoint);
+        if ($endpoint === 'products/categories') {
+            return self::decoded($this->categories);
+        }
+        same('orders', $endpoint);
         return [];
+    }
+
+    /** Number of open orders for the order import */
+    public function getLastResponse(): object
+    {
+        return new class {
+            public function getHeader(string $name): int { return 2; }
+        };
     }
 
     public function post(string $endpoint, array $payload): object
@@ -68,6 +80,9 @@ final class ProductFilterClient
         }
         if (preg_match('#^products/(\d+)/variations$#', $endpoint, $match)) {
             return self::decoded($this->variations[$id] = ['id' => $id, 'parent_id' => (int) $match[1]] + $payload);
+        }
+        if ($endpoint === 'products/categories') {
+            return self::decoded($this->categories[] = ['id' => $id, 'count' => 0] + $payload);
         }
         same('products', $endpoint);
         $this->products[$id] = ['id' => $id, 'parent_id' => 0, 'sku' => $payload['sku'], 'attributes' => []];
@@ -171,6 +186,11 @@ function filterConnector(array $articles, array $categories, array $filters, boo
     foreach ($filters as $articleId => $ids) {
         $store->setFilters($articleId, $ids);
     }
+    return filterConnectorFor($db, $articles, $coupling);
+}
+
+function filterConnectorFor(object $db, array $articles, bool $coupling = true): Shopimporter_Woocommerce
+{
     $container = new class($db) {
         public function __construct(private object $db) {}
         public function get(string $name): object { return $this->db; }
@@ -179,12 +199,14 @@ function filterConnector(array $articles, array $categories, array $filters, boo
         public array $warnings = [];
         public function debug(...$args): void {}
         public function info(...$args): void {}
-        public function error(...$args): void {}
+        public array $errors = [];
+        public function error(...$args): void { $this->errors[] = $args; }
         public function warning(...$args): void { $this->warnings[] = $args; }
     };
     $connector = (new ReflectionClass(Shopimporter_Woocommerce::class))->newInstanceWithoutConstructor();
     foreach ([
         'app' => (object) ['Container' => $container], 'client' => new ProductFilterClient(), 'shopid' => 7,
+        'lastImportTimestamp' => '2025-01-01T00:00:00',
         'data' => $articles, 'logger' => $logger, 'backorders' => 0, 'dateienuebertragen' => [],
         'kategorienuebertragen' => false, 'shopCategoryTree' => true, 'categoryCoupling' => $coupling,
     ] as $name => $value) {

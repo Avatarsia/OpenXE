@@ -737,7 +737,10 @@ final class AssignmentPage
             if ($cmd === 'cat_rename' || $cmd === 'cat_move') {
                 // The tree change is already committed. Keep the export work pending on failure.
                 try {
-                    $store->drainExportInvalidations();
+                    // This also drains failed exports that wait for another transfer.
+                    $store->drainExportInvalidations(CategoryCoupling::enabled($shop)
+                        ? (new CategoryCoupling($this->db, $shopId))->queueTransfer(...)
+                        : null);
                     if ($store->hasPendingExportInvalidations()) {
                         $result['warning'] = self::EXPORT_INVALIDATION_WARNING;
                     }

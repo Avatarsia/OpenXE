@@ -1567,7 +1567,10 @@ class Shopimporter_Woocommerce extends ShopimporterBase
     // Retry hashes even when tree export is disabled or the remote revision has already been synced.
     try {
       $store = new ShopCategoryStore($this->app->Container->get('Database'), $shopId);
-      $store->drainExportInvalidations();
+      // The transfer cron has already removed the row of a failed export, so an empty hash alone does not repeat it.
+      $store->drainExportInvalidations($this->categoryCoupling
+        ? (new CategoryCoupling($this->app->Container->get('Database'), $shopId))->queueTransfer(...)
+        : null);
     } catch (Throwable $error) {
       $this->logVisibility('error', 'WooCommerce category export hash invalidation deferred', [
         'shop' => $shopId, 'reason' => RefundStatusService::sanitizeError($error->getMessage()),
