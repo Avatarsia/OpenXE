@@ -29,6 +29,7 @@ use Xentral\Components\WooCommerce\VisibilityManualActionRequired;
 use Xentral\Components\WooCommerce\VisibilityQueue;
 use Xentral\Components\WooCommerce\WooProductReader;
 use Xentral\Components\WooCommerce\ProductSynchronizer;
+use Xentral\Components\WooCommerce\CategoryCoupling;
 use Xentral\Components\WooCommerce\CategorySynchronizer;
 use Xentral\Components\WooCommerce\ShopCategoryExporter;
 use Xentral\Components\WooCommerce\RefundStatusService;
@@ -79,6 +80,7 @@ class Shopimporter_Woocommerce extends ShopimporterBase
   private bool $yoastMeta = false;
   private bool $visibilitySync = false;
   private bool $shopCategoryTree = false;
+  private bool $categoryCoupling = false;
   private ?ClientWrapper $categorySyncClient = null;
   private $importModifiedFrom = '';
   private $importCompletedOrders = false;
@@ -1419,6 +1421,7 @@ class Shopimporter_Woocommerce extends ShopimporterBase
     $this->yoastMeta = !empty($felder['yoastMeta']);
     $this->visibilitySync = !empty($felder['visibilitySync']);
     $this->shopCategoryTree = !empty($felder['shopCategoryTree']);
+    $this->categoryCoupling = CategoryCoupling::enabled(['einstellungen_json' => $preferences_json]);
     $this->exportDownloads = !empty($felder['exportDownloads']);
     $this->downloadSettings = $this->exportDownloads
       ? new DownloadSettings($this->app->Container->get('Database'), (int) $this->shopid)
@@ -1535,6 +1538,9 @@ class Shopimporter_Woocommerce extends ShopimporterBase
   private function drainCategoryChanges(): void
   {
     $shopId = (int) $this->shopid;
+    if ($this->categoryCoupling) {
+      $this->reconcileCategoryCoupling($shopId);
+    }
     // Retry hashes even when tree export is disabled or the remote revision has already been synced.
     try {
       $store = new ShopCategoryStore($this->app->Container->get('Database'), $shopId);
@@ -1553,6 +1559,22 @@ class Shopimporter_Woocommerce extends ShopimporterBase
       }
     } catch (Throwable $error) {
       $this->logVisibility('error', 'WooCommerce category tree sync deferred', [
+        'shop' => $shopId, 'reason' => RefundStatusService::sanitizeError($error->getMessage()),
+      ]);
+    }
+  }
+
+  private function reconcileCategoryCoupling(int $shopId): void
+  {
+    try {
+      $result = (new CategoryCoupling($this->app->Container->get('Database'), $shopId))->reconcile();
+      if ($result['fehler'] !== []) {
+        $this->logVisibility('error', 'WooCommerce category coupling failed for some articles', [
+          'shop' => $shopId, 'articles' => $result['fehler'],
+        ]);
+      }
+    } catch (Throwable $error) {
+      $this->logVisibility('error', 'WooCommerce category coupling deferred', [
         'shop' => $shopId, 'reason' => RefundStatusService::sanitizeError($error->getMessage()),
       ]);
     }
@@ -1914,6 +1936,7 @@ class Shopimporter_Woocommerce extends ShopimporterBase
         'extendedFieldMapping' => ['typ' => 'checkbox', 'bezeichnung' => '{|Erweiterte Feldzuordnung exportieren (SEO, Lieferzeit, Hersteller, Zoll, GTIN)|}', 'info' => 'Erst nach der Rueckholung aus WooCommerce einschalten.'],
         'yoastMeta' => ['typ' => 'checkbox', 'bezeichnung' => '{|Yoast-Metadaten zusaetzlich senden|}'],
         'shopCategoryTree' => ['typ' => 'checkbox', 'bezeichnung' => '{|Shop-Kategorienbaum statt Artikelbaum verwenden|}', 'info' => 'Erst nach der Rueckholung aus WooCommerce einschalten.'],
+        'categoryCoupling' => ['typ' => 'checkbox', 'bezeichnung' => '{|ERP-Kategorien mit Shop-Kategorien koppeln|}', 'info' => 'Wirkt nur mit dem Shop-Kategorienbaum. Das erste Einschalten erfolgt ueber die API, weil dort die Verknuepfungen festgelegt werden.'],
         'visibilitySync' => ['typ' => 'checkbox', 'bezeichnung' => '{|Produkte bei entfernter Shop-Zuordnung ausblenden|}', 'info' => 'Erst nach der Rueckholung aus WooCommerce einschalten.'],
         'productsmarty' => [
             'typ' => 'textarea',

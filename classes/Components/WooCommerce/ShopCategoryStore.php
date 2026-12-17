@@ -610,6 +610,15 @@ final class ShopCategoryStore
         return $this->readArticle($articleId)['onRequest'] === true;
     }
 
+    /** Lets a caller read the tree and all article entries before writing them in the same transaction. */
+    public function lockTree(): void
+    {
+        if (!$this->database->inTransaction()) {
+            throw new RuntimeException('Eine Transaktion ist fuer den Sperrzugriff erforderlich.');
+        }
+        $this->lockConfig($this->treeKey, self::EMPTY_TREE);
+    }
+
     /**
      * Last ERP-derived state taken into account for the article, not its actual shop categories.
      *

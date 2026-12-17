@@ -3,6 +3,7 @@
 require __DIR__ . '/bootstrap.php';
 require __DIR__ . '/fixtures/category-store.php';
 require __DIR__ . '/fixtures/category-export.php';
+require __DIR__ . '/fixtures/category-coupling.php';
 
 use Xentral\Components\WooCommerce\CategoryImporter;
 use Xentral\Components\WooCommerce\ShopCategoryExporter;
@@ -466,5 +467,29 @@ runTests([
         same('Druckkopf & Düsen', $store->tree()[0]['name']);
         same([$store->tree()[0]['id'] => 124], (new ShopCategoryExporter($client, $store))->syncTree());
         same([], $client->writes);
+    },
+    'switched_off_coupling_causes_no_query' => static function () {
+        $isCouplingQuery = static fn (string $query): bool => preg_match('/shopexport|category_coupling|artikelkategorien/', $query) === 1;
+        $db = new CouplingImportDatabase();
+        $connector = couplingConnector($db, false);
+        same(2, $connector->ImportGetAuftraegeAnzahl());
+        same([], array_values(array_filter($db->queries, $isCouplingQuery)));
+        same([], $connector->logger->errors);
+
+        $db = new CouplingImportDatabase();
+        couplingConnector($db, true)->ImportGetAuftraegeAnzahl();
+        check(array_filter($db->queries, $isCouplingQuery) !== []);
+    },
+    'a_coupling_failure_stops_neither_the_tree_sync_nor_the_order_count' => static function () {
+        $db = new CouplingImportDatabase();
+        $store = new ShopCategoryStore($db, 7);
+        $store->create('Parts');
+        $store->markTreeSyncPending();
+        $connector = couplingConnector($db, true);
+        same(2, $connector->ImportGetAuftraegeAnzahl());
+        same(['parts'], array_column($connector->client->categories->terms, 'slug'));
+        same(null, $store->pendingTreeSync());
+        same(1, count($connector->logger->errors));
+        check(str_contains(json_encode($connector->logger->errors), 'Coupling unavailable'));
     },
 ]);
