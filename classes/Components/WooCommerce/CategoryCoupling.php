@@ -43,6 +43,7 @@ final class CategoryCoupling
     private ShopCategoryStore $store;
     private ErpCategories $erp;
     private bool $ownTransaction = false;
+    private array $queueErrors = [];
 
     public function __construct(private $database, private int $shopId)
     {
@@ -67,6 +68,12 @@ final class CategoryCoupling
             'gesperrt' => $coupling['gesperrt'],
             'hinweise' => self::notes($coupling, $this->erp->tree()),
         ];
+    }
+
+    /** Whether the coupling has been set up. The setting alone may have been ticked in the shop form. */
+    public function isSetUp(): bool
+    {
+        return self::enabled($this->shop()) && self::hasDecisions($this->readCoupling());
     }
 
     /**
@@ -444,10 +451,28 @@ final class CategoryCoupling
         return $this->transactional(fn (): bool => $this->queue($articleId));
     }
 
-    /** @return int Number of queued products */
+    /** @return int Number of queued products. Those that failed are left out, see queueErrors(). */
     public function queueAll(): int
     {
-        return count(array_filter($this->visibleArticles(), $this->queueTransfer(...)));
+        $this->queueErrors = [];
+        $queued = 0;
+        foreach ($this->visibleArticles() as $articleId) {
+            try {
+                $queued += (int) $this->queueTransfer($articleId);
+            } catch (Throwable $error) {
+                if ($this->database->inTransaction()) {
+                    throw $error;
+                }
+                $this->queueErrors[$articleId] = RefundStatusService::sanitizeError($error->getMessage()) ?: 'Unbekannter Fehler.';
+            }
+        }
+        return $queued;
+    }
+
+    /** @return array<int,string> Errors of the last queueAll() by article ID */
+    public function queueErrors(): array
+    {
+        return $this->queueErrors;
     }
 
     private function queue(int $articleId): bool

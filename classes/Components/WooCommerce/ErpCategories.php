@@ -102,7 +102,8 @@ final class ErpCategories
         return array_map(self::idList(...), $articles);
     }
 
-    private static function categoryOfType(string $type): int
+    /** @param string $type artikel.typ; 0 if it does not name a category */
+    public static function categoryOfType(string $type): int
     {
         return preg_match('/^([0-9]+)_kat$/D', $type, $match) ? (int) $match[1] : 0;
     }

@@ -175,6 +175,193 @@ runApiTests([
         expectNote('"Achsen" wurde beendet', $data['hinweise']);
         expectSame([[$nodes['achsen'], $nodes['druckkopf']], [36, 37]], shopSide($store, 102), 'The article stays and follows');
     },
+    'move_out_of_a_blocked_or_undecided_category' => function () use ($db, $edit) {
+        $setup = static function () use ($db): array {
+            $shop = apiShop($db);
+            assignErp($db, 104, 51);
+            $shop[0]->reconcile();
+            return $shop;
+        };
+        [$coupling, $store] = $setup();
+        $names = nodeNames($store);
+        $data = $edit(51, ['parent' => 0]);
+        expectSame(['unentschieden', null], [$data['status'], $data['shop_id']], 'New main category');
+        expectNote('war fuer den Shop gesperrt', $data['hinweise']);
+        expectSame(0, (int) $db->fetchValue('SELECT parent FROM artikelkategorien WHERE id = 51'), 'ERP');
+        $coupling->reconcile();
+        expectSame([$names, [[], []], []], [nodeNames($store), shopSide($store, 104), transfers($db)], 'Shop');
+
+        [$coupling, $store, $nodes] = $setup();
+        $data = $edit(51, ['parent' => 36, 'ziel' => 'beide']);
+        expectSame('filter', $data['status'], 'Below a linked category');
+        expectNote('war fuer den Shop gesperrt', $data['hinweise']);
+        $coupling->reconcile();
+        expectSame([[[], []], []], [shopSide($store, 104), transfers($db)], 'Existing articles stay out');
+        articleCategories($db, 100, ['hinzufuegen' => [51]]);
+        expectSame([[$nodes['druckkopf'], $nodes['achsen']], [15, 51]], shopSide($store, 100), 'New assignment');
+
+        $setup();
+        expectApiError($db, 400, '"Platten" ist fuer den Shop freigegeben', 'PUT', '/v1/shopkategorien/51', [], ['shop' => 2, 'parent' => 80]);
+        expectSame(['gesperrt', ['Kategorie ist fuer den Shop gesperrt']],
+            array_values(array_intersect_key($edit(10, ['parent' => 36]), ['status' => 1, 'hinweise' => 1])), 'Blocked itself');
+
+        // Moved below a blocked category in the user interface, the shop does not know yet.
+        [$coupling] = apiShop($db);
+        $db->exec('UPDATE artikelkategorien SET parent = 10 WHERE id = 36');
+        expectSame('unentschieden', $edit(36, ['parent' => 0])['status'], 'The link has ended');
+
+        [, $store] = apiShop($db);
+        erpCategory($db, 60, 'Neuheiten');
+        erpCategory($db, 61, 'Messe', 60);
+        erpCategory($db, 62, 'Verwaist', 999);
+        foreach ([[61, 0, '"Neuheiten > Messe" ist noch'], [61, 36, '"Neuheiten > Messe" ist noch'], [60, 36, '"Neuheiten" ist noch'],
+            [62, 0, 'unter einer geloeschten'], [62, 36, 'unter einer geloeschten']] as [$id, $parent, $text]) {
+            expectApiError($db, 400, $text, 'PUT', "/v1/shopkategorien/$id", [], ['shop' => 2, 'parent' => $parent]);
+        }
+        expectSame('unentschieden', $edit(61, ['parent' => 0, 'ziel' => 'erp'])['status'], 'ERP only');
+    },
+    'shop_only_follows_pending_erp_changes' => function () use ($db) {
+        [$coupling, $store, $nodes] = apiShop($db);
+        unassignErp($db, 102, 37);
+        $data = articleCategories($db, 102, ['hinzufuegen' => [$nodes['achsen']], 'filter_hinzufuegen' => [37], 'ziel' => 'shop']);
+        expectNote('offene ERP-Aenderungen', $data['hinweise']);
+        assignErp($db, 104, 37);
+        $data = articleCategories($db, 104, ['entfernen' => [$nodes['achsen']], 'ziel' => 'shop']);
+        expectSame(['geaendert', []], [$data['shop'], $data['shop_kategorien']], 'Response');
+        // The released main category has no shop category yet, the next run would create it.
+        assignErp($db, 101, 81);
+        articleCategories($db, 101, ['filter_entfernen' => [81], 'ziel' => 'shop']);
+        foreach ([1, 2] as $run) {
+            $coupling->reconcile();
+            expectSame([[$nodes['achsen']], [37]], shopSide($store, 102), "Kept, run $run");
+            expectSame([[], [37]], shopSide($store, 104), "Removed, run $run");
+            expectSame([22], $store->filtersOf(101), "Removed filter value, run $run");
+        }
+    },
+    'both_ends_an_earlier_exception' => function () use ($db) {
+        [$coupling, $store, $nodes] = apiShop($db);
+        $achsen = [[$nodes['achsen']], [37]];
+        $druckkopf = [[$nodes['druckkopf']], [15]];
+        $check = static function (int $id, array $body, string $erp, array $expected, string $name) use ($db, $coupling, $store): void {
+            $data = articleCategories($db, $id, $body);
+            expectSame([$erp, 'geaendert', true], [$data['erp'], $data['shop'], $data['uebertragung_vorgemerkt']], $name);
+            expectSame($expected, shopSide($store, $id), "$name, shop");
+            $coupling->reconcile();
+            expectSame($expected, shopSide($store, $id), "$name, next run");
+        };
+        articleCategories($db, 104, ['hinzufuegen' => [37], 'ziel' => 'erp']);
+        $check(104, ['hinzufuegen' => [37], 'ziel' => 'beide'], 'unveraendert', $achsen, 'Add after ERP only');
+        articleCategories($db, 102, ['entfernen' => [37], 'ziel' => 'erp']);
+        $check(102, ['entfernen' => [37]], 'unveraendert', [[], []], 'Remove after ERP only');
+        articleCategories($db, 100, ['entfernen' => [$nodes['druckkopf']], 'filter_entfernen' => [15], 'hinzufuegen' => [$nodes['sonstiges']], 'ziel' => 'shop']);
+        $check(100, ['hinzufuegen' => [15]], 'unveraendert', [[$nodes['sonstiges'], $nodes['druckkopf']], [15]], 'Add after shop only');
+        articleCategories($db, 102, ['hinzufuegen' => [$nodes['achsen'], $nodes['sonstiges']], 'filter_hinzufuegen' => [37, 81], 'ziel' => 'shop']);
+        $check(102, ['entfernen' => [37]], 'unveraendert', [[$nodes['sonstiges']], [81]], 'Remove after shop only');
+        // Still justified by the other ERP category of the article.
+        $check(103, ['entfernen' => [22]], 'geaendert', $druckkopf, 'Shared shop category');
+        articleCategories($db, 103, ['entfernen' => [$nodes['druckkopf']], 'ziel' => 'shop']);
+        $check(103, ['hauptkategorie' => 15], 'geaendert', $druckkopf, 'Main category');
+        articleCategories($db, 103, ['entfernen' => [$nodes['druckkopf']], 'ziel' => 'shop']);
+        articleCategories($db, 103, ['hinzufuegen' => [37]]);
+        expectSame($achsen[0], $store->categoriesOf(103), 'An exception for another category stays');
+    },
+    'erp_only_leaves_earlier_changes_to_the_shop' => function () use ($db, $edit, $delete) {
+        foreach (['erp', 'beide'] as $target) {
+            [$coupling, $store] = apiShop($db);
+            unassignErp($db, 102, 37);
+            $delete(37, ['ziel' => $target]);
+            foreach ([1, 2] as $run) {
+                $coupling->reconcile();
+                expectSame([[], []], shopSide($store, 102), "$target: run $run");
+            }
+        }
+        foreach (['erp', 'beide'] as $target) {
+            [$coupling, $store] = apiShop($db);
+            articleCategories($db, 102, ['filter_entfernen' => [37], 'ziel' => 'shop']);
+            unassignErp($db, 102, 37);
+            $delete(37, ['ziel' => $target]);
+            $coupling->reconcile();
+            expectSame([[], []], shopSide($store, 102), "$target: without the filter value");
+        }
+        // Two main categories share the shop category.
+        foreach (['erp', 'beide'] as $target) {
+            [$coupling, $store] = apiShop($db);
+            erpCategory($db, 60, 'Leer');
+            assignErp($db, 104, 60);
+            $coupling->link(60, $store->categoriesOf(100)[0], true);
+            unassignErp($db, 104, 60);
+            $delete(60, ['ziel' => $target]);
+            $coupling->reconcile();
+            expectSame([], $store->categoriesOf(104), "$target: shared shop category");
+        }
+        [$coupling, $store, $nodes] = apiShop($db);
+        $db->exec("UPDATE artikelkategorien SET bezeichnung = 'Oberflaeche' WHERE id = 36");
+        $edit(36, ['name' => 'Nur ERP', 'ziel' => 'erp']);
+        $coupling->reconcile();
+        expectSame('Oberflaeche', nodeNames($store)[$nodes['achsen']], 'Earlier name');
+
+        [, $store, $nodes] = apiShop($db);
+        expectSame([], $delete(81, ['ziel' => 'erp'])['hinweise'], 'Unused filter value');
+        articleCategories($db, 102, ['entfernen' => [37], 'ziel' => 'erp']);
+        $preview = $delete(37, ['ziel' => 'erp', 'vorschau' => 1]);
+        expectNote('Filterwert "Riemen" entfaellt', $preview['hinweise']);
+        expectSame($preview['hinweise'], $delete(37, ['ziel' => 'erp'])['hinweise'], 'Deleted');
+        expectSame([$nodes['achsen']], $store->categoriesOf(102), 'The shop category stays');
+    },
+    'former_main_category_is_kept' => function () use ($db) {
+        [$coupling, $store, $nodes] = apiShop($db);
+        couplingArticle($db, 110, [], '15_kat');
+        couplingArticle($db, 111, [], '15_kat');
+        couplingArticle($db, 112, [], '999_kat');
+        $coupling->reconcile();
+        articleCategories($db, 110, ['hauptkategorie' => 37]);
+        expectSame(['erp' => [15, 37], 'typ' => '37_kat', 'haupt' => [37]], erpSide($db, 110), 'Kept');
+        expectSame([[$nodes['druckkopf'], $nodes['achsen']], [15, 37]], shopSide($store, 110), 'Shop');
+        articleCategories($db, 111, ['hauptkategorie' => 37, 'entfernen' => [15]]);
+        expectSame(['erp' => [37], 'typ' => '37_kat', 'haupt' => [37]], erpSide($db, 111), 'Removed');
+        articleCategories($db, 112, ['hauptkategorie' => 37]);
+        expectSame([37], erpSide($db, 112)['erp'], 'Deleted category');
+    },
+    'transfer_all_continues_after_a_locked_article' => function () use ($db, $other) {
+        apiShop($db);
+        $other->beginTransaction();
+        $other->fetchValue('SELECT id FROM artikel WHERE id = 102 FOR UPDATE');
+        $data = apiData($db, 'PUT', '/v1/shopkategorien/kopplung', [], ['shop' => 2, 'aktion' => 'uebertragen']);
+        $other->rollBack();
+        expectSame([4, [100, 101, 103, 104]], [$data['vorgemerkt'], transfers($db)], 'Queued');
+        expectSame(['1 Artikel nicht vorgemerkt (Artikel-ID 102). Bitte spaeter erneut versuchen.'], $data['hinweise'], 'Notes');
+        $data = apiData($db, 'PUT', '/v1/shopkategorien/kopplung', [], ['shop' => 2, 'aktion' => 'uebertragen']);
+        expectSame([5, []], [$data['vorgemerkt'], $data['hinweise']], 'Repeated');
+    },
+    'switch_without_decisions_is_not_coupled' => function () use ($db) {
+        $nodes = resetCoupling($db);
+        grantPermissions($db, CATEGORY_API_PERMISSIONS);
+        $db->exec("UPDATE shopexport SET einstellungen_json = REPLACE(einstellungen_json, '\"shopCategoryTree\"', '\"categoryCoupling\":\"1\",\"shopCategoryTree\"')");
+        foreach (['', '/kopplung'] as $path) {
+            expectSame(false, apiData($db, 'GET', "/v1/shopkategorien$path", ['shop' => 2])['kopplung'], "Overview $path");
+        }
+        foreach ([
+            ['POST', '/v1/shopkategorien', ['name' => 'Neu', 'parent' => 0, 'ziel' => 'beide']],
+            ['PUT', '/v1/shopkategorien/36', ['name' => 'Neu', 'ziel' => 'beide']],
+            ['PUT', '/v1/artikel/100/kategorien', ['hinzufuegen' => [37], 'ziel' => 'beide']],
+            ['PUT', '/v1/shopkategorien/kopplung', ['aktion' => 'sperren', 'gesperrt' => [36]]],
+            ['PUT', '/v1/shopkategorien/kopplung', ['aktion' => 'uebertragen']],
+        ] as [$method, $path, $body]) {
+            expectApiError($db, 400, 'aktion=einschalten', $method, $path, [], $body + ['shop' => 2]);
+        }
+        expectApiError($db, 400, 'aktion=einschalten', 'DELETE', '/v1/shopkategorien/81', ['shop' => 2, 'ziel' => 'beide']);
+        expectApiError($db, 400, 'aktion=einschalten', 'PUT', '/v1/shopkategorien/kopplung', [], ['shop' => 2, 'aktion' => 'einschalten']);
+        $data = articleCategories($db, 100, ['hinzufuegen' => [37]]);
+        expectSame(['erp', false, 'unveraendert'], [$data['ziel'], $data['kopplung'], $data['shop']], 'Default');
+        expectNote('aktion=einschalten', $data['hinweise']);
+        $created = apiData($db, 'POST', '/v1/shopkategorien', [], ['shop' => 2, 'name' => 'Neu', 'parent' => 0], 201);
+        expectSame(['erp', false, 'nur_erp'], [$created['ziel'], $created['kopplung'], $created['status']], 'Created');
+        $link = ['verknuepfungen' => [['erp' => 36, 'shop' => $nodes['achsen']]]];
+        $couple = static fn (string $action): array
+            => apiData($db, 'PUT', '/v1/shopkategorien/kopplung', [], $link + ['shop' => 2, 'aktion' => $action])['kopplung'] ? ['an'] : ['aus'];
+        expectSame(['an'], $couple('einschalten'), 'Enabled');
+        expectSame(['aus'], $couple('loesen'), 'Without the last decision');
+    },
     'shop_category_is_changed_alone' => function () use ($db, $edit, $delete) {
         [$coupling, $store, $nodes] = apiShop($db);
         $erp = $db->fetchAll('SELECT * FROM artikelkategorien ORDER BY id');

@@ -173,7 +173,7 @@ runApiTests([
         expectSame($before, databaseContent($db), 'Database after preview');
         $deleted = apiData($db, 'DELETE', '/v1/shopkategorien/36', ['shop' => 2]);
         expectSame(['loeschbar' => true, 'grund' => null, 'unterkategorien' => 0, 'artikel' => 0,
-            'weiterleitung' => ['id' => 501, 'alt' => '/achsen/', 'neu' => '/shop/'],
+            'weiterleitung' => ['id' => 501, 'alt' => '/achsen/', 'neu' => '/shop/'], 'hinweise' => [],
             'ziel' => 'beide', 'kopplung' => true, 'geloescht' => true], $deleted, 'Deleted');
         expectSame(array_replace($deleted, ['geloescht' => false]), $preview, 'The preview names the same result');
         expectSame(false, isset(nodeNames($store)[$nodes['achsen']]), 'Node');

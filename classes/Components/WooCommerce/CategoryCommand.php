@@ -32,6 +32,8 @@ final class CategoryCommand
     private const ERP_NAME_LENGTH = 64;
     private const SHOP_NAME_LENGTH = 200;
     private const NOTE_BLOCKED = 'Kategorie ist fuer den Shop gesperrt';
+    private const NOTE_WAS_BLOCKED = 'Die Kategorie war fuer den Shop gesperrt. Geaendert wurde nur das ERP.';
+    private const NOTE_SETTLED = 'Zuvor offene ERP-Aenderungen wurden in den Shop uebernommen.';
     private const NOTE_ADDITIVE = 'Der Shop ergaenzt Kategorien nur (Kategoriezuordnung "Ergaenzen"). Entfernte Kategorien bleiben in WooCommerce stehen.';
     private const NOTE_EXPORT_OFF = 'Der Artikelexport des Shops ist ausgeschaltet. Die Uebertragung wartet, bis er eingeschaltet wird.';
     /** Columns of artikelkategorien without a default value. */
@@ -51,6 +53,7 @@ final class CategoryCommand
     private ErpCategories $erp;
     private CategoryCoupling $coupling;
     private bool $treeActive = false;
+    private bool $isSetUp = false;
     private bool $coupled = false;
     private bool $replaces = false;
     private bool $exports = false;
@@ -241,7 +244,7 @@ final class CategoryCommand
      * Only empty categories can be deleted. The preview runs the same steps and rolls them back.
      *
      * @return array{loeschbar:bool,grund:?string,unterkategorien:int,artikel:int,weiterleitung:?array,ziel:string,
-     *     kopplung:bool,geloescht:bool} grund: why it cannot be deleted, or what stays in the shop
+     *     hinweise:list<string>,kopplung:bool,geloescht:bool} grund: why it cannot be deleted, or what stays in the shop
      */
     public function delete(int $id, ?string $target, bool $preview): array
     {
@@ -277,6 +280,9 @@ final class CategoryCommand
             $nodeByErp[$erpId] = $nodeId;
         }
         if ($action === 'einschalten') {
+            if ($nodeByErp === [] && $released === [] && $blocked === []) {
+                throw new DomainException('aktion=einschalten braucht mindestens eine verknuepfte, freigegebene oder gesperrte Kategorie.');
+            }
             $this->coupling->enable($nodeByErp, $released, $blocked);
             return ['kopplung' => true, 'artikel_geaendert' => 0, 'vorgemerkt' => 0, 'hinweise' => $this->coupling->state()['hinweise']];
         }
@@ -284,8 +290,13 @@ final class CategoryCommand
             throw new DomainException('Die Kategorie-Kopplung ist ausgeschaltet. Bitte zuerst mit aktion=einschalten einschalten.');
         }
         if ($action === 'uebertragen') {
-            return ['kopplung' => true, 'artikel_geaendert' => 0, 'vorgemerkt' => $this->coupling->queueAll(),
-                'hinweise' => $this->exports ? [] : [self::NOTE_EXPORT_OFF]];
+            $queued = $this->coupling->queueAll();
+            $notes = $this->exports ? [] : [self::NOTE_EXPORT_OFF];
+            $failed = array_keys($this->coupling->queueErrors());
+            if ($failed !== []) {
+                $notes[] = count($failed) . ' Artikel nicht vorgemerkt (Artikel-ID ' . implode(', ', $failed) . '). Bitte spaeter erneut versuchen.';
+            }
+            return ['kopplung' => true, 'artikel_geaendert' => 0, 'vorgemerkt' => $queued, 'hinweise' => $notes];
         }
 
         $lastTransfer = (int) $this->database->fetchValue('SELECT MAX(id) FROM shopexport_artikeluebertragen');
@@ -307,7 +318,8 @@ final class CategoryCommand
             'SELECT COUNT(DISTINCT artikel) FROM shopexport_artikeluebertragen WHERE shop = :shop AND id > :last',
             ['shop' => $this->shopId, 'last' => $lastTransfer]
         );
-        return ['kopplung' => true, 'artikel_geaendert' => $changed, 'vorgemerkt' => $queued, 'hinweise' => $notes];
+        // Without any decision left, it has to be set up again.
+        return ['kopplung' => $this->coupling->isSetUp(), 'artikel_geaendert' => $changed, 'vorgemerkt' => $queued, 'hinweise' => $notes];
     }
 
     /**
@@ -338,7 +350,7 @@ final class CategoryCommand
                     throw new DomainException('hauptkategorie gibt es nur im ERP und nicht mit ziel=shop.');
                 }
                 $erpChanged = false;
-                [$shopChanged, $before] = $this->assignInShop($articleId, $add, $remove, $addFilters, $removeFilters);
+                [$shopChanged, $before] = $this->assignInShop($articleId, $add, $remove, $addFilters, $removeFilters, $notes);
             } else {
                 if ($addFilters !== [] || $removeFilters !== []) {
                     throw new DomainException('filter_hinzufuegen und filter_entfernen sind nur mit ziel=shop erlaubt.');
@@ -372,6 +384,11 @@ final class CategoryCommand
             throw new DomainException('Die aktuelle Hauptkategorie kann nur zusammen mit einer neuen entfernt werden. Bitte hauptkategorie angeben.');
         }
 
+        $former = ErpCategories::categoryOfType((string) $article['typ']);
+        // The former main category may be stored in artikel.typ only, but only $remove ends an assignment.
+        $write = fn (): bool => $this->writeErpAssignment($article,
+            $main !== null && $former !== $main && isset($tree[$former]) && !in_array($former, $remove, true) ? [...$add, $former] : $add,
+            $remove, $main);
         $before = $this->coupled ? $this->store->categoriesOf($articleId) : [];
         if ($target === self::BOTH) {
             foreach ($added as $id) {
@@ -379,32 +396,49 @@ final class CategoryCommand
                     $notes[] = self::NOTE_BLOCKED;
                 }
             }
-            $erpChanged = $this->writeErpAssignment($article, $add, $remove, $main);
-            $waiting = $this->waitingMains($this->erp->ofArticle($articleId, true), $locked);
+            $erpChanged = $write();
+            $remaining = $this->erp->ofArticle($articleId, true);
+            $waiting = $this->waitingMains($remaining, $locked);
             if ($waiting !== []) {
                 $this->coupling->reconcileTree();
                 foreach ($this->waitingMains($waiting, $this->coupling->lock()) as $id) {
                     $notes[] = 'Die Shop-Kategorie "' . $tree[$id]['name'] . '" entsteht mit dem ersten sichtbaren Produkt.';
                 }
             }
-            return [$erpChanged, $this->coupling->reconcileArticle($articleId), $before];
+            $shopChanged = $this->coupling->reconcileArticle($articleId);
+            // The named categories apply even if the ERP did not change, which ends an earlier exception.
+            $named = $this->coupling->project($added);
+            $justified = $this->coupling->project($remaining);
+            $dropped = $this->coupling->project($remove);
+            $enforced = $this->writeShopAssignment($articleId, $named['main'], array_diff($dropped['main'], $justified['main']),
+                $named['filter'], array_diff($dropped['filter'], $justified['filter']));
+            return [$erpChanged, $shopChanged || $enforced, $before];
         }
 
         if (!$this->coupled) {
-            return [$this->writeErpAssignment($article, $add, $remove, $main), false, $before];
+            return [$write(), false, $before];
         }
         $this->refuseWaiting(array_diff($added, $assigned), $locked);
-        // Changes made before this command still belong to the shop.
-        $shopChanged = $this->coupling->reconcileArticle($articleId);
-        if ($shopChanged) {
-            $notes[] = 'Zuvor offene ERP-Aenderungen des Artikels wurden in den Shop uebernommen.';
-        }
-        $erpChanged = $this->writeErpAssignment($article, $add, $remove, $main);
+        $shopChanged = $this->settle($articleId, $locked, $notes);
+        $erpChanged = $write();
         if ($erpChanged) {
             $state = $this->coupling->project($this->erp->ofArticle($articleId, true));
             $this->store->setCouplingState($articleId, $state['main'], $state['filter']);
         }
         return [$erpChanged, $shopChanged, $before];
+    }
+
+    /** Changes made before this command still belong to the shop. Returns whether the shop changed. */
+    private function settle(int $articleId, array $locked, array &$notes): bool
+    {
+        if ($this->waitingMains($this->erp->ofArticle($articleId, true), $locked) !== []) {
+            $this->coupling->reconcileTree();
+        }
+        if (!$this->coupling->reconcileArticle($articleId)) {
+            return false;
+        }
+        $notes[] = self::NOTE_SETTLED;
+        return true;
     }
 
     private function writeErpAssignment(array $article, array $add, array $remove, ?int $main): bool
@@ -453,10 +487,19 @@ final class CategoryCommand
     }
 
     /** @return array{0:bool,1:list<int>} Whether the shop changed, and the previous shop categories */
-    private function assignInShop(int $articleId, array $add, array $remove, array $addFilters, array $removeFilters): array
+    private function assignInShop(
+        int $articleId,
+        array $add,
+        array $remove,
+        array $addFilters,
+        array $removeFilters,
+        array &$notes
+    ): array
     {
         $this->lockAssignments([$articleId]);
         $locked = $this->lockDecisions();
+        $before = $this->store->categoriesOf($articleId);
+        $settled = $this->coupled && $this->settle($articleId, $locked, $notes);
         $nodes = self::nodes($this->store->lockTree());
         $entry = $this->store->lockArticleState($articleId, true);
         $categories = $entry['categories'];
@@ -479,17 +522,29 @@ final class CategoryCommand
                 throw new DomainException('Die Kategorie "' . $locked['tree'][$id]['pfad'] . '" ist fuer den Shop gesperrt.');
             }
         }
+        $changed = $this->writeShopAssignment($articleId, $add, $remove, $addFilters, $removeFilters);
+        return [$settled || $changed, $before];
+    }
 
+    /** Shop category IDs and filter values. Returns whether something changed. */
+    private function writeShopAssignment(int $articleId, array $add, array $remove, array $addFilters, array $removeFilters): bool
+    {
+        if ([...$add, ...$remove, ...$addFilters, ...$removeFilters] === []) {
+            return false;
+        }
+        $entry = $this->store->lockArticleState($articleId, true);
+        $categories = $entry['categories'];
+        $filters = $entry['filters'] ?? [];
         $newCategories = array_values(array_unique([...array_diff($categories, $remove), ...$add]));
         $newFilters = array_values(array_unique([...array_diff($filters, $removeFilters), ...$addFilters]));
         sort($newFilters, SORT_NUMERIC);
         if ($newCategories === $categories && $newFilters === $filters) {
-            return [false, $categories];
+            return false;
         }
         $this->store->assign($articleId, $newCategories);
         $this->store->setFilters($articleId, $newFilters);
         $this->coupling->queueTransfer($articleId);
-        return [true, $categories];
+        return true;
     }
 
     private function articleResult(int $articleId, bool $erpChanged, bool $shopChanged, string $target, array $notes): array
@@ -555,6 +610,11 @@ final class CategoryCommand
         if ($moved) {
             self::requireParent($tree, $parent, $id);
         }
+        if ($this->coupled && ($renamed || $moved)) {
+            // Changes made before this command still belong to the shop.
+            $this->coupling->reconcileTree();
+            $locked = $this->lockDecisions();
+        }
         $write = fn () => $this->database->perform('UPDATE artikelkategorien SET bezeichnung = :name, parent = :parent WHERE id = :id',
             ['name' => $name, 'parent' => $parent, 'id' => $id]);
         $notes = [];
@@ -577,18 +637,36 @@ final class CategoryCommand
         }
 
         $link = $locked['haupt'][$id] ?? null;
-        if ($moved && $parent === 0 && $link === null && !in_array($id, $locked['gesperrt'], true)) {
-            // Like a new main category, it is meant for the shop.
+        $blocked = self::isBlocked($locked, $id);
+        if (!$moved || in_array($id, $locked['gesperrt'], true)) {
             $write();
-            $this->coupling->release($id);
+        } elseif ($parent === 0) {
+            $write();
+            if ($blocked) {
+                // Moving must not publish what has been kept out of the shop.
+                $notes[] = self::NOTE_WAS_BLOCKED . ' Ob sie in den Shop darf, ist noch nicht festgelegt.';
+                $blocked = false;
+            } elseif ($link === null) {
+                // Like a new main category, it is meant for the shop.
+                $this->coupling->release($id);
+            }
         } else {
-            if ($moved && $parent !== 0) {
-                $locked['tree'][$id] = ['parent' => $parent, 'pfad' => $tree[$parent]['pfad'] . ErpCategories::PATH_SEPARATOR . $tree[$id]['name']] + $tree[$id];
+            $path = $tree[$parent]['pfad'] . ErpCategories::PATH_SEPARATOR . $tree[$id]['name'];
+            $locked['tree'][$id] = ['parent' => $parent, 'pfad' => $path] + $tree[$id];
+            $wasBlocked = $blocked;
+            $blocked = self::isBlocked($locked, $id);
+            if ($wasBlocked && !$blocked) {
+                if ($this->hasArticlesBelow($tree, $id)) {
+                    $this->refuseWaiting([$parent], $locked);
+                }
+                $this->coupling->changeErpOnly($write);
+                $notes[] = self::NOTE_WAS_BLOCKED . ' Die vorhandenen Artikel bleiben im Shop unveraendert.';
+            } else {
+                $write();
             }
-            if (self::isBlocked($locked, $id)) {
-                $notes[] = self::NOTE_BLOCKED;
-            }
-            $write();
+        }
+        if ($blocked) {
+            $notes[] = self::NOTE_BLOCKED;
         }
         $this->coupling->reconcileTree();
         $nodeName = self::nodes($this->store->lockTree())[$link['node'] ?? 0]['name'] ?? $name;
@@ -654,14 +732,19 @@ final class CategoryCommand
             return $result;
         }
         $link = $locked['haupt'][$id] ?? null;
-        $nodes = [];
-        if ($target === self::BOTH) {
-            $nodes = self::nodes($this->store->lockTree());
-            // Afterwards a removed assignment could not be told from one that only ended with the category.
-            array_map($this->coupling->reconcileArticle(...), $articles);
-        } elseif ($link !== null) {
-            // Without its link the shop category stays.
-            $this->coupling->unlink($id);
+        $nodes = self::nodes($this->store->lockTree());
+        // Afterwards a removed assignment could not be told from one that only ended with the category.
+        if ($this->coupled && in_array(true, array_map($this->coupling->reconcileArticle(...), $articles), true) && $target === self::ERP) {
+            $result['hinweise'][] = self::NOTE_SETTLED;
+        }
+        if ($target === self::ERP && $this->coupled) {
+            if ($link !== null) {
+                // Without its link the shop category stays.
+                $this->coupling->unlink($id);
+            }
+            if ($this->articlesWithFilter($id) !== []) {
+                $result['hinweise'][] = 'Der Filterwert "' . $tree[$id]['name'] . '" entfaellt mit der naechsten Uebertragung der Artikel auch im Shop.';
+            }
         }
         $this->database->perform('UPDATE artikelkategorien SET geloescht = 1 WHERE id = :id', ['id' => $id]);
         if ($target !== self::BOTH) {
@@ -691,6 +774,7 @@ final class CategoryCommand
             'unterkategorien' => $children,
             'artikel' => $articles,
             'weiterleitung' => null,
+            'hinweise' => [],
         ];
     }
 
@@ -773,7 +857,7 @@ final class CategoryCommand
         if (!$this->treeActive) {
             return ['Der Shop-Kategorienbaum ist ausgeschaltet.'];
         }
-        return $this->coupled ? [] : ['Die Kategorie-Kopplung ist ausgeschaltet.'];
+        return $this->coupled ? [] : ['Die Kategorie-Kopplung ist ausgeschaltet oder noch nicht mit aktion=einschalten eingerichtet.'];
     }
 
     private function target(?string $target): string
@@ -786,7 +870,7 @@ final class CategoryCommand
             throw new DomainException('ziel=shop erfordert den Shop-Kategorienbaum. Bitte zuerst in den Shop-Einstellungen einschalten.');
         }
         if ($target === self::BOTH && !$this->coupled) {
-            throw new DomainException('ziel=beide erfordert die eingeschaltete Kategorie-Kopplung. Bitte einschalten oder ziel=erp angeben.');
+            throw new DomainException('ziel=beide erfordert die Kategorie-Kopplung. Bitte mit aktion=einschalten einschalten oder ziel=erp angeben.');
         }
         return $target;
     }
@@ -875,14 +959,14 @@ final class CategoryCommand
         }
     }
 
-    /** Articles with the filter value or in a shop category that only this ERP category is linked to. Read before, too. */
+    /** Articles with the filter value or in the shop category of its main category. Read before, too. */
     private function articlesLeftInShop(int $erpId): array
     {
         $articles = $this->articlesWithFilter($erpId);
         try {
-            $links = $this->coupling->state()['haupt'];
-            $node = $links[$erpId]['node'] ?? null;
-            if ($node !== null && count(array_keys(array_column($links, 'node'), $node, true)) === 1) {
+            $path = ErpCategories::path($this->erp->tree(), $erpId)['ids'];
+            $node = $this->coupling->state()['haupt'][end($path)]['node'] ?? null;
+            if ($node !== null) {
                 $articles = array_unique([...$articles, ...$this->store->articlesIn($node)]);
                 sort($articles, SORT_NUMERIC);
             }
@@ -937,7 +1021,7 @@ final class CategoryCommand
         }
         $label = '"' . $locked['tree'][$id]['pfad'] . '"';
         if (!$path['complete']) {
-            throw new DomainException("$label liegt unter einer geloeschten Kategorie. Bitte verschieben oder ziel=erp angeben.");
+            throw new DomainException("$label liegt unter einer geloeschten Kategorie. Bitte ziel=erp angeben oder sie zuerst mit ziel=erp verschieben.");
         }
         if (!isset($locked['haupt'][end($path['ids'])])) {
             throw new DomainException("Fuer $label ist noch nicht festgelegt, ob sie in den Shop darf."
@@ -1025,7 +1109,10 @@ final class CategoryCommand
         }
         $fields = json_decode((string) $shop['einstellungen_json'], true)['felder'] ?? [];
         $this->treeActive = !empty($fields['shopCategoryTree']);
-        $this->coupled = CategoryCoupling::enabled($shop);
+        if (!$lock) {
+            $this->isSetUp = $this->coupling->isSetUp();
+        }
+        $this->coupled = $this->isSetUp && CategoryCoupling::enabled($shop);
         $this->replaces = ($fields['categorySyncMode'] ?? '') === 'replace';
         $this->exports = (int) $shop['artikelexport'] === 1;
     }
@@ -1034,6 +1121,8 @@ final class CategoryCommand
     private function transactional(callable $write, bool $commit = true): mixed
     {
         for ($attempt = 1; ; $attempt++) {
+            // Reads the decisions, which must not happen in the transaction before all locks are held.
+            $this->loadShop();
             $this->database->beginTransaction();
             try {
                 // Locked like in CategoryCoupling::enable(), so that the switches stay as they are.

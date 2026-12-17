@@ -6288,6 +6288,8 @@ documentation:
     `ziel` bestimmt, was sich aendert: `beide` (ERP und Shop), `erp` (nur ERP) oder `shop` (nur Shop).
     Ohne Angabe gilt `beide` bei eingeschalteter Kopplung, sonst `erp`. IDs sind bei `beide` und `erp` ERP-IDs, bei `shop` Shop-IDs.
     `beide` verlangt die eingeschaltete Kopplung, `shop` nur den Shop-Kategorienbaum.
+    Als eingeschaltet gilt die Kopplung erst mit gespeicherten Entscheidungen (`aktion=einschalten`), nicht schon mit dem Haken in den Shop-Einstellungen.
+    Vor `erp` und `shop` werden zuvor offene ERP-Aenderungen noch in den Shop uebernommen.
 
     Fehler: 400 ungueltige Eingabe oder nicht erlaubt, 404 ID aus dem Pfad nicht gefunden, 409 gleichzeitige Aenderung
     (erneut versuchen), 500 beschaedigte Shop-Daten oder Datenbankfehler. Bei jedem Fehler wurde nichts geaendert.
@@ -6385,6 +6387,8 @@ documentation:
       description: |
         `name` oder `parent` ist erforderlich. Antwort wie beim Anlegen.
 
+        Wird mit `beide` aus einer gesperrten Kategorie heraus verschoben, aendert sich nur das ERP. Aus einer unentschiedenen heraus: 400.
+
         Permission: `edit_shop_categories`
       body:
         application/json:
@@ -6437,6 +6441,7 @@ documentation:
                         "unterkategorien": 0,
                         "artikel": 0,
                         "weiterleitung": {"id": 501, "alt": "/achsen/", "neu": "/shop/"},
+                        "hinweise": [],
                         "ziel": "beide",
                         "kopplung": true,
                         "geloescht": true
@@ -6480,12 +6485,14 @@ documentation:
       description: |
         | `aktion` | Felder |
         |---|---|
-        | `einschalten` | `verknuepfungen`, `freigegeben`, `gesperrt` |
+        | `einschalten` | `verknuepfungen`, `freigegeben`, `gesperrt`, mindestens ein Eintrag |
         | `verknuepfen` | `verknuepfungen`, `bestand` (`uebernehmen` oder `belassen`) |
         | `freigeben` | `freigegeben` |
         | `loesen` | `verknuepfungen` (`shop` darf fehlen) oder `freigegeben` |
         | `sperren`, `entsperren` | `gesperrt` |
         | `uebertragen` | keine; merkt alle sichtbaren Produkte zur Uebertragung vor |
+
+        `uebertragen` laesst gesperrte Artikel aus und antwortet trotzdem mit 200: `vorgemerkt` zaehlt die erfolgreichen, `hinweise` nennt die ausgelassenen.
 
         Permission: `edit_shop_categories`
       body:
@@ -6594,6 +6601,7 @@ documentation:
     description: |
       ERP- und Shop-Kategorien sowie Filterwerte, zur Bedeutung von `ziel` siehe `/v1/shopkategorien`.
       Varianten folgen dem Hauptartikel und werden abgelehnt.
+      `beide` gilt fuer die genannten Kategorien auch dann, wenn das ERP schon stimmt, und beendet damit eine fruehere Ausnahme.
 
       Permission: `edit_article_categories`
     body:
