@@ -36,6 +36,7 @@ final class CategoryCommand
     private const NOTE_SETTLED = 'Zuvor offene ERP-Aenderungen wurden in den Shop uebernommen.';
     private const NOTE_ADDITIVE = 'Der Shop ergaenzt Kategorien nur (Kategoriezuordnung "Ergaenzen"). Entfernte Kategorien bleiben in WooCommerce stehen.';
     private const NOTE_EXPORT_OFF = 'Der Artikelexport des Shops ist ausgeschaltet. Die Uebertragung wartet, bis er eingeschaltet wird.';
+    private const NOTE_NOT_TRANSFERRED = 'Es wurde noch nichts uebertragen. Filterwerte kommen erst mit der naechsten Uebertragung jedes Artikels oder mit aktion=uebertragen in den Shop.';
     /** Columns of artikelkategorien without a default value. */
     private const ERP_TEXT_COLUMNS = [
         'next_nummer',
@@ -284,7 +285,8 @@ final class CategoryCommand
                 throw new DomainException('aktion=einschalten braucht mindestens eine verknuepfte, freigegebene oder gesperrte Kategorie.');
             }
             $this->coupling->enable($nodeByErp, $released, $blocked);
-            return ['kopplung' => true, 'artikel_geaendert' => 0, 'vorgemerkt' => 0, 'hinweise' => $this->coupling->state()['hinweise']];
+            return ['kopplung' => true, 'artikel_geaendert' => 0, 'vorgemerkt' => 0,
+                'hinweise' => [self::NOTE_NOT_TRANSFERRED, ...$this->coupling->state()['hinweise']]];
         }
         if (!$this->coupled) {
             throw new DomainException('Die Kategorie-Kopplung ist ausgeschaltet. Bitte zuerst mit aktion=einschalten einschalten.');

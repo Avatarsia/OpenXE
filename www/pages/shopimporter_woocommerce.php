@@ -1121,6 +1121,7 @@ class Shopimporter_Woocommerce extends ShopimporterBase
           'backorders' => $this->backorders,
           'extendedMapping' => $this->extendedFieldMapping,
           'yoastMeta' => $this->yoastMeta,
+          'keepFilter' => $this->categoryCoupling,
         ] + $availability;
         if ($this->extendedFieldMapping) {
           $productOptions['deliveryTimeIds'] = [$this->deliveryTimeMap(), 'idFor'];
@@ -1254,7 +1255,8 @@ class Shopimporter_Woocommerce extends ShopimporterBase
           }
           $filterValues = array_column(array_intersect_key($erpCategories ?? [], array_flip($filterIds)), 'name');
           $filterExporter ??= new ProductFilterExporter($this->client);
-          $filterExporter->assign((int) $product_id, $filterValues);
+          $subcategories = array_filter($erpCategories ?? [], static fn (array $category): bool => $category['parent'] !== 0);
+          $filterExporter->assign((int) $product_id, $filterValues, array_column($subcategories, 'name'));
         } catch (Throwable $error) {
           $return[$i]->categoryAssignmentDeferred = $return[$i]->categoryAssignmentDeferred
             || ShopCategoryExporter::isTransientFailure($error);

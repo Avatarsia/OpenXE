@@ -119,6 +119,98 @@ runTests([
         same(true, (new ProductFilterExporter($client))->assign(40, ['Reiniger', ' Extruder ', '']));
         same([['PUT', 'products/40', ['attributes' => [filterEntry(['Extruder', 'Reiniger'])]]]], $client->writes);
     },
+    'changed_spelling_renames_the_term_once' => static function () {
+        foreach ([['heatbreaks', 'Heatbreaks'], ["F\u{fc}hrung", 'Fuhrung'], ['Fuhrung &amp; co', "F\u{fc}hrung & Co"], ["Sto\u{df}", 'STOSS'], ["\u{142}ada", 'Lada']] as [$old, $new]) {
+            $client = filterShop([remoteFilter([$old, 'Extruder'])]);
+            $exporter = new ProductFilterExporter($client);
+            same(true, $exporter->assign(40, [$new, 'Extruder'], [$new, 'Extruder']), $new);
+            $renames = array_values(array_filter($client->writes, static fn (array $write): bool => str_contains($write[1], '/terms/')));
+            same([['PUT', 'products/attributes/5/terms/5001', ['name' => $new]]], $renames, $new);
+            $writes = count($client->writes);
+            foreach ([40, 41] as $product) {
+                same(false, $exporter->assign($product, [$new, 'Extruder'], [$new, 'Extruder']), "$new, again");
+            }
+            same($writes, count($client->writes), $new);
+        }
+    },
+    'term_of_another_product_is_renamed_after_assigning_it' => static function () {
+        $client = filterShop();
+        $client->products[41]['attributes'] = [remoteFilter(['heatbreaks'])];
+        same(true, (new ProductFilterExporter($client))->assign(40, ['Heatbreaks'], ['Heatbreaks']));
+        same(['products/40', 'products/attributes/5/terms/5001'], array_column($client->writes, 1));
+        foreach ([40, 41] as $product) {
+            same(['Heatbreaks'], $client->products[$product]['attributes'][0]['options']);
+        }
+    },
+    'term_is_found_behind_the_first_hundred' => static function () {
+        $client = filterShop([remoteFilter(['heatbreaks'])]);
+        $client->terms[5] = array_combine(range(1, 130), array_map(static fn (int $id): string => "Value $id", range(1, 130)));
+        (new ProductFilterExporter($client))->assign(40, ['Heatbreaks'], ['Heatbreaks']);
+        same(['products/attributes/5/terms/5001'], array_column($client->writes, 1));
+    },
+    'equal_names_of_two_categories_are_not_renamed_back_and_forth' => static function () {
+        $known = ['Heatbreaks', 'heatbreaks'];
+        $client = filterShop([remoteFilter(['heatbreaks'])]);
+        $exporter = new ProductFilterExporter($client);
+        foreach ([1, 2] as $run) {
+            same(false, $exporter->assign(40, ['Heatbreaks'], $known));
+            same(false, $exporter->assign(41, ['heatbreaks'], $known));
+            same(false, $exporter->assign(40, $known, $known));
+        }
+        // A third spelling is corrected once; after that the result counts for both.
+        $client = filterShop([remoteFilter(['HEATBREAKS'])]);
+        $exporter = new ProductFilterExporter($client);
+        $exporter->assign(40, ['heatbreaks'], $known);
+        $exporter->assign(41, ['Heatbreaks'], $known);
+        same([['PUT', 'products/attributes/5/terms/5001', ['name' => 'heatbreaks']]], $client->writes);
+    },
+    'ambiguous_term_is_reported_and_not_renamed' => static function () {
+        $client = filterShop([remoteFilter(['heatbreaks'])]);
+        $client->terms[5] = [1 => 'heatbreaks', 2 => 'HEATBREAKS'];
+        try {
+            (new ProductFilterExporter($client))->assign(40, ['Heatbreaks'], ['Heatbreaks']);
+        } catch (RuntimeException $error) {
+            check(str_contains($error->getMessage(), 'Heatbreaks'));
+        }
+        check(isset($error), 'Ambiguous terms must be reported.');
+        same([], $client->writes);
+    },
+    'export_corrects_the_spelling_only_if_no_other_subcategory_uses_it' => static function () {
+        foreach ([[15 => 'Heatbreaks'], [15 => 'Heatbreaks', 16 => 'heatbreaks']] as $run => $categories) {
+            $connector = filterConnector([filterArticle(40)], $categories, [40 => [15]]);
+            $client = $connector->client;
+            [$client->attributes, $client->products] = [[FILTER_ATTRIBUTE], filterShop([remoteFilter(['heatbreaks'])])->products];
+            same([true, null], [$connector->ImportSendList()[0]->success, $connector->ImportSendList()[0]->message]);
+            same([[1, 'Heatbreaks'], [0, 'heatbreaks']][$run], [
+                count(array_filter($client->writes, static fn (array $write): bool => str_contains($write[1], '/terms/'))),
+                $client->products[40]['attributes'][0]['options'][0],
+            ], "Run $run");
+        }
+    },
+    'product_write_keeps_only_the_filter_and_never_in_a_variation' => static function () {
+        $article = filterArticle(40, [
+            'eigenschaften' => [['name' => 'Material', 'values' => 'Messing']],
+            'matrix_varianten' => [
+                'gruppen' => ['Farbe' => ['Rot' => true]],
+                'artikel' => [10 => [['artikel' => 10, 'nummer' => 'RED', 'preis' => 12, 'name' => 'Farbe', 'values' => 'Rot']]],
+            ],
+        ]);
+        $brand = ['id' => 8, 'name' => 'Marke', 'position' => 0, 'visible' => true, 'variation' => false, 'options' => ['E3D']];
+        $local = ['id' => 0, 'name' => 'Produktart', 'position' => 0, 'visible' => true, 'variation' => false, 'options' => ['Teil']];
+        $names = static fn (array $write): array => array_map(
+            static fn (array $row): array => [$row['id'] ?? 0, $row['name'], $row['variation']], $write[2]['attributes']);
+        foreach ([[true, true], [true, false], [false, true]] as [$coupling, $withSlug]) {
+            $filter = remoteFilter(['Heatbreaks'], ['variation' => true] + ($withSlug ? ['slug' => 'pa_produktart'] : []));
+            $connector = filterConnector([$article], [15 => 'Heatbreaks'], [40 => [15]], $coupling);
+            $client = $connector->client;
+            [$client->attributes, $client->products] = [[FILTER_ATTRIBUTE, ['id' => 8, 'name' => 'Marke', 'slug' => 'pa_marke']],
+                filterShop([$brand, $local, $filter])->products];
+            same(true, $connector->ImportSendList()[0]->success);
+            same([[0, 'Material', false], [0, 'Farbe', true], ...($coupling ? [[5, 'Produktart', false]] : [])], $names($client->writes[0]));
+            same([], $client->filterWrites(40), 'No further write needed');
+            same([[['name' => 'Farbe', 'option' => 'Rot']]], array_column($client->variations, 'attributes'));
+        }
+    },
     'filter_never_stays_a_variation_attribute' => static function () {
         $client = filterShop([remoteFilter(['Heatbreaks'], ['variation' => true])]);
         same(true, (new ProductFilterExporter($client))->assign(40, ['Heatbreaks']));
@@ -186,7 +278,7 @@ runTests([
         }
         same('variable', $client->products[$id]['type']);
     },
-    'export_after_a_failed_filter_step_restores_the_filter' => static function () {
+    'failed_filter_step_keeps_the_filter_of_a_product_with_own_attributes' => static function () {
         $article = filterArticle(9, ['eigenschaften' => [['name' => 'Material', 'values' => 'Messing']]]);
         $connector = filterConnector([$article], [15 => 'Heatbreaks'], [9 => [15]]);
         $client = $connector->client;
@@ -196,7 +288,7 @@ runTests([
 
         $client->failures = ['GET products/attributes' => 503];
         $result = $connector->ImportSendList()[0];
-        same([true, true, ['Material']], [$result->success, $result->categoryAssignmentDeferred, $names()]);
+        same([true, true, ['Material', 'Produktart']], [$result->success, $result->categoryAssignmentDeferred, $names()]);
 
         $client->failures = [];
         $result = $connector->ImportSendList()[0];

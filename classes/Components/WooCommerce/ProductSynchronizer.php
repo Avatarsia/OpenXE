@@ -22,7 +22,7 @@ class ProductSynchronizer
      * yoastMeta and extendedMapping default to false. Extended mapping uses onRequest,
      * a deliveryTimeIds callable and an optional logger. variationPayloads, onRequestForVariant
      * and soldOutForVariant use the source article ID. writeWithVisibility optionally wraps each REST write.
-     * Source properties use local WC attributes.
+     * Source properties use local WC attributes. keepFilter sends an existing "Produktart" filter along with them.
      * @return array{id:int,variations:array}
      */
     public function sync(array $article, array $payload = [], array $options = []): array
@@ -97,6 +97,13 @@ class ProductSynchronizer
         }
         if ($existing !== null) {
             $id = (int) $existing['id'];
+            if (!empty($options['keepFilter']) && isset($mapped['attributes'])) {
+                foreach ($existing['attributes'] ?? [] as $attribute) {
+                    if (ProductFilterExporter::isFilter((array) $attribute)) {
+                        $mapped['attributes'][] = ['variation' => false] + (array) $attribute;
+                    }
+                }
+            }
             $this->write('put', 'products/' . $id, $mapped, $options);
         } else {
             $created = (array) $this->write('post', 'products', array_merge(['type' => 'simple'], $mapped, ['sku' => $sku]), $options);

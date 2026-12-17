@@ -10,13 +10,18 @@ use Automattic\WooCommerce\HttpClient\Request;
 use Automattic\WooCommerce\HttpClient\Response;
 use Xentral\Components\WooCommerce\ShopCategoryStore;
 
-/** Products and attributes of a shop. Like WooCommerce, it replaces whole attribute lists and stores term names encoded. */
+/**
+ * Products and attributes of a shop. Like WooCommerce, it replaces whole attribute lists, stores term names encoded
+ * and finds an existing term without regard to case and accents.
+ */
 final class ProductFilterClient
 {
     public array $attributes = [];
     public array $products = [];
     public array $variations = [];
     public array $categories = [];
+    /** @var array<int,array<int,string>> Encoded names by attribute and term ID, completed from the products */
+    public array $terms = [];
     public array $reads = [];
     public array $writes = [];
     public bool $paged = false;
@@ -25,6 +30,7 @@ final class ProductFilterClient
     /** Runs before the attribute is created, like a parallel export. */
     public ?Closure $beforeAttributePost = null;
     private int $nextId = 900;
+    private int $nextTermId = 5000;
 
     public function get(string $endpoint, array $query = []): object|array
     {
@@ -37,6 +43,14 @@ final class ProductFilterClient
             return self::decoded($this->paged
                 ? array_slice($this->attributes, ($query['page'] - 1) * $query['per_page'], $query['per_page'])
                 : $this->attributes);
+        }
+        if (preg_match('#^products/attributes/(\d+)/terms$#', $endpoint, $match)) {
+            $this->collectTerms();
+            $rows = [];
+            foreach ($this->terms[(int) $match[1]] ?? [] as $id => $name) {
+                $rows[] = ['id' => $id, 'name' => $name];
+            }
+            return self::decoded(array_slice($rows, ($query['page'] - 1) * $query['per_page'], $query['per_page']));
         }
         if ($endpoint === 'products') {
             return self::decoded(array_values(array_filter(
@@ -94,6 +108,9 @@ final class ProductFilterClient
         $this->writes[] = ['PUT', $endpoint, $payload];
         $this->failIfRequested('PUT', $endpoint);
         $id = (int) basename($endpoint);
+        if (preg_match('#^products/attributes/(\d+)/terms/#', $endpoint, $match)) {
+            return $this->renameTerm((int) $match[1], $id, self::encoded($payload['name']));
+        }
         if (str_contains($endpoint, '/variations/')) {
             return self::decoded($this->variations[$id] = $payload + $this->variations[$id]);
         }
@@ -114,19 +131,65 @@ final class ProductFilterClient
             + count(array_filter($this->writes, static fn (array $write): bool => $write[1] === $endpoint));
     }
 
+    private function collectTerms(): void
+    {
+        foreach ($this->products as $product) {
+            foreach ($product['attributes'] ?? [] as $attribute) {
+                foreach (($attribute['id'] ?? 0) > 0 ? $attribute['options'] : [] as $name) {
+                    if (!in_array($name, $this->terms[$attribute['id']] ?? [], true)) {
+                        $this->terms[$attribute['id']][++$this->nextTermId] = $name;
+                    }
+                }
+            }
+        }
+    }
+
+    private function renameTerm(int $attributeId, int $termId, string $name): object
+    {
+        $this->collectTerms();
+        $old = $this->terms[$attributeId][$termId];
+        $this->terms[$attributeId][$termId] = $name;
+        foreach ($this->products as &$product) {
+            foreach ($product['attributes'] as &$attribute) {
+                if ($attribute['id'] === $attributeId) {
+                    $attribute['options'] = array_map(static fn (string $option): string => $option === $old ? $name : $option, $attribute['options']);
+                }
+            }
+            unset($attribute);
+        }
+        return self::decoded(['id' => $termId, 'name' => $name]);
+    }
+
+    private function term(int $attributeId, string $name): string
+    {
+        $name = self::encoded($name);
+        $collated = static fn (string $text): string => strtolower(strtr($text, ["\u{e4}" => 'a', "\u{f6}" => 'o', "\u{fc}" => 'u', "\u{142}" => 'l']));
+        foreach ($this->terms[$attributeId] ?? [] as $existing) {
+            if ($collated($existing) === $collated($name)) {
+                return $existing;
+            }
+        }
+        return $this->terms[$attributeId][++$this->nextTermId] = $name;
+    }
+
+    private static function encoded(string $name): string
+    {
+        return htmlspecialchars($name, ENT_NOQUOTES, 'UTF-8', false);
+    }
+
     private function store(int $id, array $payload): object
     {
         if (isset($payload['attributes'])) {
+            $this->collectTerms();
             $names = array_column($this->attributes, 'name', 'id');
             $attributes = [];
             foreach ($payload['attributes'] as $attribute) {
                 $attribute += ['id' => 0, 'position' => 0, 'visible' => false, 'variation' => false];
                 if ($attribute['id'] > 0) {
                     $attribute['name'] = $names[$attribute['id']];
-                    $attribute['options'] = array_map(
-                        static fn (string $name): string => htmlspecialchars($name, ENT_NOQUOTES, 'UTF-8', false),
-                        $attribute['options']
-                    );
+                    $attribute['options'] = array_values(array_unique(array_map(
+                        fn (string $name): string => $this->term($attribute['id'], $name), $attribute['options']
+                    )));
                 }
                 if ($attribute['options'] !== []) {
                     $attributes[] = $attribute;
@@ -171,7 +234,7 @@ final class ProductFilterDatabase
         }
         $rows = [];
         foreach ($this->categories as $id => $name) {
-            $rows[] = ['id' => (string) $id, 'bezeichnung' => $name, 'parent' => '0'];
+            $rows[] = ['id' => (string) $id, 'bezeichnung' => $name, 'parent' => '1'];
         }
         return $rows;
     }

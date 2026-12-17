@@ -65,6 +65,7 @@ runApiTests([
             'freigegeben' => [70, 80], 'gesperrt' => [10]]);
         expectSame([true, 0, 0], [$data['kopplung'], $data['artikel_geaendert'], $data['vorgemerkt']], 'Enabled');
         expectNote('"Mechanik" (36)', $data['hinweise']);
+        expectNote('aktion=uebertragen', $data['hinweise']);
 
         $after = apiData($db, 'GET', '/v1/shopkategorien/kopplung', ['shop' => 2]);
         expectSame([['erp' => 14, 'name' => 'Duesen', 'pfad' => 'Duesen', 'shop' => $nodes['druckkopf'], 'shop_name' => 'Druckkopf']],
