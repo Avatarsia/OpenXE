@@ -1,0 +1,203 @@
+<?php
+// SPDX-License-Identifier: AGPL-3.0-only
+
+require_once dirname(__DIR__, 3) . '/vendor/autoload.php';
+require_once dirname(__DIR__, 3) . '/www/lib/ShopimporterBase.php';
+require_once dirname(__DIR__, 3) . '/www/pages/shopimporter_woocommerce.php';
+
+use Automattic\WooCommerce\HttpClient\HttpClientException;
+use Automattic\WooCommerce\HttpClient\Request;
+use Automattic\WooCommerce\HttpClient\Response;
+use Xentral\Components\WooCommerce\ShopCategoryStore;
+
+/** Products and attributes of a shop. Like WooCommerce, it replaces whole attribute lists and stores term names encoded. */
+final class ProductFilterClient
+{
+    public array $attributes = [];
+    public array $products = [];
+    public array $variations = [];
+    public array $reads = [];
+    public array $writes = [];
+    public bool $paged = false;
+    /** @var array<string,int> HTTP status by "METHOD endpoint" */
+    public array $failures = [];
+    /** Runs before the attribute is created, like a parallel export. */
+    public ?Closure $beforeAttributePost = null;
+    private int $nextId = 900;
+
+    public function get(string $endpoint, array $query = []): object|array
+    {
+        $this->reads[] = [$endpoint, $query];
+        $this->failIfRequested('GET', $endpoint);
+        if (preg_match('#^products/(\d+)$#', $endpoint, $match)) {
+            return self::decoded($this->products[(int) $match[1]]);
+        }
+        if ($endpoint === 'products/attributes') {
+            return self::decoded($this->paged
+                ? array_slice($this->attributes, ($query['page'] - 1) * $query['per_page'], $query['per_page'])
+                : $this->attributes);
+        }
+        if ($endpoint === 'products') {
+            return self::decoded(array_values(array_filter(
+                [...$this->products, ...$this->variations],
+                static fn (array $row): bool => $row['sku'] === $query['sku']
+            )));
+        }
+        if (preg_match('#^products/(\d+)/variations$#', $endpoint, $match)) {
+            return self::decoded(array_values(array_filter(
+                $this->variations, static fn (array $row): bool => $row['parent_id'] === (int) $match[1]
+            )));
+        }
+        same('products/categories', $endpoint);
+        return [];
+    }
+
+    public function post(string $endpoint, array $payload): object
+    {
+        $this->writes[] = ['POST', $endpoint, $payload];
+        $this->failIfRequested('POST', $endpoint);
+        $id = ++$this->nextId;
+        if ($endpoint === 'products/attributes') {
+            $this->beforeAttributePost?->__invoke();
+            $slug = 'pa_' . preg_replace('/^pa_/', '', $payload['slug']);
+            if (in_array($slug, array_column($this->attributes, 'slug'), true)) {
+                $this->fail(400);
+            }
+            $this->attributes[] = $row = ['id' => $id, 'name' => $payload['name'], 'slug' => $slug];
+            return self::decoded($row);
+        }
+        if (preg_match('#^products/(\d+)/variations$#', $endpoint, $match)) {
+            return self::decoded($this->variations[$id] = ['id' => $id, 'parent_id' => (int) $match[1]] + $payload);
+        }
+        same('products', $endpoint);
+        $this->products[$id] = ['id' => $id, 'parent_id' => 0, 'sku' => $payload['sku'], 'attributes' => []];
+        return $this->store($id, $payload);
+    }
+
+    public function put(string $endpoint, array $payload): object
+    {
+        $this->writes[] = ['PUT', $endpoint, $payload];
+        $this->failIfRequested('PUT', $endpoint);
+        $id = (int) basename($endpoint);
+        if (str_contains($endpoint, '/variations/')) {
+            return self::decoded($this->variations[$id] = $payload + $this->variations[$id]);
+        }
+        return $this->store($id, $payload);
+    }
+
+    /** @return list<array> Attribute lists sent to the product on their own, so not by the product export */
+    public function filterWrites(int $productId): array
+    {
+        $writes = array_filter($this->writes, static fn (array $write): bool =>
+            $write[0] === 'PUT' && $write[1] === 'products/' . $productId && array_keys($write[2]) === ['attributes']);
+        return array_column(array_column($writes, 2), 'attributes');
+    }
+
+    public function requestsTo(string $endpoint): int
+    {
+        return count(array_filter($this->reads, static fn (array $read): bool => $read[0] === $endpoint))
+            + count(array_filter($this->writes, static fn (array $write): bool => $write[1] === $endpoint));
+    }
+
+    private function store(int $id, array $payload): object
+    {
+        if (isset($payload['attributes'])) {
+            $names = array_column($this->attributes, 'name', 'id');
+            $attributes = [];
+            foreach ($payload['attributes'] as $attribute) {
+                $attribute += ['id' => 0, 'position' => 0, 'visible' => false, 'variation' => false];
+                if ($attribute['id'] > 0) {
+                    $attribute['name'] = $names[$attribute['id']];
+                    $attribute['options'] = array_map(
+                        static fn (string $name): string => htmlspecialchars($name, ENT_NOQUOTES, 'UTF-8', false),
+                        $attribute['options']
+                    );
+                }
+                if ($attribute['options'] !== []) {
+                    $attributes[] = $attribute;
+                }
+            }
+            $payload['attributes'] = $attributes;
+        }
+        return self::decoded($this->products[$id] = $payload + $this->products[$id]);
+    }
+
+    private function failIfRequested(string $method, string $endpoint): void
+    {
+        if (isset($this->failures[$method . ' ' . $endpoint])) {
+            $this->fail($this->failures[$method . ' ' . $endpoint]);
+        }
+    }
+
+    private function fail(int $status): never
+    {
+        throw new HttpClientException('Shop answered ' . $status, $status, new Request(), new Response($status));
+    }
+
+    private static function decoded(array $value): object|array
+    {
+        return json_decode(json_encode($value, JSON_THROW_ON_ERROR));
+    }
+}
+
+/** Adds the ERP categories to the configuration table. */
+final class ProductFilterDatabase
+{
+    public array $categories = [];
+    public CategoryStoreDatabase $store;
+
+    public function __construct() { $this->store = new CategoryStoreDatabase(); }
+    public function __call(string $method, array $args): mixed { return $this->store->$method(...$args); }
+
+    public function fetchAll(string $sql, array $params = []): array
+    {
+        if (!str_contains($sql, 'FROM artikelkategorien')) {
+            return $this->store->fetchAll($sql, $params);
+        }
+        $rows = [];
+        foreach ($this->categories as $id => $name) {
+            $rows[] = ['id' => (string) $id, 'bezeichnung' => $name, 'parent' => '0'];
+        }
+        return $rows;
+    }
+}
+
+/** @param array<int,list<int>> $filters ERP category IDs by article */
+function filterConnector(array $articles, array $categories, array $filters, bool $coupling = true): Shopimporter_Woocommerce
+{
+    $db = new ProductFilterDatabase();
+    $db->categories = $categories;
+    $store = new ShopCategoryStore($db, 7);
+    foreach ($filters as $articleId => $ids) {
+        $store->setFilters($articleId, $ids);
+    }
+    $container = new class($db) {
+        public function __construct(private object $db) {}
+        public function get(string $name): object { return $this->db; }
+    };
+    $logger = new class {
+        public array $warnings = [];
+        public function debug(...$args): void {}
+        public function info(...$args): void {}
+        public function error(...$args): void {}
+        public function warning(...$args): void { $this->warnings[] = $args; }
+    };
+    $connector = (new ReflectionClass(Shopimporter_Woocommerce::class))->newInstanceWithoutConstructor();
+    foreach ([
+        'app' => (object) ['Container' => $container], 'client' => new ProductFilterClient(), 'shopid' => 7,
+        'data' => $articles, 'logger' => $logger, 'backorders' => 0, 'dateienuebertragen' => [],
+        'kategorienuebertragen' => false, 'shopCategoryTree' => true, 'categoryCoupling' => $coupling,
+    ] as $name => $value) {
+        if (property_exists(Shopimporter_Woocommerce::class, $name)) {
+            (new ReflectionProperty(Shopimporter_Woocommerce::class, $name))->setValue($connector, $value);
+        } else {
+            $connector->$name = $value;
+        }
+    }
+    return $connector;
+}
+
+function filterArticle(int $id, array $fields = []): array
+{
+    return $fields + ['artikel' => $id, 'nummer' => 'SKU-' . $id, 'name_de' => 'Article ' . $id, 'preis' => '10', 'restmenge' => 0];
+}

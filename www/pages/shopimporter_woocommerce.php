@@ -29,8 +29,10 @@ use Xentral\Components\WooCommerce\VisibilityManualActionRequired;
 use Xentral\Components\WooCommerce\VisibilityQueue;
 use Xentral\Components\WooCommerce\WooProductReader;
 use Xentral\Components\WooCommerce\ProductSynchronizer;
+use Xentral\Components\WooCommerce\ProductFilterExporter;
 use Xentral\Components\WooCommerce\CategoryCoupling;
 use Xentral\Components\WooCommerce\CategorySynchronizer;
+use Xentral\Components\WooCommerce\ErpCategories;
 use Xentral\Components\WooCommerce\ShopCategoryExporter;
 use Xentral\Components\WooCommerce\RefundStatusService;
 use Xentral\Components\WooCommerce\ShopAssignment;
@@ -1001,6 +1003,8 @@ class Shopimporter_Woocommerce extends ShopimporterBase
     $categoryExporter = null;
     $categoryTreeError = null;
     $categoryTreeBusy = false;
+    $filterExporter = null;
+    $erpCategories = null;
     $exportableArticles = array_filter((array) $tmp, static fn ($article) => ($article['artikel'] ?? null) !== 'ignore');
     if ($this->shopCategoryTree && ($ctmp === 0 || $exportableArticles !== [])) {
       try {
@@ -1237,6 +1241,25 @@ class Shopimporter_Woocommerce extends ShopimporterBase
         }
         foreach ($skipped as $nodeId => $reason) {
           $this->logCategoryExportWarning($return[$i], [$nodeId], $reason);
+        }
+      }
+
+      if (!$isVariant && $this->categoryCoupling) {
+        $filterIds = [];
+        try {
+          $categoryStore ??= $this->newCategoryStore();
+          $filterIds = $categoryStore->filtersOf((int) $artikel);
+          if ($filterIds !== []) {
+            $erpCategories ??= (new ErpCategories($this->app->Container->get('Database')))->tree();
+          }
+          $filterValues = array_column(array_intersect_key($erpCategories ?? [], array_flip($filterIds)), 'name');
+          $filterExporter ??= new ProductFilterExporter($this->client);
+          $filterExporter->assign((int) $product_id, $filterValues);
+        } catch (Throwable $error) {
+          $return[$i]->categoryAssignmentDeferred = $return[$i]->categoryAssignmentDeferred
+            || ShopCategoryExporter::isTransientFailure($error);
+          $reason = RefundStatusService::sanitizeError($error->getMessage()) ?: 'Unbekannter Filterfehler.';
+          $this->logCategoryExportWarning($return[$i], $filterIds, 'Filter Produktart: ' . $reason);
         }
       }
     }
