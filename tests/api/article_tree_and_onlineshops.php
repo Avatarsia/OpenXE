@@ -1,58 +1,23 @@
 <?php
 
-use Xentral\Components\Database\Adapter\MysqliAdapter;
-use Xentral\Components\Database\Database;
-use Xentral\Components\Database\DatabaseConfig;
-use Xentral\Components\Database\SqlQuery\QueryFactory;
+use Xentral\Modules\Api\Exception\BadRequestException;
 use Xentral\Modules\Api\Exception\InvalidArgumentException;
 use Xentral\Modules\Api\Resource\ArticleOnlineShopResource;
 use Xentral\Modules\Api\Resource\ArticleTreeArticleResource;
+use Xentral\Modules\Api\Resource\OnlineShopResource;
 use Xentral\Modules\Api\Validator\Rule\DbValueRule;
 use Xentral\Modules\Api\Validator\Rule\NotPresentRule;
 use Xentral\Modules\Api\Validator\Validator;
 
-// Run with API_TEST_DB_HOST, API_TEST_DB_PORT, API_TEST_DB_USER,
-// API_TEST_DB_PASSWORD and API_TEST_DB_NAME for a disposable MariaDB database.
-require dirname(__DIR__, 2) . '/vendor/autoload.php';
+require __DIR__ . '/fixtures/shop_assignment.php';
 
-function expectSame($expected, $actual, string $message): void
-{
-    if ($expected !== $actual) {
-        throw new RuntimeException($message . ': expected ' . var_export($expected, true)
-            . ', got ' . var_export($actual, true));
-    }
-}
-
-$dbName = getenv('API_TEST_DB_NAME');
-if (!$dbName) {
-    throw new RuntimeException('Set API_TEST_DB_NAME to a disposable database.');
-}
-$config = new DatabaseConfig(
-    getenv('API_TEST_DB_HOST') ?: '127.0.0.1',
-    getenv('API_TEST_DB_USER') ?: 'root',
-    getenv('API_TEST_DB_PASSWORD'),
-    $dbName,
-    'utf8mb4',
-    (int)(getenv('API_TEST_DB_PORT') ?: 3306)
-);
-$db = new Database(new MysqliAdapter($config), new QueryFactory('mysql'));
+$db = apiTestDatabase();
 $db->exec("SET SESSION sql_mode = 'STRICT_ALL_TABLES'");
-
-$schema = file_get_contents(dirname(__DIR__, 2) . '/database/struktur.sql');
-foreach (['artikel_onlineshops', 'artikelbaum_artikel'] as $table) {
-    if (!preg_match('/^CREATE TABLE `' . $table . '` \([\s\S]*?^\) ENGINE=[^;]+;/m', $schema, $match)) {
-        throw new RuntimeException('Missing schema for ' . $table);
-    }
-    $db->exec(str_replace('CREATE TABLE', 'CREATE TEMPORARY TABLE', $match[0]));
-}
-$db->exec('CREATE TEMPORARY TABLE artikel (id INT PRIMARY KEY)');
-$db->exec('CREATE TEMPORARY TABLE shopexport (id INT PRIMARY KEY)');
+createTemporaryTables($db, [...SHOP_ASSIGNMENT_TABLES, 'artikelbaum_artikel']);
 $db->exec('CREATE TEMPORARY TABLE artikelkategorien (
     id INT PRIMARY KEY, bezeichnung VARCHAR(64), parent INT, projekt INT, geloescht INT
 )');
 $db->exec('CREATE TEMPORARY TABLE api_mapping (id_int INT, tabelle VARCHAR(64))');
-$db->exec('INSERT INTO artikel VALUES (123)');
-$db->exec('INSERT INTO shopexport VALUES (2)');
 $db->exec("INSERT INTO artikelkategorien VALUES (5, 'Test', 0, 0, 0)");
 
 $validator = new Validator();
@@ -60,6 +25,22 @@ $validator->addValidator('db_value', new DbValueRule($db));
 $validator->addValidator('not_present', new NotPresentRule());
 $tree = new ArticleTreeArticleResource($db, $validator);
 $shops = new ArticleOnlineShopResource($db, $validator);
+$shopList = new OnlineShopResource($db, $validator);
+
+$transfers = static fn (): array => array_map(
+    static fn (array $row): array => array_map('intval', $row),
+    $db->fetchAll('SELECT shop, artikel FROM shopexport_artikeluebertragen ORDER BY id')
+);
+$expectBadRequest = static function (callable $write, string $message): void {
+    try {
+        $write();
+    } catch (BadRequestException $exception) {
+        expectSame(400, $exception->getStatusCode(), 'Status');
+        expectSame(true, str_contains($exception->getMessage(), $message), 'Message ' . $exception->getMessage());
+        return;
+    }
+    throw new RuntimeException('Write was accepted');
+};
 
 $tests = [
     'empty category include' => function () use ($tree) {
@@ -113,17 +94,97 @@ $tests = [
         expectSame(['last_article_hash' => 'existing', 'storage_cache' => null], $db->fetchRow($internal, $id),
             'Internal fields after update');
     },
+    'put_aktiv_0_hides' => function () use ($db, $shops) {
+        $data = $shops->edit(100, ['artikel' => 10, 'shop' => 2, 'aktiv' => 0])->getData();
+        expectSame('hide_queued', $data['shop_sync'], 'Sync');
+        expectSame(0, (int)$data['aktiv'], 'Returned row');
+        expectSame('A-10', shopQueue($db, 2)[10]['sku'], 'Queue');
+    },
+    'delete_hides' => function () use ($db, $shops) {
+        expectSame(['id' => 100, 'shop_sync' => 'hide_queued'], $shops->delete(100)->getData(), 'Result');
+        expectSame(false, $db->fetchValue('SELECT id FROM artikel_onlineshops WHERE id = 100'), 'Row');
+        expectSame([10], array_keys(shopQueue($db, 2)), 'Queue');
+    },
+    'post_assigns_and_queues_transfer' => function () use ($db, $shops, $transfers) {
+        $input = ['artikel' => 10, 'shop' => 2, 'aktiv' => 1];
+        $shops->delete(100);
+        $created = $shops->insert($input)->getData();
+        expectSame('transfer_queued', $created['shop_sync'], 'Sync');
+        expectSame([], shopQueue($db, 2), 'Queue');
+        expectSame([['shop' => 2, 'artikel' => 10]], $transfers(), 'Transfers');
+        // An existing transfer is neither duplicated nor left behind after the next removal.
+        $db->exec('UPDATE artikel_onlineshops SET aktiv = 0 WHERE artikel = 10 AND shop = 2');
+        $shops->edit($created['id'], $input);
+        expectSame([['shop' => 2, 'artikel' => 10]], $transfers(), 'Transfers after another assignment');
+        $shops->edit($created['id'], ['aktiv' => 0] + $input);
+        expectSame([], $transfers(), 'Transfers after removal');
+    },
+    'put_other_field_is_unchanged' => function () use ($db, $shops, $transfers) {
+        $data = $shops->edit(100, ['artikel' => 10, 'shop' => 2, 'pseudolager' => '7'])->getData();
+        expectSame(['7', 'unchanged'], [$data['pseudolager'], $data['shop_sync']], 'Result');
+        expectSame([[], []], [shopQueue($db, 2), $transfers()], 'Queues');
+    },
+    'put_moves_shop' => function () use ($db, $shops, $transfers) {
+        $db->exec('DELETE FROM artikel_onlineshops WHERE id = 101');
+        $data = $shops->edit(100, ['artikel' => 10, 'shop' => 3])->getData();
+        expectSame('transfer_queued', $data['shop_sync'], 'Sync of the new shop');
+        expectSame([10], array_keys(shopQueue($db, 2)), 'Old shop');
+        expectSame([['shop' => 3, 'artikel' => 10]], $transfers(), 'New shop');
+    },
+    'post_aktiv_0_clears_legacy_only' => function () use ($db, $shops) {
+        $db->exec('DELETE FROM artikel_onlineshops WHERE id = 100');
+        $db->exec('UPDATE artikel SET shop = 2 WHERE id = 10');
+        $data = $shops->insert(['artikel' => 10, 'shop' => 2, 'aktiv' => 0])->getData();
+        expectSame('hide_queued', $data['shop_sync'], 'Sync');
+        expectSame(0, (int)$db->fetchValue('SELECT shop FROM artikel WHERE id = 10'), 'Legacy reference');
+    },
+    'variant_is_rejected' => function () use ($db, $shops, $expectBadRequest) {
+        $db->exec("INSERT INTO artikel_onlineshops (id, artikel, shop, aktiv, pseudolager, lieferzeitmanuell, last_article_hash)
+            VALUES (110, 11, 2, 1, '', '', '')");
+        $input = ['artikel' => 11, 'shop' => 2, 'aktiv' => 0];
+        $expectBadRequest(fn () => $shops->insert($input), 'Hauptartikel A-10');
+        $expectBadRequest(fn () => $shops->edit(110, $input), 'Hauptartikel A-10');
+        $expectBadRequest(fn () => $shops->delete(110), 'Hauptartikel A-10');
+        expectSame([1, 1], [assignmentActive($db, 110), assignmentActive($db, 100)], 'Rows');
+    },
+    'put_other_article_is_rejected' => function () use ($db, $shops, $expectBadRequest) {
+        $expectBadRequest(fn () => $shops->edit(100, ['artikel' => 12, 'shop' => 2, 'aktiv' => 0]), 'Artikel');
+        expectSame(1, assignmentActive($db, 100), 'Row');
+    },
+    'failed_queue_keeps_assignment' => function () use ($db, $shops) {
+        foreach ([
+            fn () => $shops->edit(102, ['artikel' => 12, 'shop' => 2, 'aktiv' => 0]),
+            fn () => $shops->delete(102),
+        ] as $write) {
+            $failed = false;
+            try {
+                $write();
+            } catch (BadRequestException $exception) {
+                $failed = str_contains($exception->getMessage(), 'SKU');
+            }
+            expectSame([true, 1], [$failed, assignmentActive($db, 102)], 'Failure and row');
+        }
+    },
+    'shop_list_is_minimal' => function () use ($shopList) {
+        $rows = array_map(static fn (array $row): array => ['id' => (int)$row['id'], 'aktiv' => (int)$row['aktiv'],
+            'ausblenden_aktiv' => (int)$row['ausblenden_aktiv']] + $row, $shopList->getList()->getData());
+        expectSame([
+            ['id' => 2, 'aktiv' => 1, 'ausblenden_aktiv' => 1, 'bezeichnung' => 'Woocommerce', 'modulename' => 'shopimporter_woocommerce'],
+            ['id' => 3, 'aktiv' => 1, 'ausblenden_aktiv' => 0, 'bezeichnung' => 'B2B', 'modulename' => 'shopimporter_woocommerce'],
+            ['id' => 4, 'aktiv' => 0, 'ausblenden_aktiv' => 0, 'bezeichnung' => 'Shopware', 'modulename' => 'shopimporter_shopware6'],
+        ], $rows, 'Shops');
+    },
+    'shop_list_ignores_filters' => function () use ($shopList) {
+        $filter = [['property' => 's.passwort', 'expression' => 'eq', 'value' => 'falsch']];
+        expectSame(3, count($shopList->getList($filter, ['s.passwort' => 'ASC'], ['s.passwort'])->getData()), 'Shops');
+        expectSame(false, isset($shopList->getList([], [], ['s.passwort'])->getData()[0]['passwort']), 'Columns');
+    },
 ];
 
-$failures = 0;
-foreach ($tests as $name => $test) {
-    try {
-        $test();
-        echo "PASS: $name\n";
-    } catch (Throwable $exception) {
-        ++$failures;
-        fwrite(STDERR, "FAIL: $name: " . $exception->getMessage() . "\n");
-    }
-}
-printf("PHP %s: %d passed, %d failed\n", PHP_VERSION, count($tests) - $failures, $failures);
-exit($failures > 0 ? 1 : 0);
+runApiTests(array_map(static fn (callable $test): callable => static function () use ($db, $test): void {
+    resetShopAssignments($db);
+    $db->exec("SET SESSION sql_mode = ''");
+    $db->exec("INSERT INTO artikel (id, nummer, name_de) VALUES (123, 'A-123', 'Test')");
+    $db->exec("SET SESSION sql_mode = 'STRICT_ALL_TABLES'");
+    $test();
+}, $tests));

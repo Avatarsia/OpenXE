@@ -376,6 +376,11 @@ class ApiApplication
             ['Version1', 'ArticleTreeArticle', 'Generic', 'deleteAction', 'delete_article_tree_assignment']
         );
 
+        // Onlineshops (nur Auflistung, ohne Zugangsdaten)
+        $collection->addRoute('GET', '/v1/onlineshops',
+            ['Version1', 'OnlineShop', 'Generic', 'listAction', 'list_onlineshops']
+        );
+
         // Artikel-Onlineshops (Reiter Onlineshop)
         $collection->addRoute('GET', '/v1/artikel_onlineshops',
             ['Version1', 'ArticleOnlineShop', 'Generic', 'listAction', 'list_article_onlineshops']
