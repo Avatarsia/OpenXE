@@ -20,6 +20,10 @@
     ],
     "fix/woocommerce-digital-order-import": [
       "feature/woocommerce-functional-parity"
+    ],
+    "feature/api-shop-zuordnung": [
+      "feature/woocommerce-assignment-hide-inactive",
+      "feature/api-artikelbaum-onlineshops"
     ]
   }
 }
