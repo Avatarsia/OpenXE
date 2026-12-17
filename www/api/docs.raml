@@ -6248,6 +6248,35 @@ documentation:
                 }
 
 
+/v1/onlineshops:
+  description: Angelegte Onlineshops abrufen
+  get:
+    displayName: Onlineshops abrufen
+    description: |
+      Onlineshops abrufen (ohne Zugangsdaten). Filter und Sortierung werden nicht unterstützt.
+
+      `ausblenden_aktiv` ist 1, wenn Produkte nach dem Entfernen der Shop-Zuordnung im Shop ausgeblendet werden.
+
+      Permission: `list_onlineshops`
+    responses:
+      200:
+        description: Request erfolgreich
+        body:
+          application/json:
+            example: |
+              {
+                  "data": [
+                      {
+                          "id": 2,
+                          "bezeichnung": "WooCommerce",
+                          "aktiv": 1,
+                          "modulename": "shopimporter_woocommerce",
+                          "ausblenden_aktiv": 1
+                      }
+                  ]
+              }
+
+
 /v1/versandarten:
   description: Versandarten anlegen, bearbeiten und abrufen
   get:

@@ -2,14 +2,22 @@
 
 namespace Xentral\Modules\Api\Resource;
 
+use Throwable;
 use Xentral\Components\Database\SqlQuery\DeleteQuery;
 use Xentral\Components\Database\SqlQuery\InsertQuery;
 use Xentral\Components\Database\SqlQuery\SelectQuery;
 use Xentral\Components\Database\SqlQuery\UpdateQuery;
+use Xentral\Components\WooCommerce\ShopAssignmentChange;
+use Xentral\Modules\Api\Exception\BadRequestException;
+use Xentral\Modules\Api\Exception\ResourceNotFoundException;
+use Xentral\Modules\Api\Resource\Result\ItemResult;
 
 /**
  * REST v1 Resource for OpenXE's article-to-onlineshop assignments
  * (`artikel_onlineshops`, Reiter "Onlineshop").
+ *
+ * Writes return `shop_sync`, the effect on the product in the shop:
+ * hide_queued, still_visible, transfer_queued or unchanged.
  */
 class ArticleOnlineShopResource extends AbstractResource
 {
@@ -48,6 +56,123 @@ class ArticleOnlineShopResource extends AbstractResource
             'restmenge'            => 'in:0,1',
             'autoabgeleicherlaubt' => 'in:0,1',
         ]);
+    }
+
+    public function insert($inputVars, $inputMapping = null)
+    {
+        $this->validateData($inputVars);
+
+        return $this->change((int)$inputVars['artikel'], [(int)$inputVars['shop']],
+            fn () => parent::insert($inputVars, $inputMapping));
+    }
+
+    public function edit($id, $inputVars, $inputMapping = null)
+    {
+        $this->validateData($inputVars, $id);
+        $row = $this->assignmentRow($id);
+        if ((int)$inputVars['artikel'] !== $row['artikel']) {
+            throw new BadRequestException('Der Artikel einer Shop-Zuordnung kann nicht geaendert werden.');
+        }
+
+        return $this->change($row['artikel'], [(int)$inputVars['shop'], $row['shop']],
+            function () use ($id, $row, $inputVars, $inputMapping) {
+                $this->expectUnchangedRow($id, $row);
+                return parent::edit($id, $inputVars, $inputMapping);
+            });
+    }
+
+    public function delete($id)
+    {
+        $row = $this->assignmentRow($id);
+
+        return $this->change($row['artikel'], [$row['shop']], function () use ($id, $row) {
+            $this->expectUnchangedRow($id, $row);
+            $this->db->perform($this->deleteQuery()->getStatement(), ['id' => $id]);
+            return new ItemResult(['id' => $id]);
+        });
+    }
+
+    /**
+     * @param int      $articleId
+     * @param int[]    $shopIds The first shop is the one reported in `shop_sync`.
+     * @param callable $write   Writes the assignment and returns an ItemResult.
+     *
+     * @return ItemResult
+     */
+    private function change(int $articleId, array $shopIds, callable $write): ItemResult
+    {
+        // No plain read before the locks: it would fix the snapshot of the transaction too early.
+        $this->rejectVariant($articleId);
+        $this->db->beginTransaction();
+        try {
+            $change = (new ShopAssignmentChange($this->db))->run($articleId, $shopIds, $write);
+            foreach ($change['shops'] as $shopId => $outcome) {
+                $this->updateTransfer($articleId, $shopId, $outcome);
+            }
+            $this->db->commit();
+        } catch (Throwable $error) {
+            $this->db->rollBack();
+            if ($error instanceof \InvalidArgumentException || $error instanceof \LengthException) {
+                // Raised when the product cannot be queued for hiding; the assignment stays as it was.
+                throw new BadRequestException('Shop-Zuordnung nicht geaendert: ' . $error->getMessage());
+            }
+            throw $error;
+        }
+        $sync = $change['shops'][$shopIds[0]];
+        $result = new ItemResult($change['result']->getData() + [
+            'shop_sync' => $sync === ShopAssignmentChange::ASSIGNED ? 'transfer_queued' : $sync,
+        ]);
+        $result->setSuccess(true);
+
+        return $result;
+    }
+
+    /** The next article export publishes an assigned product; an outdated transfer must not assign it again. */
+    private function updateTransfer(int $articleId, int $shopId, string $outcome): void
+    {
+        if ($outcome === ShopAssignmentChange::UNCHANGED) {
+            return;
+        }
+        $params = ['shop' => $shopId, 'article' => $articleId];
+        $this->db->perform('DELETE FROM shopexport_artikeluebertragen WHERE shop = :shop AND artikel = :article', $params);
+        if ($outcome === ShopAssignmentChange::ASSIGNED) {
+            $this->db->perform('INSERT INTO shopexport_artikeluebertragen (shop, artikel) VALUES (:shop, :article)', $params);
+        }
+    }
+
+    private function assignmentRow($id, bool $lock = false): array
+    {
+        $row = $this->db->fetchRow(
+            'SELECT artikel, shop FROM artikel_onlineshops WHERE id = :id' . ($lock ? ' FOR UPDATE' : ''),
+            ['id' => (int)$id]
+        );
+        if (empty($row)) {
+            throw new ResourceNotFoundException('Resource not found');
+        }
+
+        return array_map('intval', $row);
+    }
+
+    private function expectUnchangedRow($id, array $row): void
+    {
+        if ($this->assignmentRow($id, true) !== $row) {
+            throw new BadRequestException('Die Shop-Zuordnung hat sich geaendert. Bitte neu laden.');
+        }
+    }
+
+    /** Variants are exported by their main article and follow its assignment. */
+    private function rejectVariant(int $articleId): void
+    {
+        $article = $this->db->fetchRow(
+            'SELECT a.variante, a.variante_von, main.nummer FROM artikel AS a
+            LEFT JOIN artikel AS main ON main.id = a.variante_von WHERE a.id = :id',
+            ['id' => $articleId]
+        );
+        if (!empty($article['variante']) || (int)($article['variante_von'] ?? 0) > 0) {
+            throw new BadRequestException(
+                trim('Die Shop-Zuordnung der Variante folgt dem Hauptartikel ' . ($article['nummer'] ?? '')) . '.'
+            );
+        }
     }
 
     /**

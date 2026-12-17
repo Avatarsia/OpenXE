@@ -516,6 +516,7 @@ if (!function_exists('getallheaders')) {
           'create_article_onlineshop', // /v1/artikel_onlineshops - POST
           'edit_article_onlineshop', // /v1/artikel_onlineshops/{id:\d+} - PUT
           'delete_article_onlineshop', // /v1/artikel_onlineshops/{id:\d+} - DELETE
+          'list_onlineshops', // /v1/onlineshops - GET
         ],
         'contacts' => [
           'standard_ansprechpartnercreate',
