@@ -7,6 +7,7 @@ use DomainException;
 use JsonException;
 use LengthException;
 use mysqli_sql_exception;
+use RuntimeException;
 use Throwable;
 use TypeError;
 use Xentral\Components\Database\Exception\DatabaseExceptionInterface;
@@ -66,6 +67,20 @@ final class CategoryCoupling
             'gesperrt' => $coupling['gesperrt'],
             'hinweise' => self::notes($coupling, $this->erp->tree()),
         ];
+    }
+
+    /**
+     * Lets a caller decide on the current state before writing in the same transaction. Lock articles first.
+     *
+     * @return array{haupt:array<int,array{status:string,node:?int}>,gesperrt:list<int>,tree:array} tree: ERP categories
+     */
+    public function lock(): array
+    {
+        if (!$this->database->inTransaction()) {
+            throw new RuntimeException('Eine Transaktion ist fuer den Sperrzugriff erforderlich.');
+        }
+        [$coupling, $tree] = $this->lockForChange();
+        return ['haupt' => $coupling['haupt'], 'gesperrt' => $coupling['gesperrt'], 'tree' => $tree];
     }
 
     /** @return array{main:list<int>,filter:list<int>} Shop category IDs and ERP category IDs */
@@ -211,6 +226,13 @@ final class CategoryCoupling
      */
     public function link(int $erpId, int $nodeId, bool $adoptArticles): int
     {
+        $this->setLink($erpId, $nodeId, $adoptArticles);
+        return $adoptArticles ? $this->reconcile()['artikel'] : 0;
+    }
+
+    /** Same as link(), but existing articles follow with the next reconcile(). */
+    public function setLink(int $erpId, int $nodeId, bool $adoptArticles): void
+    {
         $this->transactional(function () use ($erpId, $nodeId, $adoptArticles): void {
             [$coupling, $tree, $nodes] = $this->lockForChange();
             self::requireMain($tree, $erpId, $coupling);
@@ -240,7 +262,6 @@ final class CategoryCoupling
             }
             $this->writeCoupling($next);
         });
-        return $adoptArticles ? $this->reconcile()['artikel'] : 0;
     }
 
     /** The shop category is created with the first visible product. */
@@ -282,15 +303,18 @@ final class CategoryCoupling
     /** Blocks the category and everything below it. A link is kept for a later unblock(). */
     public function block(int $erpId): int
     {
-        return $this->setBlocked($erpId, true);
+        $this->setBlocked($erpId, true);
+        return $this->reconcile()['artikel'];
     }
 
     public function unblock(int $erpId): int
     {
-        return $this->setBlocked($erpId, false);
+        $this->setBlocked($erpId, false);
+        return $this->reconcile()['artikel'];
     }
 
-    private function setBlocked(int $erpId, bool $blocked): int
+    /** Same as block() and unblock(), but articles follow with the next reconcile(). */
+    public function setBlocked(int $erpId, bool $blocked): void
     {
         $this->transactional(function () use ($erpId, $blocked): void {
             [$coupling, $tree] = $this->lockForChange();
@@ -304,7 +328,39 @@ final class CategoryCoupling
             $coupling['gesperrt'] = self::idSet($coupling['gesperrt']);
             $this->writeCoupling($coupling);
         });
-        return $this->reconcile()['artikel'];
+    }
+
+    /**
+     * Runs an ERP tree change that the shop must not follow: the new names and the changed targets of the articles
+     * count as already taken into account. Assignments that were pending before stay pending.
+     */
+    public function changeErpOnly(callable $change): void
+    {
+        $this->transactional(function () use ($change): void {
+            [$coupling, $before, $nodes] = $this->lockForChange();
+            $change();
+            $after = $this->erp->tree(true);
+            $this->rewriteStates(static function (array $state, array $erpIds) use ($coupling, $before, $after, $nodes): array {
+                $old = self::projection($erpIds, $coupling, $before, $nodes);
+                $new = self::projection($erpIds, $coupling, $after, $nodes);
+                if ($old === $new) {
+                    return $state;
+                }
+                $accepted = array_filter($erpIds, static fn (int $id): bool
+                    => self::difference(self::projection([$id], $coupling, $before, $nodes), $state) === self::EMPTY_STATE);
+                $state = self::difference($state, self::difference($old, $new));
+                foreach (self::projection($accepted, $coupling, $after, $nodes) as $field => $ids) {
+                    $state[$field] = self::idSet([...$state[$field], ...$ids]);
+                }
+                return $state;
+            });
+            foreach (array_intersect_key($after, $before) as $id => $category) {
+                if ($category['name'] !== $before[$id]['name']) {
+                    $coupling['namen'][$id] = $category['name'];
+                }
+            }
+            $this->writeCoupling($coupling);
+        });
     }
 
     /** Follows renamed, moved and deleted ERP categories and creates released shop categories. */
@@ -704,7 +760,7 @@ final class CategoryCoupling
      * @param bool $lock Needed for writing within a joined transaction, whose snapshot may be outdated
      * @return array{0:array<int,array>,1:array<int,string>} Entries and errors
      */
-    private function entries(array $articleIds, bool $lock = false): array
+    public function entries(array $articleIds, bool $lock = false): array
     {
         $entries = $errors = [];
         foreach (array_chunk($articleIds, self::ARTICLE_CHUNK) as $chunk) {
@@ -753,7 +809,7 @@ final class CategoryCoupling
     }
 
     /** @return list<int> Main articles assigned to the shop and not inactive */
-    private function visibleArticles(): array
+    public function visibleArticles(): array
     {
         return array_map('intval', $this->database->fetchCol(
             'SELECT a.id FROM artikel AS a WHERE a.geloescht = 0 AND COALESCE(a.variante, 0) = 0'
@@ -982,7 +1038,8 @@ final class CategoryCoupling
         }
     }
 
-    private static function isConflict(Throwable $error): bool
+    /** Whether repeating the whole transaction once can help. */
+    public static function isConflict(Throwable $error): bool
     {
         for ($cause = $error; $cause !== null; $cause = $cause->getPrevious()) {
             if (($cause instanceof mysqli_sql_exception || $cause instanceof DatabaseExceptionInterface)

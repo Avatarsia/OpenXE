@@ -517,6 +517,9 @@ if (!function_exists('getallheaders')) {
           'edit_article_onlineshop', // /v1/artikel_onlineshops/{id:\d+} - PUT
           'delete_article_onlineshop', // /v1/artikel_onlineshops/{id:\d+} - DELETE
           'list_onlineshops', // /v1/onlineshops - GET
+          'list_shop_categories', // /v1/shopkategorien, .../kopplung, .../weiterleitungen - GET
+          'edit_shop_categories', // /v1/shopkategorien, .../kopplung, .../weiterleitungen/{id:\d+} - POST, PUT, DELETE
+          'edit_article_categories', // /v1/artikel/{id:\d+}/kategorien - PUT
         ],
         'contacts' => [
           'standard_ansprechpartnercreate',

@@ -398,6 +398,35 @@ class ApiApplication
             ['Version1', 'ArticleOnlineShop', 'Generic', 'deleteAction', 'delete_article_onlineshop']
         );
 
+        // Shop-Kategorien mit ERP-Kopplung; feste Pfade vor {id}
+        $collection->addRoute('GET', '/v1/shopkategorien',
+            ['Version1', 'ShopCategory', 'ShopCategory', 'listAction', 'list_shop_categories']
+        );
+        $collection->addRoute('POST', '/v1/shopkategorien',
+            ['Version1', 'ShopCategory', 'ShopCategory', 'createAction', 'edit_shop_categories']
+        );
+        $collection->addRoute('GET', '/v1/shopkategorien/kopplung',
+            ['Version1', 'ShopCategory', 'ShopCategory', 'couplingAction', 'list_shop_categories']
+        );
+        $collection->addRoute('PUT', '/v1/shopkategorien/kopplung',
+            ['Version1', 'ShopCategory', 'ShopCategory', 'changeCouplingAction', 'edit_shop_categories']
+        );
+        $collection->addRoute('GET', '/v1/shopkategorien/weiterleitungen',
+            ['Version1', 'ShopCategory', 'ShopCategory', 'redirectsAction', 'list_shop_categories']
+        );
+        $collection->addRoute('PUT', '/v1/shopkategorien/weiterleitungen/{id:\d+}',
+            ['Version1', 'ShopCategory', 'ShopCategory', 'updateRedirectAction', 'edit_shop_categories']
+        );
+        $collection->addRoute('PUT', '/v1/shopkategorien/{id:\d+}',
+            ['Version1', 'ShopCategory', 'ShopCategory', 'updateAction', 'edit_shop_categories']
+        );
+        $collection->addRoute('DELETE', '/v1/shopkategorien/{id:\d+}',
+            ['Version1', 'ShopCategory', 'ShopCategory', 'deleteAction', 'edit_shop_categories']
+        );
+        $collection->addRoute('PUT', '/v1/artikel/{id:\d+}/kategorien',
+            ['Version1', 'ShopCategory', 'ShopCategory', 'assignArticleAction', 'edit_article_categories']
+        );
+
         //
         // BELEGE
         //

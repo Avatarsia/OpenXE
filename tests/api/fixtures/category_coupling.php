@@ -8,6 +8,32 @@ require_once __DIR__ . '/shop_assignment.php';
 
 const COUPLING_TABLES = [...SHOP_ASSIGNMENT_TABLES, 'artikelkategorien', 'artikelbaum_artikel'];
 
+/** Runs a hook before the next statement containing the given text. */
+final class InterceptingDatabase
+{
+    public array $hooks = [];
+
+    public function __construct(private object $database)
+    {
+    }
+
+    public function before(string $statement, callable $hook, int $times = 1): void
+    {
+        $this->hooks[] = [$statement, $hook, $times];
+    }
+
+    public function __call(string $method, array $arguments): mixed
+    {
+        foreach ($this->hooks as $index => [$statement, $hook, $times]) {
+            if ($times > 0 && str_contains((string) ($arguments[0] ?? ''), $statement)) {
+                $this->hooks[$index][2]--;
+                $hook();
+            }
+        }
+        return $this->database->$method(...$arguments);
+    }
+}
+
 /** Runs inserts that leave out the many columns without a default value. */
 function relaxed(Database $db, string ...$statements): void
 {

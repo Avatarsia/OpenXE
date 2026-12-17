@@ -14,32 +14,6 @@ foreach ([$db, $other] as $connection) {
     $connection->exec('SET SESSION innodb_lock_wait_timeout = 1');
 }
 
-/** Runs a hook before the next statement containing the given text. */
-final class InterceptingDatabase
-{
-    public array $hooks = [];
-
-    public function __construct(private object $database)
-    {
-    }
-
-    public function before(string $statement, callable $hook, int $times = 1): void
-    {
-        $this->hooks[] = [$statement, $hook, $times];
-    }
-
-    public function __call(string $method, array $arguments): mixed
-    {
-        foreach ($this->hooks as $index => [$statement, $hook, $times]) {
-            if ($times > 0 && str_contains((string) ($arguments[0] ?? ''), $statement)) {
-                $this->hooks[$index][2]--;
-                $hook();
-            }
-        }
-        return $this->database->$method(...$arguments);
-    }
-}
-
 /** Opens a transaction whose snapshot is older than everything written afterwards. */
 $staleTransaction = static function () use ($db): void {
     $db->exec('SET SESSION innodb_snapshot_isolation = OFF');

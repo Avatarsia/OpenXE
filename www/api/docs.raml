@@ -6281,6 +6281,374 @@ documentation:
               }
 
 
+/v1/shopkategorien:
+  description: |
+    Kategorien eines WooCommerce-Shops und ihre Kopplung mit den ERP-Kategorien
+
+    `ziel` bestimmt, was sich aendert: `beide` (ERP und Shop), `erp` (nur ERP) oder `shop` (nur Shop).
+    Ohne Angabe gilt `beide` bei eingeschalteter Kopplung, sonst `erp`. IDs sind bei `beide` und `erp` ERP-IDs, bei `shop` Shop-IDs.
+    `beide` verlangt die eingeschaltete Kopplung, `shop` nur den Shop-Kategorienbaum.
+
+    Fehler: 400 ungueltige Eingabe oder nicht erlaubt, 404 ID aus dem Pfad nicht gefunden, 409 gleichzeitige Aenderung
+    (erneut versuchen), 500 beschaedigte Shop-Daten oder Datenbankfehler. Bei jedem Fehler wurde nichts geaendert.
+  get:
+    displayName: Shop-Kategorien abrufen
+    description: |
+      Shop-Kategorien und Filterwerte (ERP-Unterkategorien). Gezaehlt werden nur sichtbare Produkte ohne Varianten.
+
+      Permission: `list_shop_categories`
+    queryParameters:
+      shop:
+        description: ID des WooCommerce-Shops
+        type: integer
+        required: true
+    responses:
+      200:
+        description: Request erfolgreich
+        body:
+          application/json:
+            example: |
+              {
+                  "data": {
+                      "shop": 2,
+                      "baum_aktiv": true,
+                      "modus": "replace",
+                      "kopplung": true,
+                      "sync_offen": false,
+                      "artikel_ohne_shopkategorie": 1,
+                      "hinweise": [],
+                      "kategorien": [
+                          {
+                              "id": 2,
+                              "name": "Achsen",
+                              "pfad": "Achsen",
+                              "parent": 0,
+                              "slug": "achsen",
+                              "woocommerce_id": 501,
+                              "erp_kategorien": [{"erp_id": 36, "name": "Mechanik"}],
+                              "artikel_anzahl": 1,
+                              "fehler": null
+                          }
+                      ],
+                      "filter": [
+                          {"erp_id": 37, "name": "Riemen", "hauptkategorie": "Mechanik", "artikel_anzahl": 1}
+                      ]
+                  }
+              }
+  post:
+    displayName: Kategorie anlegen
+    description: |
+      Mit `beide` ist eine neue Hauptkategorie fuer den Shop freigegeben und entsteht dort mit dem ersten sichtbaren Produkt.
+      Eine Unterkategorie wird Filterwert.
+
+      `status` ist `verknuepft`, `freigegeben`, `filter`, `gesperrt`, `unentschieden`, `nur_erp` oder `nur_shop`.
+
+      Permission: `edit_shop_categories`
+    body:
+      application/json:
+        properties:
+          shop:
+            description: ID des WooCommerce-Shops
+            type: integer
+            required: true
+          name:
+            description: Name, im ERP hoechstens 64 Zeichen und eindeutig
+            type: string
+            required: true
+          parent:
+            description: ID der Elternkategorie, 0 fuer eine Hauptkategorie
+            type: integer
+            required: true
+          ziel:
+            type: string
+            enum: [beide, erp, shop]
+            required: false
+        example: |
+          {"shop": 2, "name": "Riemen", "parent": 36, "ziel": "beide"}
+    responses:
+      201:
+        description: Kategorie angelegt
+        body:
+          application/json:
+            example: |
+              {
+                  "success": true,
+                  "data": {"erp_id": 82, "shop_id": null, "status": "filter", "ziel": "beide", "kopplung": true, "hinweise": []}
+              }
+  /{id}:
+    uriParameters:
+      id:
+        description: ERP-ID, mit `ziel=shop` die Shop-ID
+        type: integer
+    put:
+      displayName: Kategorie umbenennen oder verschieben
+      description: |
+        `name` oder `parent` ist erforderlich. Antwort wie beim Anlegen.
+
+        Permission: `edit_shop_categories`
+      body:
+        application/json:
+          properties:
+            shop:
+              type: integer
+              required: true
+            name:
+              type: string
+              required: false
+            parent:
+              type: integer
+              required: false
+            ziel:
+              type: string
+              enum: [beide, erp, shop]
+              required: false
+          example: |
+            {"shop": 2, "name": "Riemen und Spanner"}
+    delete:
+      displayName: Leere Kategorie loeschen
+      description: |
+        Eine belegte Kategorie wird mit 400 abgelehnt. Mit `vorschau=1` wird nichts geaendert, die Antwort ist dann immer 200.
+        `weiterleitung` ist gefuellt, wenn dadurch eine Kategorie in WooCommerce verschwindet.
+
+        Permission: `edit_shop_categories`
+      queryParameters:
+        shop:
+          type: integer
+          required: true
+        ziel:
+          type: string
+          enum: [beide, erp, shop]
+          required: false
+        vorschau:
+          description: 1 zeigt nur das Ergebnis
+          type: integer
+          required: false
+      responses:
+        200:
+          description: Geloescht oder Vorschau
+          body:
+            application/json:
+              example: |
+                {
+                    "success": true,
+                    "data": {
+                        "loeschbar": true,
+                        "grund": null,
+                        "unterkategorien": 0,
+                        "artikel": 0,
+                        "weiterleitung": {"id": 501, "alt": "/achsen/", "neu": "/shop/"},
+                        "ziel": "beide",
+                        "kopplung": true,
+                        "geloescht": true
+                    }
+                }
+  /kopplung:
+    get:
+      displayName: Kopplung abrufen
+      description: |
+        Vor dem Einschalten Vorschlaege, danach die gespeicherten Entscheidungen
+
+        Permission: `list_shop_categories`
+      queryParameters:
+        shop:
+          type: integer
+          required: true
+      responses:
+        200:
+          description: Request erfolgreich
+          body:
+            application/json:
+              example: |
+                {
+                    "data": {
+                        "kopplung": true,
+                        "verknuepfungen": [{"erp": 36, "name": "Mechanik", "pfad": "Mechanik", "shop": 2, "shop_name": "Achsen"}],
+                        "vorschlaege": [],
+                        "freigegeben": [{"erp": 70, "name": "Software", "pfad": "Software"}],
+                        "offen": [],
+                        "gesperrt": [{"erp": 10, "name": "Einmalartikel", "pfad": "Einmalartikel"}],
+                        "shop_offen": [{"shop": 3, "name": "Sonstiges"}],
+                        "abweichungen": [
+                            {"artikel": 100, "nummer": "A-100", "name": "Riemen", "sichtbar": true, "ist": [3], "soll": [2]}
+                        ],
+                        "artikel_ohne_shopkategorie": 0,
+                        "hinweise": []
+                    }
+                }
+    put:
+      displayName: Kopplung aendern
+      description: |
+        | `aktion` | Felder |
+        |---|---|
+        | `einschalten` | `verknuepfungen`, `freigegeben`, `gesperrt` |
+        | `verknuepfen` | `verknuepfungen`, `bestand` (`uebernehmen` oder `belassen`) |
+        | `freigeben` | `freigegeben` |
+        | `loesen` | `verknuepfungen` (`shop` darf fehlen) oder `freigegeben` |
+        | `sperren`, `entsperren` | `gesperrt` |
+        | `uebertragen` | keine; merkt alle sichtbaren Produkte zur Uebertragung vor |
+
+        Permission: `edit_shop_categories`
+      body:
+        application/json:
+          properties:
+            shop:
+              type: integer
+              required: true
+            aktion:
+              type: string
+              required: true
+            verknuepfungen:
+              description: ERP-Hauptkategorien mit ihrer Shop-Kategorie
+              type: array
+              required: false
+            freigegeben:
+              description: IDs von ERP-Hauptkategorien
+              type: array
+              required: false
+            gesperrt:
+              description: IDs von ERP-Kategorien
+              type: array
+              required: false
+            bestand:
+              type: string
+              required: false
+          example: |
+            {"shop": 2, "aktion": "verknuepfen", "bestand": "belassen", "verknuepfungen": [{"erp": 36, "shop": 2}]}
+      responses:
+        200:
+          description: Gespeichert
+          body:
+            application/json:
+              example: |
+                {"success": true, "data": {"kopplung": true, "artikel_geaendert": 0, "vorgemerkt": 0, "hinweise": []}}
+  /weiterleitungen:
+    get:
+      displayName: Weiterleitungen abrufen
+      description: |
+        Geloeschte Kategorien, die es in WooCommerce gab. Die Weiterleitung selbst wird in WordPress gesetzt.
+
+        Permission: `list_shop_categories`
+      queryParameters:
+        shop:
+          type: integer
+          required: true
+      responses:
+        200:
+          description: Request erfolgreich
+          body:
+            application/json:
+              example: |
+                {
+                    "data": [
+                        {
+                            "id": 501,
+                            "name": "Achsen",
+                            "slug": "achsen",
+                            "datum": "2026-12-17",
+                            "zielKategorie": 0,
+                            "zielSlug": "",
+                            "status": "offen",
+                            "noch_aktiv": true,
+                            "hinfaellig": false,
+                            "alt": "/achsen/",
+                            "neu": "/shop/"
+                        }
+                    ]
+                }
+    /{id}:
+      uriParameters:
+        id:
+          description: ID aus der Liste
+          type: integer
+      put:
+        displayName: Weiterleitung aendern
+        description: |
+          `ziel_kategorie` oder `status` ist erforderlich. Die Antwort ist der geaenderte Eintrag.
+
+          Permission: `edit_shop_categories`
+        body:
+          application/json:
+            properties:
+              shop:
+                type: integer
+                required: true
+              ziel_kategorie:
+                description: ID der Shop-Kategorie, 0 fuer die Shop-Seite
+                type: integer
+                required: false
+              status:
+                type: string
+                enum: [offen, erledigt, verworfen]
+                required: false
+            example: |
+              {"shop": 2, "status": "erledigt"}
+
+
+/v1/artikel/{id}/kategorien:
+  uriParameters:
+    id:
+      description: ID des Hauptartikels
+      type: integer
+  put:
+    displayName: Kategorien eines Artikels aendern
+    description: |
+      ERP- und Shop-Kategorien sowie Filterwerte, zur Bedeutung von `ziel` siehe `/v1/shopkategorien`.
+      Varianten folgen dem Hauptartikel und werden abgelehnt.
+
+      Permission: `edit_article_categories`
+    body:
+      application/json:
+        properties:
+          shop:
+            type: integer
+            required: true
+          hinzufuegen:
+            description: IDs, mit `ziel=shop` Shop-IDs
+            type: array
+            required: false
+          entfernen:
+            description: IDs, mit `ziel=shop` Shop-IDs
+            type: array
+            required: false
+          filter_hinzufuegen:
+            description: IDs von ERP-Unterkategorien, nur mit `ziel=shop`
+            type: array
+            required: false
+          filter_entfernen:
+            description: IDs von ERP-Unterkategorien, nur mit `ziel=shop`
+            type: array
+            required: false
+          hauptkategorie:
+            description: ERP-ID, setzt `artikel.typ`; nicht mit `ziel=shop`
+            type: integer
+            required: false
+          ziel:
+            type: string
+            enum: [beide, erp, shop]
+            required: false
+        example: |
+          {"shop": 2, "hinzufuegen": [37], "entfernen": [15]}
+    responses:
+      200:
+        description: Gespeichert, auch ohne Aenderung
+        body:
+          application/json:
+            example: |
+              {
+                  "success": true,
+                  "data": {
+                      "erp": "geaendert",
+                      "shop": "geaendert",
+                      "ziel": "beide",
+                      "shop_kategorien": [{"id": 2, "name": "Achsen"}],
+                      "filter": [{"erp_id": 37, "name": "Riemen"}],
+                      "uebertragung_vorgemerkt": true,
+                      "kopplung": true,
+                      "hinweise": []
+                  }
+              }
+
+
 /v1/versandarten:
   description: Versandarten anlegen, bearbeiten und abrufen
   get:
