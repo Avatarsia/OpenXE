@@ -85,6 +85,37 @@ function resetCoupling(Database $db): array
     return $nodes;
 }
 
+/** Adds articles 1000 to 1299, more than one run handles, and mirrors them. */
+function manyArticles(Database $db, CategoryCoupling $coupling, array $erpIds, string $type = ''): void
+{
+    $db->beginTransaction();
+    for ($id = 1000; $id < 1300; $id++) {
+        couplingArticle($db, $id, $erpIds, $type);
+    }
+    $db->commit();
+    reconcileAll($coupling);
+}
+
+function reconcileAll(CategoryCoupling $coupling): void
+{
+    do {
+        $result = $coupling->reconcile();
+        expectSame([], $result['fehler'], 'Errors');
+    } while ($result['offen'] > 0);
+}
+
+/** @return array<string,int> Number of the articles 1000 to 1299 by shop categories and filters */
+function articleTally(ShopCategoryStore $store): array
+{
+    $tally = [];
+    foreach ($store->articleStates(range(1000, 1299)) as $entry) {
+        $key = json_encode([$entry['categories'], $entry['filters'] ?? []]);
+        $tally[$key] = ($tally[$key] ?? 0) + 1;
+    }
+    ksort($tally);
+    return $tally;
+}
+
 /** Enables the coupling of shop 2 as confirmed by the user and returns it with its nodes. */
 function coupledShop(Database $db): array
 {

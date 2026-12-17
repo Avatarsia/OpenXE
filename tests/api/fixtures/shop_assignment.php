@@ -41,6 +41,12 @@ function apiTestDatabase(): Database
 /** Creates the real tables as temporary tables of this connection. */
 function createTemporaryTables(Database $db, array $tables): void
 {
+    createTables($db, $tables, 'CREATE TEMPORARY TABLE');
+}
+
+/** Permanent tables are visible to a second connection. Creating them fails if the database already has them. */
+function createTables(Database $db, array $tables, string $create = 'CREATE TABLE'): void
+{
     // The wide artikel table needs the same relaxed setting as a regular installation.
     $db->exec('SET SESSION innodb_strict_mode = OFF');
     $schema = file_get_contents(dirname(__DIR__, 3) . '/database/struktur.sql');
@@ -48,7 +54,7 @@ function createTemporaryTables(Database $db, array $tables): void
         if (!preg_match('/^CREATE TABLE `' . $table . '` \([\s\S]*?^\) ENGINE=[^;]+;/m', $schema, $match)) {
             throw new RuntimeException('Missing schema for ' . $table);
         }
-        $db->exec(str_replace('CREATE TABLE', 'CREATE TEMPORARY TABLE', $match[0]));
+        $db->exec(str_replace('CREATE TABLE', $create, $match[0]));
     }
 }
 

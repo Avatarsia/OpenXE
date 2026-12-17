@@ -293,6 +293,103 @@ runApiTests([
             expectSame([$nodes['achsen']], array_slice($store->categoriesOf(102), 0, 1), "$change, subcategory");
         }
     },
+    'unfinished_relink_never_empties_products' => function () use ($db, $setCategory) {
+        foreach ([[[37], '', [37]], [[], '36_kat', []]] as [$erpIds, $type, $filters]) {
+            $prepare = function () use ($db, $erpIds, $type): array {
+                [$coupling, $store, $nodes] = coupledShop($db);
+                manyArticles($db, $coupling, $erpIds, $type);
+                expectSame(200, $coupling->link(36, $nodes['sonstiges'], true), 'First run');
+                return [$coupling, $store, $nodes];
+            };
+            $key = static fn (array $categories, array $values): string => json_encode([$categories, $values]);
+
+            foreach (['unlink', 'delete', 'move', 'article first', 'keep', 'keep same', 'relink', 'back', 'block', 'block and delete', 'block and unlink'] as $case) {
+                [$coupling, $store, $nodes] = $prepare();
+                $before = articleTally($store);
+                [$old, $new, $main] = [$nodes['achsen'], $nodes['sonstiges'], $nodes['druckkopf']];
+                switch ($case) {
+                    case 'unlink':
+                        $coupling->unlink(36);
+                        break;
+                    case 'delete':
+                        $setCategory(36, 'geloescht = 1');
+                        break;
+                    case 'move':
+                        $setCategory(36, 'parent = 20');
+                        break;
+                    case 'article first':
+                        $setCategory(36, 'geloescht = 1');
+                        array_map($coupling->reconcileArticle(...), range(1000, 1299));
+                        break;
+                    case 'keep':
+                        $coupling->link(36, $main, false);
+                        break;
+                    case 'keep same':
+                        $coupling->link(36, $new, false);
+                        break;
+                    case 'relink':
+                        $coupling->link(36, $main, true);
+                        break;
+                    case 'back':
+                        $coupling->link(36, $old, true);
+                        break;
+                    case 'block':
+                        $coupling->block(36);
+                        break;
+                    case 'block and delete':
+                        $coupling->block(36);
+                        $setCategory(36, 'geloescht = 1');
+                        break;
+                    case 'block and unlink':
+                        $coupling->block(36);
+                        $coupling->unlink(36);
+                        break;
+                }
+                reconcileAll($coupling);
+                $left = $case === 'delete' || $case === 'article first' ? [] : $filters;
+                $moved = [36, ...$erpIds];
+                $expected = match ($case) {
+                    'unlink', 'keep', 'keep same' => $before,
+                    // Article 102 was one of the first 200.
+                    'delete', 'article first' => [$key([$old], $left) => 101, $key([$new], $left) => 199],
+                    'move' => [$key([$old, $main], $moved) => 101, $key([$new, $main], $moved) => 199],
+                    'relink' => [$key([$main], $filters) => 300],
+                    'back' => [$key([$old], $filters) => 300],
+                    default => [$key([], []) => 300],
+                };
+                ksort($expected);
+                expectSame($expected, articleTally($store), "$case, type '$type'");
+                $stored = couplingConfig($db);
+                $coupling->reconcile();
+                expectSame($stored, couplingConfig($db), "$case is settled");
+            }
+        }
+    },
+    'interrupted_relink_is_safe' => function () use ($db) {
+        [$coupling, $store, $nodes] = coupledShop($db);
+        // The state after an abort between storing the link and the first article.
+        $key = 'woocommerce_article_2_102';
+        $before = couplingConfig($db)[$key];
+        $coupling->link(36, $nodes['sonstiges'], true);
+        $config = json_decode(couplingConfig($db)['woocommerce_category_coupling_2'], true);
+        $config['umgezogen'] = [36 => [$nodes['achsen']]];
+        $db->perform('UPDATE konfiguration SET wert = :wert WHERE name = :name', ['wert' => $before, 'name' => $key]);
+        $db->perform('UPDATE konfiguration SET wert = :wert WHERE name = :name',
+            ['wert' => json_encode($config), 'name' => 'woocommerce_category_coupling_2']);
+        $store->delete($nodes['sonstiges']);
+        $coupling->reconcile();
+        $coupling->reconcile();
+        expectSame([$nodes['achsen']], $store->categoriesOf(102), 'New shop category deleted before the first article');
+    },
+    'pending_removal_of_another_category_survives_a_link_end' => function () use ($db) {
+        [$coupling, $store, $nodes] = coupledShop($db);
+        assignErp($db, 102, 22);
+        $coupling->reconcile();
+        unassignErp($db, 102, 22);
+        $coupling->unlink(36);
+        $coupling->reconcile();
+        expectSame([[$nodes['achsen']], [37]], [$store->categoriesOf(102), $store->filtersOf(102)], 'Article');
+    },
     'second_run_writes_nothing' => function () use ($db) {
         [$coupling] = coupledShop($db);
         assignErp($db, 100, 37);
@@ -305,6 +402,25 @@ runApiTests([
         expectSame(false, $coupling->reconcileArticle(104), 'Single article');
         expectSame($before, couplingConfig($db), 'Configuration');
         expectSame([], transfers($db), 'Transfers');
+    },
+    'deletion_notes_expire' => function () use ($db, $setCategory) {
+        $key = 'woocommerce_category_coupling_2';
+        foreach (['-31 days' => false, '-29 days' => true] as $age => $kept) {
+            [$coupling] = coupledShop($db);
+            $setCategory(36, 'geloescht = 1');
+            $coupling->reconcile();
+            $config = json_decode(couplingConfig($db)[$key], true);
+            $config['ereignisse'][36]['datum'] = date('Y-m-d', strtotime($age));
+            $db->perform('UPDATE konfiguration SET wert = :wert WHERE name = :name', ['wert' => json_encode($config), 'name' => $key]);
+            $deleted = static fn (array $notes): bool => str_contains(implode($notes), 'wurde geloescht');
+            expectSame($kept, $deleted($coupling->state()['hinweise']), "$age, read");
+            $coupling->reconcile();
+            expectSame($kept, isset(json_decode(couplingConfig($db)[$key], true)['ereignisse'][36]), "$age, stored");
+        }
+        $setCategory(36, 'geloescht = 0');
+        expectSame(false, $deleted($coupling->state()['hinweise']), 'Restored');
+        expectNote('"Mechanik" (36) ist noch nicht festgelegt', $coupling->reconcile()['hinweise']);
+        expectSame([], json_decode(couplingConfig($db)[$key], true)['ereignisse'], 'Restored, stored');
     },
     'import_gap_heals' => function () use ($db) {
         [$coupling, $store] = coupledShop($db);
@@ -394,6 +510,16 @@ runApiTests([
         $db->exec("UPDATE shopexport SET einstellungen_json = '{\"felder\":{\"shopCategoryTree\":\"\"}}' WHERE id = 2");
         expectDomainException(fn () => $coupling->enable([], [], []), 'Shop-Kategorienbaum');
         [$coupling] = coupledShop($db);
+        expectDomainException(fn () => $coupling->enable([], [], []), 'bereits');
+    },
+    'enable_works_after_the_setting_was_ticked' => function () use ($db) {
+        $nodes = resetCoupling($db);
+        $db->exec("UPDATE shopexport SET einstellungen_json = REPLACE(einstellungen_json, '\"felder\":{', '\"felder\":{\"categoryCoupling\":\"1\",') WHERE id = 2");
+        $coupling = new CategoryCoupling($db, 2);
+        $coupling->reconcile();
+        expectSame([14, 20, 36, 80], array_column($coupling->preview()['freigegeben'], 'erp'), 'Suggestions');
+        $coupling->enable([36 => $nodes['achsen']], [], [10]);
+        expectSame([37], (new ShopCategoryStore($db, 2))->filtersOf(102), 'Filters');
         expectDomainException(fn () => $coupling->enable([], [], []), 'bereits');
     },
     'open_transaction_is_joined' => function () use ($db) {

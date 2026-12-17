@@ -183,7 +183,11 @@ final class ShopCategoryStore
     /** Each node includes its local id and a list of children ordered by sort, then id. */
     public function tree(): array
     {
-        $state = $this->readConfig($this->treeKey, self::EMPTY_TREE);
+        return self::nest($this->readConfig($this->treeKey, self::EMPTY_TREE));
+    }
+
+    private static function nest(array $state): array
+    {
         $byParent = [];
         foreach ($state['nodes'] as $id => $node) {
             $byParent[$node['parent']][] = ['id' => $id] + $node;
@@ -562,7 +566,7 @@ final class ShopCategoryStore
     }
 
     /** @return array<int,array{categories:list<int>,onRequest:bool}> */
-    public function articleStates(array $articleIds): array
+    public function articleStates(array $articleIds, bool $forUpdate = false): array
     {
         if ($articleIds === []) {
             return [];
@@ -573,7 +577,8 @@ final class ShopCategoryStore
             $params['article_' . $id] = $this->articlePrefix . $id;
         }
         $placeholders = ':' . implode(', :', array_keys($params));
-        $rows = $this->database->fetchAll('SELECT name, wert FROM konfiguration WHERE name IN (' . $placeholders . ')', $params);
+        $rows = $this->database->fetchAll('SELECT name, wert FROM konfiguration WHERE name IN (' . $placeholders . ')'
+            . ($forUpdate ? ' FOR UPDATE' : ''), $params);
         foreach ($rows as $row) {
             $id = (int) substr($row['name'], strlen($this->articlePrefix));
             $states[$id] = json_decode($row['wert'], true, 512, JSON_THROW_ON_ERROR) + self::ARTICLE_DEFAULTS;
@@ -610,13 +615,28 @@ final class ShopCategoryStore
         return $this->readArticle($articleId)['onRequest'] === true;
     }
 
-    /** Lets a caller read the tree and all article entries before writing them in the same transaction. */
-    public function lockTree(): void
+    /** Lets a caller decide on the current tree before writing in the same transaction. Same result as tree(). */
+    public function lockTree(): array
     {
         if (!$this->database->inTransaction()) {
             throw new RuntimeException('Eine Transaktion ist fuer den Sperrzugriff erforderlich.');
         }
-        $this->lockConfig($this->treeKey, self::EMPTY_TREE);
+        return self::nest($this->lockConfig($this->treeKey, self::EMPTY_TREE));
+    }
+
+    /**
+     * Current entry of the article, regardless of an older snapshot. Call lockTree() first.
+     *
+     * @param bool $create Creates an absent entry; without it the read locks the index gap for all shops
+     */
+    public function lockArticleState(int $articleId, bool $create): array
+    {
+        if (!$this->database->inTransaction()) {
+            throw new RuntimeException('Eine Transaktion ist fuer den Sperrzugriff erforderlich.');
+        }
+        return $create
+            ? $this->lockArticle($articleId)
+            : $this->readConfig($this->articlePrefix . $articleId, '{}', true) + self::ARTICLE_DEFAULTS;
     }
 
     /**

@@ -6,14 +6,17 @@ namespace Xentral\Components\WooCommerce;
 use DomainException;
 use JsonException;
 use LengthException;
+use mysqli_sql_exception;
 use Throwable;
 use TypeError;
+use Xentral\Components\Database\Exception\DatabaseExceptionInterface;
 
 /**
  * Mirrors ERP main categories to shop categories and ERP subcategories to filter values. Only changes since the
  * last recorded ERP-derived state are applied, so deliberate differences in the shop survive.
  *
  * Public methods join an open transaction; the caller then has to roll it back if one of them throws.
+ * Own transactions are repeated once after a conflict with another session.
  */
 final class CategoryCoupling
 {
@@ -22,15 +25,23 @@ final class CategoryCoupling
     private const ARTICLE_LIMIT = 200;
     private const ARTICLE_CHUNK = 500;
     private const NOTE_LIMIT = 200;
+    private const NOTE_DAYS = 30;
+    // Record changed since the snapshot, lock wait timeout, deadlock.
+    private const CONFLICT_CODES = [1020, 1205, 1213];
     private const LINKED = 'verknuepft';
     private const RELEASED = 'freigegeben';
     private const BLOCKED_BY_DEFAULT = ['Einmalartikel', 'Dienstleistungen'];
-    private const DEFAULTS = ['haupt' => [], 'gesperrt' => [], 'namen' => [], 'ereignisse' => []];
+    private const DELETED = 'geloescht';
+    private const MOVED = 'verschoben';
+    private const NODE_DELETED = 'shop';
+    /** umgezogen: earlier shop categories of a link that articles may still have because adopting is not finished. */
+    private const DEFAULTS = ['haupt' => [], 'gesperrt' => [], 'namen' => [], 'ereignisse' => [], 'umgezogen' => []];
     private const EMPTY_STATE = ['main' => [], 'filter' => []];
 
     private string $key;
     private ShopCategoryStore $store;
     private ErpCategories $erp;
+    private bool $ownTransaction = false;
 
     public function __construct(private $database, private int $shopId)
     {
@@ -71,8 +82,8 @@ final class CategoryCoupling
      */
     public function preview(): array
     {
-        $enabled = self::enabled($this->shop());
         $coupling = $this->readCoupling();
+        $enabled = self::enabled($this->shop()) && self::hasDecisions($coupling);
         $tree = $this->erp->tree();
         $nodes = $this->nodes();
         $nodesByName = [];
@@ -142,12 +153,11 @@ final class CategoryCoupling
             if (empty($settings->felder->shopCategoryTree)) {
                 throw new DomainException('Die Kategorie-Kopplung erfordert den Shop-Kategorienbaum. Bitte zuerst in den Shop-Einstellungen einschalten.');
             }
-            if (!empty($settings->felder->categoryCoupling)) {
+            [$coupling, $tree, $nodes] = $this->lockAll();
+            // The setting alone may have been ticked in the shop form.
+            if (!empty($settings->felder->categoryCoupling) && self::hasDecisions($coupling)) {
                 throw new DomainException('Die Kategorie-Kopplung ist bereits eingeschaltet.');
             }
-            $this->lockCoupling();
-            $tree = $this->erp->tree();
-            $nodes = $this->nodes();
             if ($nodes === []) {
                 throw new DomainException('Der Shop-Kategorienbaum ist leer. Bitte zuerst die Kategorien aus WooCommerce uebernehmen.');
             }
@@ -173,7 +183,7 @@ final class CategoryCoupling
             $coupling['namen'] = array_column($tree, 'name', 'id');
 
             $articles = $this->erp->ofAllArticles();
-            [$entries, $damaged] = $this->entries(array_keys($articles));
+            [$entries, $damaged] = $this->entries(array_keys($articles), !$this->ownTransaction);
             if ($damaged !== []) {
                 throw new DomainException('Beschaedigte Shop-Daten bei Artikel-ID ' . implode(', ', array_keys($damaged)) . '. Bitte zuerst korrigieren.');
             }
@@ -207,8 +217,13 @@ final class CategoryCoupling
             self::requireNode($nodes, $nodeId);
             $next = $coupling;
             $next['haupt'][$erpId] = ['status' => self::LINKED, 'node' => $nodeId];
-            unset($next['ereignisse'][$erpId]);
+            unset($next['ereignisse'][$erpId], $next['umgezogen'][$erpId]);
             if ($adoptArticles) {
+                $earlier = [...($coupling['umgezogen'][$erpId] ?? []), $coupling['haupt'][$erpId]['node'] ?? $nodeId];
+                $earlier = self::idSet(array_diff($earlier, [$nodeId]));
+                if ($earlier !== []) {
+                    $next['umgezogen'][$erpId] = $earlier;
+                }
                 $others = $next;
                 unset($others['haupt'][$erpId]);
                 $this->rewriteStates(static function (array $state, array $erpIds, array $entry) use ($next, $others, $tree, $nodes): array {
@@ -221,7 +236,7 @@ final class CategoryCoupling
                     return self::difference($state, $missing);
                 });
             } else {
-                $this->acceptLinkChange($coupling, $next, $tree, $nodes);
+                $this->acceptLinkChange($erpId, $coupling, $next, $tree, $nodes);
             }
             $this->writeCoupling($next);
         });
@@ -258,8 +273,8 @@ final class CategoryCoupling
                 return;
             }
             $next = $coupling;
-            unset($next['haupt'][$erpId], $next['ereignisse'][$erpId]);
-            $this->acceptLinkChange($coupling, $next, $tree, $nodes);
+            unset($next['haupt'][$erpId], $next['ereignisse'][$erpId], $next['umgezogen'][$erpId]);
+            $this->acceptLinkChange($erpId, $coupling, $next, $tree, $nodes);
             $this->writeCoupling($next);
         });
     }
@@ -356,6 +371,14 @@ final class CategoryCoupling
                 }
             }
         }
+        if ($coupling['umgezogen'] !== [] && $pending === [] && $errors === []) {
+            $this->transactional(function () use ($coupling): void {
+                // Another command may have changed a link in the meantime.
+                if ($this->lockForChange()[0] === $coupling) {
+                    $this->writeCoupling(array_replace($coupling, ['umgezogen' => []]));
+                }
+            });
+        }
         return ['artikel' => $changed, 'offen' => count($pending), 'hinweise' => self::notes($coupling, $tree), 'fehler' => $errors];
     }
 
@@ -397,14 +420,16 @@ final class CategoryCoupling
         );
         [$coupling, $tree, $nodes] = $this->lockForChange();
         $target = self::projection($erpIds, $coupling, $tree, $nodes);
-        if ($target === $this->store->couplingState($articleId)) {
+        // An empty target needs no new entry.
+        $entry = $this->store->lockArticleState($articleId, $target !== self::EMPTY_STATE);
+        $old = self::stateOf($entry);
+        if ($target === $old) {
             return false;
         }
 
-        $old = $this->store->couplingState($articleId, true);
-        $categories = $this->store->categoriesOf($articleId);
-        $filters = $this->store->filtersOf($articleId);
-        $kept = self::keptNodes($erpIds, $old, $coupling, $tree);
+        $categories = $entry['categories'];
+        $filters = $entry['filters'] ?? [];
+        $kept = self::keptNodes($erpIds, $old, $coupling, $tree, $nodes);
         $newCategories = self::change(
             $categories,
             array_diff($old['main'], $target['main'], $kept),
@@ -458,11 +483,11 @@ final class CategoryCoupling
             return [];
         }
         $treeChanged = false;
-        $ended = self::endedLinks($coupling, $tree);
+        $ended = array_merge(...array_values(self::endedLinks($coupling, $tree, $nodes)));
         if ($ended !== []) {
             // Release the articles all at once: after this transaction the reason for keeping their category is gone.
             $this->rewriteStates(static function (array $state, array $erpIds) use ($coupling, $tree, $nodes, $ended): array {
-                $kept = array_intersect(self::keptNodes($erpIds, $state, $coupling, $tree), $ended);
+                $kept = array_intersect(self::keptNodes($erpIds, $state, $coupling, $tree, $nodes), $ended);
                 $target = self::projection($erpIds, $coupling, $tree, $nodes);
                 return self::difference($state, ['main' => array_diff($kept, $target['main']), 'filter' => []]);
             });
@@ -471,7 +496,7 @@ final class CategoryCoupling
             if (self::isMain($tree, $id)) {
                 continue;
             }
-            unset($coupling['haupt'][$id]);
+            unset($coupling['haupt'][$id], $coupling['umgezogen'][$id]);
             if ($link['status'] !== self::LINKED) {
                 continue;
             }
@@ -486,7 +511,7 @@ final class CategoryCoupling
             } else {
                 $note = "Die verknuepfte Hauptkategorie $label wurde geloescht. Die Shop-Kategorie \"$nodeName\" und ihre Artikel bleiben bestehen.";
             }
-            $coupling = self::withEvent($coupling, $id, $note);
+            $coupling = self::withEvent($coupling, $id, isset($tree[$id]) ? self::MOVED : self::DELETED, $note);
         }
 
         foreach ($coupling['haupt'] as $id => $link) {
@@ -495,8 +520,8 @@ final class CategoryCoupling
             }
             $name = $tree[$id]['name'];
             if (!isset($nodes[$link['node']])) {
-                unset($coupling['haupt'][$id]);
-                $coupling = self::withEvent($coupling, $id,
+                unset($coupling['haupt'][$id], $coupling['umgezogen'][$id]);
+                $coupling = self::withEvent($coupling, $id, self::NODE_DELETED,
                     "Die Shop-Kategorie der Hauptkategorie \"$name\" ($id) wurde geloescht. Die Verknuepfung wurde beendet, bitte neu entscheiden.");
             } elseif (($coupling['namen'][$id] ?? $name) !== $name && $nodes[$link['node']]['name'] !== $name
                 && self::linkCount($coupling, $link['node']) === 1) {
@@ -516,6 +541,7 @@ final class CategoryCoupling
             $this->store->markTreeSyncPending();
         }
         $coupling['namen'] = array_column($tree, 'name', 'id');
+        $coupling['ereignisse'] = self::currentEvents($coupling, $tree);
         if ($coupling !== $expected) {
             $this->writeCoupling($coupling);
         }
@@ -583,49 +609,69 @@ final class CategoryCoupling
         return ['main' => self::idSet($main), 'filter' => self::idSet($filter)];
     }
 
-    /** @return array<int,int> Shop category by linked ERP category that is no longer a main category */
-    private static function endedLinks(array $coupling, array $tree): array
+    /**
+     * Links whose ERP category is no longer a main category or whose shop category is gone. Blocked categories
+     * are left out: their articles have to leave the shop category in any case.
+     *
+     * @return array<int,list<int>> Current and earlier shop categories by ERP category
+     */
+    private static function endedLinks(array $coupling, array $tree, array $nodes): array
     {
         $ended = [];
         foreach ($coupling['haupt'] as $id => $link) {
-            if ($link['status'] === self::LINKED && !self::isMain($tree, $id)) {
-                $ended[$id] = $link['node'];
+            if ($link['status'] === self::LINKED && (!self::isMain($tree, $id) || !isset($nodes[$link['node']]))
+                && !in_array($id, $coupling['gesperrt'], true)) {
+                $ended[$id] = [$link['node'], ...($coupling['umgezogen'][$id] ?? [])];
             }
         }
         return $ended;
     }
 
     /**
-     * Shop categories that an article would lose only because an ERP category was deleted or moved, not because
+     * Shop categories that an article would lose only because a category was deleted or moved, not because
      * its own assignment changed. They stay in the shop.
      */
-    private static function keptNodes(array $erpIds, array $old, array $coupling, array $tree): array
+    private static function keptNodes(array $erpIds, array $old, array $coupling, array $tree, array $nodes): array
     {
-        $ended = self::endedLinks($coupling, $tree);
+        $ended = self::endedLinks($coupling, $tree, $nodes);
         $kept = [];
         $anchored = false;
         foreach ($erpIds as $id) {
             $path = ErpCategories::path($tree, $id);
             $anchored = $anchored || $path['complete'];
-            $kept += array_intersect_key($ended, array_flip($path['ids']));
+            if (array_intersect($path['ids'], $coupling['gesperrt']) === []) {
+                $kept += array_intersect_key($ended, array_flip($path['ids']));
+            }
         }
         // Without any valid category left, the assignment may have been removed together with the category.
         foreach ($old['filter'] as $id) {
-            if ((!$anchored || in_array($id, $erpIds, true)) && !ErpCategories::path($tree, $id)['complete']) {
+            $path = ErpCategories::path($tree, $id);
+            if ((!$anchored || in_array($id, $erpIds, true)) && !$path['complete']
+                && array_intersect($path['ids'], $coupling['gesperrt']) === []) {
                 return $old['main'];
             }
         }
-        return array_values($anchored ? $kept : $ended);
+        return array_merge(...array_values($anchored ? $kept : $ended));
     }
 
-    /** Takes a changed link into account without touching the shop. Unrelated pending ERP changes stay pending. */
-    private function acceptLinkChange(array $before, array $after, array $tree, array $nodes): void
+    /**
+     * Takes a changed link into account without touching the shop, also for articles that have not followed an
+     * earlier change of the link yet. Unrelated pending ERP changes stay pending.
+     */
+    private function acceptLinkChange(int $erpId, array $before, array $after, array $tree, array $nodes): void
     {
-        $this->rewriteStates(static function (array $state, array $erpIds) use ($before, $after, $tree, $nodes): array {
+        $others = $after;
+        unset($others['haupt'][$erpId]);
+        $this->rewriteStates(static function (array $state, array $erpIds) use ($erpId, $before, $after, $others, $tree, $nodes): array {
             $old = self::projection($erpIds, $before, $tree, $nodes);
+            foreach ($erpIds as $id) {
+                if (in_array($erpId, self::mirroredPath($tree, $id, $before), true)) {
+                    array_push($old['main'], ...($before['umgezogen'][$erpId] ?? []));
+                }
+            }
             $new = self::projection($erpIds, $after, $tree, $nodes);
             $state = self::difference($state, self::difference($old, $new));
-            foreach (self::difference($new, $old) as $field => $ids) {
+            foreach (self::difference($new, self::projection($erpIds, $others, $tree, $nodes)) as $field => $ids) {
                 $state[$field] = self::idSet([...$state[$field], ...$ids]);
             }
             return $state;
@@ -636,7 +682,7 @@ final class CategoryCoupling
     private function rewriteStates(callable $rewrite): void
     {
         $articles = $this->erp->ofAllArticles();
-        foreach ($this->entries(array_keys($articles))[0] as $articleId => $entry) {
+        foreach ($this->entries(array_keys($articles), !$this->ownTransaction)[0] as $articleId => $entry) {
             $state = self::stateOf($entry);
             $next = $rewrite($state, $articles[$articleId], $entry);
             if ($next !== $state) {
@@ -655,21 +701,22 @@ final class CategoryCoupling
     /**
      * Stored entries by article ID. A damaged entry must not affect the others.
      *
+     * @param bool $lock Needed for writing within a joined transaction, whose snapshot may be outdated
      * @return array{0:array<int,array>,1:array<int,string>} Entries and errors
      */
-    private function entries(array $articleIds): array
+    private function entries(array $articleIds, bool $lock = false): array
     {
         $entries = $errors = [];
         foreach (array_chunk($articleIds, self::ARTICLE_CHUNK) as $chunk) {
             try {
-                $entries += $this->store->articleStates($chunk);
+                $entries += $this->store->articleStates($chunk, $lock);
                 continue;
             } catch (JsonException | TypeError) {
                 // Find the damaged ones below.
             }
             foreach ($chunk as $articleId) {
                 try {
-                    $entries += $this->store->articleStates([$articleId]);
+                    $entries += $this->store->articleStates([$articleId], $lock);
                 } catch (JsonException | TypeError $error) {
                     $errors[$articleId] = 'Beschaedigter Shop-Eintrag: ' . $error->getMessage();
                 }
@@ -716,7 +763,7 @@ final class CategoryCoupling
     }
 
     /** @return array<int,array{name:string,parent:int}> */
-    private function nodes(): array
+    private function nodes(?array $shopTree = null): array
     {
         $nodes = [];
         $collect = static function (array $children) use (&$nodes, &$collect): void {
@@ -725,14 +772,14 @@ final class CategoryCoupling
                 $collect($node['children']);
             }
         };
-        $collect($this->store->tree());
+        $collect($shopTree ?? $this->store->tree());
         return $nodes;
     }
 
     /** @return list<string> Recorded events, then everything that currently needs attention */
     private static function notes(array $coupling, array $tree): array
     {
-        $notes = $coupling['ereignisse'];
+        $notes = array_map(static fn (array $event): string => $event['text'], self::currentEvents($coupling, $tree));
         $cycles = $orphans = [];
         foreach ($tree as $id => $category) {
             if (self::isMain($tree, $id)) {
@@ -767,10 +814,24 @@ final class CategoryCoupling
         return implode(', ', array_map(static fn (int $id): string => '"' . $tree[$id]['name'] . '" (' . $id . ')', $ids));
     }
 
-    private static function withEvent(array $coupling, int $erpId, string $note): array
+    /** Events that are recent and not outdated by a restored main category. */
+    private static function currentEvents(array $coupling, array $tree): array
+    {
+        $oldest = date('Y-m-d', strtotime('-' . self::NOTE_DAYS . ' days'));
+        return array_filter($coupling['ereignisse'], static fn (array $event, int $id): bool => $event['datum'] >= $oldest
+            && !($event['grund'] === self::DELETED && isset($tree[$id]))
+            && !($event['grund'] === self::MOVED && self::isMain($tree, $id)), ARRAY_FILTER_USE_BOTH);
+    }
+
+    private static function hasDecisions(array $coupling): bool
+    {
+        return $coupling['haupt'] !== [] || $coupling['gesperrt'] !== [];
+    }
+
+    private static function withEvent(array $coupling, int $erpId, string $reason, string $text): array
     {
         unset($coupling['ereignisse'][$erpId]);
-        $coupling['ereignisse'][$erpId] = $note;
+        $coupling['ereignisse'][$erpId] = ['grund' => $reason, 'datum' => date('Y-m-d'), 'text' => $text];
         $coupling['ereignisse'] = array_slice($coupling['ereignisse'], -self::NOTE_LIMIT, null, true);
         return $coupling;
     }
@@ -855,14 +916,16 @@ final class CategoryCoupling
     /** @return array{0:array,1:array,2:array} Coupling, ERP tree and shop categories, read after taking the locks */
     private function lockForChange(): array
     {
-        $coupling = $this->lockCoupling();
+        $current = $this->lockAll();
         $this->requireEnabled();
-        return [$coupling, $this->erp->tree(), $this->nodes()];
+        return $current;
     }
 
     /** Always locks the coupling before the tree. */
-    private function lockCoupling(): array
+    private function lockAll(): array
     {
+        // Within a joined transaction a plain read may return an outdated snapshot. An own one starts after the locks.
+        $tree = $this->ownTransaction ? null : $this->erp->tree(true);
         // Materialize an absent row before the locking read to avoid locking its index gap.
         $this->database->perform(
             'INSERT INTO konfiguration (name, wert, adresse, firma) VALUES (:name, :wert, 0, 0)'
@@ -870,8 +933,8 @@ final class CategoryCoupling
             ['name' => $this->key, 'wert' => '{}']
         );
         $coupling = $this->readCoupling(true);
-        $this->store->lockTree();
-        return $coupling;
+        $nodes = $this->nodes($this->store->lockTree());
+        return [$coupling, $tree ?? $this->erp->tree(), $nodes];
     }
 
     private function readCoupling(bool $forUpdate = false): array
@@ -883,7 +946,7 @@ final class CategoryCoupling
         return array_replace(self::DEFAULTS, json_decode($json ?: '{}', true, 512, JSON_THROW_ON_ERROR));
     }
 
-    /** Called after lockCoupling(), so the row exists. */
+    /** Called after lockAll(), so the row exists. */
     private function writeCoupling(array $coupling): void
     {
         ksort($coupling['haupt'], SORT_NUMERIC);
@@ -899,16 +962,34 @@ final class CategoryCoupling
         if ($this->database->inTransaction()) {
             return $write();
         }
-        $this->database->beginTransaction();
-        try {
-            $result = $write();
-            $this->database->commit();
-            return $result;
-        } catch (Throwable $error) {
-            if ($this->database->inTransaction()) {
-                $this->database->rollBack();
+        for ($attempt = 1; ; $attempt++) {
+            $this->database->beginTransaction();
+            $this->ownTransaction = true;
+            try {
+                $result = $write();
+                $this->database->commit();
+                return $result;
+            } catch (Throwable $error) {
+                if ($this->database->inTransaction()) {
+                    $this->database->rollBack();
+                }
+                if ($attempt > 1 || !self::isConflict($error)) {
+                    throw $error;
+                }
+            } finally {
+                $this->ownTransaction = false;
             }
-            throw $error;
         }
+    }
+
+    private static function isConflict(Throwable $error): bool
+    {
+        for ($cause = $error; $cause !== null; $cause = $cause->getPrevious()) {
+            if (($cause instanceof mysqli_sql_exception || $cause instanceof DatabaseExceptionInterface)
+                && in_array((int) $cause->getCode(), self::CONFLICT_CODES, true)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

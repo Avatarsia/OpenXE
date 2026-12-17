@@ -15,11 +15,12 @@ final class ErpCategories
     }
 
     /** @return array<int,array{id:int,name:string,parent:int,pfad:string}> Without deleted categories, ordered by ID. */
-    public function tree(): array
+    public function tree(bool $lock = false): array
     {
         $tree = [];
         foreach ($this->database->fetchAll(
             'SELECT id, bezeichnung, parent FROM artikelkategorien WHERE geloescht <> 1 ORDER BY id'
+            . ($lock ? ' LOCK IN SHARE MODE' : '')
         ) as $row) {
             $id = (int) $row['id'];
             $tree[$id] = ['id' => $id, 'name' => (string) $row['bezeichnung'], 'parent' => (int) $row['parent'], 'pfad' => ''];
