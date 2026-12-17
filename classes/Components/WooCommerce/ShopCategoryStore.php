@@ -18,9 +18,13 @@ final class ShopCategoryStore
     private const REASON_ENTRY_LIMIT = 200;
     private const EMPTY_TREE = '{"nextId":1,"nodes":{}}';
     private const ARTICLE_DEFAULTS = ['categories' => [], 'onRequest' => false];
+    private const COUPLING_DEFAULTS = ['main' => [], 'filter' => []];
+    private const REDIRECT_OPEN = 'offen';
+    private const REDIRECT_STATUSES = [self::REDIRECT_OPEN, 'erledigt', 'verworfen'];
 
     private string $treeKey;
     private string $deletionKey;
+    private string $redirectKey;
     private string $skipKey;
     private string $treeSyncKey;
     private string $treeSyncBudgetKey;
@@ -31,6 +35,7 @@ final class ShopCategoryStore
     {
         $this->treeKey = 'woocommerce_category_tree_' . $shopId;
         $this->deletionKey = 'woocommerce_category_deletions_' . $shopId;
+        $this->redirectKey = 'woocommerce_category_redirects_' . $shopId;
         $this->skipKey = 'woocommerce_category_skips_' . $shopId;
         $this->treeSyncKey = 'woocommerce_category_sync_pending_' . $shopId;
         $this->treeSyncBudgetKey = 'woocommerce_category_sync_budget_' . $shopId;
@@ -258,7 +263,100 @@ final class ShopCategoryStore
                 // Keep the WooCommerce identity until the exporter confirms deletion.
                 $this->queueTermDeletion($state, $node['wcId'], $node['slug']);
             }
+            $this->recordRedirect($id, $node);
             unset($state['nodes'][$id]);
+        });
+    }
+
+    /** Called under the tree lock, before the node disappears. */
+    private function recordRedirect(int $nodeId, array $node): void
+    {
+        $stored = $this->lockConfig($this->redirectKey, '{}');
+        $redirects = $stored;
+        foreach ($redirects as &$redirect) {
+            if ($redirect['ziel'] === $nodeId) {
+                $redirect['ziel'] = $node['parent'];
+            }
+        }
+        unset($redirect);
+        if ($node['wcId'] > 0) {
+            // Insertion order is the age of an entry, so a repeated deletion moves to the end.
+            unset($redirects[$node['wcId']]);
+            $redirects[$node['wcId']] = [
+                'name' => $node['name'],
+                'slug' => $node['slug'],
+                'datum' => date('Y-m-d'),
+                'ziel' => $node['parent'],
+                'status' => self::REDIRECT_OPEN,
+            ];
+        }
+        if ($redirects !== $stored) {
+            $this->writeRedirects($redirects);
+        }
+    }
+
+    /** Drops the oldest closed entries of a full list; open ones make writeConfig fail instead. */
+    private function writeRedirects(array $redirects): void
+    {
+        foreach ($redirects as $id => $redirect) {
+            if (strlen(json_encode($redirects, self::CONFIG_JSON_FLAGS)) < self::CONFIG_LIMIT) {
+                break;
+            }
+            if ($redirect['status'] !== self::REDIRECT_OPEN) {
+                unset($redirects[$id]);
+            }
+        }
+        $this->writeConfig($this->redirectKey, $redirects);
+    }
+
+    /**
+     * Deleted categories that existed in WooCommerce, oldest first. The id is the WooCommerce term ID,
+     * target 0 is the shop page.
+     *
+     * @return list<array{id:int,name:string,slug:string,datum:string,zielKategorie:int,zielSlug:string,status:string,noch_aktiv:bool,hinfaellig:bool}>
+     */
+    public function redirects(): array
+    {
+        $state = $this->readConfig($this->treeKey, self::EMPTY_TREE);
+        $slugs = array_column($state['nodes'], 'slug');
+        $result = [];
+        foreach ($this->readConfig($this->redirectKey, '{}') as $id => $redirect) {
+            $result[] = [
+                'id' => $id,
+                'name' => $redirect['name'],
+                'slug' => $redirect['slug'],
+                'datum' => $redirect['datum'],
+                'zielKategorie' => $redirect['ziel'],
+                'zielSlug' => $state['nodes'][$redirect['ziel']]['slug'] ?? '',
+                'status' => $redirect['status'],
+                'noch_aktiv' => isset($state['pendingDeletions'][$id]),
+                'hinfaellig' => in_array($redirect['slug'], $slugs, true),
+            ];
+        }
+        return $result;
+    }
+
+    /** Null keeps the current value; target 0 is the shop page. */
+    public function updateRedirect(int $id, ?int $targetNode, ?string $status): void
+    {
+        $this->mutate(function (array $state) use ($id, $targetNode, $status): void {
+            $redirects = $this->lockConfig($this->redirectKey, '{}');
+            if (!isset($redirects[$id])) {
+                throw new InvalidArgumentException('Weiterleitung ' . $id . ' wurde nicht gefunden.');
+            }
+            if ($targetNode !== null) {
+                if ($targetNode !== 0) {
+                    $this->requireNode($state['nodes'], $targetNode);
+                }
+                $redirects[$id]['ziel'] = $targetNode;
+            }
+            if ($status !== null) {
+                if (!in_array($status, self::REDIRECT_STATUSES, true)) {
+                    throw new InvalidArgumentException('Ungueltiger Weiterleitungs-Status.');
+                }
+                $redirects[$id]['status'] = $status;
+            }
+            $this->writeRedirects($redirects);
         });
     }
 
@@ -485,6 +583,73 @@ final class ShopCategoryStore
         return $this->readArticle($articleId)['onRequest'] === true;
     }
 
+    /**
+     * Last ERP-derived state taken into account for the article, not its actual shop categories.
+     *
+     * @return array{main:list<int>,filter:list<int>} Local category IDs and ERP category IDs
+     */
+    public function couplingState(int $articleId, bool $forUpdate = false): array
+    {
+        if ($forUpdate) {
+            if (!$this->database->inTransaction()) {
+                throw new RuntimeException('Eine Transaktion ist fuer den Sperrzugriff erforderlich.');
+            }
+            $this->lockConfig($this->treeKey, self::EMPTY_TREE);
+        }
+        // The tree lock serializes all writers of the row, so an absent one is not materialized here.
+        return $this->readConfig($this->articlePrefix . $articleId, '{}', $forUpdate)['coupling'] ?? self::COUPLING_DEFAULTS;
+    }
+
+    public function setCouplingState(int $articleId, array $main, array $filter): void
+    {
+        $this->changeArticleField($articleId, 'coupling',
+            ['main' => self::idList($main), 'filter' => self::idList($filter)], self::COUPLING_DEFAULTS);
+    }
+
+    /** @return array<int,array{main:list<int>,filter:list<int>}> Only articles with a stored state. */
+    public function couplingStates(): array
+    {
+        return array_filter(array_map(
+            static fn (array $article): ?array => $article['coupling'] ?? null,
+            $this->articleEntries()
+        ));
+    }
+
+    /** @return list<int> ERP category IDs exported as filter values */
+    public function filtersOf(int $articleId): array
+    {
+        return $this->readArticle($articleId)['filters'] ?? [];
+    }
+
+    public function setFilters(int $articleId, array $erpIds): void
+    {
+        $this->changeArticleField($articleId, 'filters', self::idList($erpIds), []);
+    }
+
+    /** @return list<int> */
+    public function articlesWithFilter(int $erpId): array
+    {
+        return array_keys(array_filter(
+            $this->articleEntries(),
+            static fn (array $article): bool => in_array($erpId, $article['filters'] ?? [], true)
+        ));
+    }
+
+    private static function idList(array $values): array
+    {
+        $ids = [];
+        foreach ($values as $value) {
+            $id = is_int($value) || is_string($value)
+                ? filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) : false;
+            if ($id === false) {
+                throw new InvalidArgumentException('Ungueltige Kategorie-ID.');
+            }
+            $ids[$id] = $id;
+        }
+        sort($ids, SORT_NUMERIC);
+        return $ids;
+    }
+
     private function requireNode(array $nodes, int $id): void
     {
         if (!isset($nodes[$id])) {
@@ -515,24 +680,34 @@ final class ShopCategoryStore
 
     private function assignedArticlesMatching(array $categoryIds, bool $forUpdate = false): array
     {
+        $ids = [];
+        foreach ($this->articleEntries($forUpdate) as $id => $article) {
+            $categories = $article['categories'] ?? [];
+            if ($categoryIds === [] ? $categories !== [] : array_intersect($categoryIds, $categories) !== []) {
+                $ids[] = $id;
+            }
+        }
+        return $ids;
+    }
+
+    /** @return array<int,array> Stored article entries of this shop, ordered by article ID. */
+    private function articleEntries(bool $forUpdate = false): array
+    {
         $rows = $this->database->fetchAll(
             "SELECT name, wert FROM konfiguration WHERE name LIKE :prefix ESCAPE '!'"
             . ($forUpdate ? ' FOR UPDATE' : ''),
             ['prefix' => str_replace('_', '!_', $this->articlePrefix) . '%']
         );
-        $ids = [];
+        $entries = [];
         foreach ($rows as $row) {
             $suffix = substr($row['name'], strlen($this->articlePrefix));
             if (!preg_match('/^[1-9][0-9]*$/D', $suffix)) {
                 continue;
             }
-            $categories = json_decode($row['wert'], true, 512, JSON_THROW_ON_ERROR)['categories'] ?? [];
-            if ($categoryIds === [] ? $categories !== [] : array_intersect($categoryIds, $categories) !== []) {
-                $ids[] = (int) $suffix;
-            }
+            $entries[(int) $suffix] = json_decode($row['wert'], true, 512, JSON_THROW_ON_ERROR);
         }
-        sort($ids, SORT_NUMERIC);
-        return $ids;
+        ksort($entries, SORT_NUMERIC);
+        return $entries;
     }
 
     private function readArticle(int $articleId): array
@@ -551,6 +726,17 @@ final class ShopCategoryStore
         $article = $this->lockArticle($articleId);
         $article[$field] = $value;
         $this->writeConfig($this->articlePrefix . $articleId, $article);
+    }
+
+    /** Leaves the stored entry untouched, or absent, if the value does not change. */
+    private function changeArticleField(int $articleId, string $field, array $value, array $default): void
+    {
+        $this->mutate(function () use ($articleId, $field, $value, $default): void {
+            $article = $this->readConfig($this->articlePrefix . $articleId, '{}', true);
+            if (($article[$field] ?? $default) !== $value) {
+                $this->writeArticleField($articleId, $field, $value);
+            }
+        });
     }
 
     private function mutateTree(callable $write): mixed

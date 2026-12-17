@@ -6,6 +6,27 @@ use Xentral\Components\WooCommerce\ShopCategoryStore;
 
 require __DIR__ . '/fixtures/category-store.php';
 
+/** @return array{ShopCategoryStore,int,int} Store with "Ersatzteile" (123) > "Duesen" (124), both bound to WooCommerce. */
+function storeWithSyncedChild(CategoryStoreDatabase $db): array
+{
+    $store = new ShopCategoryStore($db, 5);
+    $parent = $store->create('Ersatzteile');
+    $child = $store->create('Duesen', $parent);
+    $store->setWcId($parent, 123, 'ersatzteile');
+    $store->setWcId($child, 124, 'duesen');
+    return [$store, $parent, $child];
+}
+
+function rejectsInvalid(callable $call): void
+{
+    try {
+        $call();
+    } catch (InvalidArgumentException $error) {
+        return;
+    }
+    throw new LogicException('Invalid argument accepted.');
+}
+
 runTests([
     'create_rename_keeps_slug' => static function () {
         $db = new CategoryStoreDatabase();
@@ -155,5 +176,202 @@ runTests([
         }
         same(false, $db->inTransaction());
         same(501, $store->create('After rejection'));
+    },
+    'coupling_fields_survive_store_writes' => static function () {
+        $db = new CategoryStoreDatabase();
+        $store = new ShopCategoryStore($db, 5);
+        same(['main' => [], 'filter' => []], $store->couplingState(12));
+        same([], $store->filtersOf(12));
+        $store->setCouplingState(12, [3, '1', 3], ['15']);
+        $store->setFilters(12, [15]);
+        $store->setFilters(13, [22, 15, 22]);
+        // The initial import requires an empty tree, so it runs before any local category exists.
+        $store->importCategories([
+            71 => ['name' => 'Root', 'parent' => 0, 'sort' => 0, 'slug' => 'root'],
+        ], [12 => [71]]);
+        $root = $store->tree()[0]['id'];
+        $expectFields = static function () use ($store): void {
+            same(['main' => [1, 3], 'filter' => [15]], $store->couplingState(12));
+            same([15], $store->filtersOf(12));
+        };
+        $expectFields();
+        same([$root], $store->categoriesOf(12));
+        $second = $store->create('Second');
+        $store->assign(12, [$second, $root]);
+        $store->setOnRequest(12, true);
+        $expectFields();
+        $store->setCouplingState(12, [1, 3], [15]);
+        $store->setFilters(12, [15]);
+        same([$second, $root], $store->categoriesOf(12));
+        same(true, $store->isOnRequest(12));
+        same([12, 13], $store->articlesWithFilter(15));
+        same([13], $store->articlesWithFilter(22));
+        same([], $store->articlesWithFilter(1));
+        $store->setCouplingState(12, [], []);
+        $store->setFilters(12, []);
+        same(['main' => [], 'filter' => []], $store->couplingState(12));
+        same([], $store->filtersOf(12));
+        $before = $db->config;
+        foreach (['x', 1.5, 0, -1, null] as $invalid) {
+            rejectsInvalid(static fn () => $store->setFilters(12, [$invalid]));
+            rejectsInvalid(static fn () => $store->setCouplingState(12, [$invalid], []));
+        }
+        same($before, $db->config);
+    },
+    'locked_coupling_read_requires_transaction' => static function () {
+        $db = new CategoryStoreDatabase();
+        $store = new ShopCategoryStore($db, 5);
+        $store->create('Root');
+        $before = $db->config;
+        try {
+            $store->couplingState(12, true);
+            throw new LogicException('Lock without transaction accepted.');
+        } catch (RuntimeException $error) {
+            same('Eine Transaktion ist fuer den Sperrzugriff erforderlich.', $error->getMessage());
+        }
+        $db->beginTransaction();
+        same(['main' => [], 'filter' => []], $store->couplingState(12, true));
+        same($before, $db->config);
+        $store->setCouplingState(12, [1], [15]);
+        $store->setFilters(12, [15]);
+        check($db->inTransaction(), 'The outer transaction must stay open.');
+        same(['main' => [1], 'filter' => [15]], $store->couplingState(12, true));
+        $db->rollBack();
+        same($before, $db->config);
+    },
+    'empty_state_writes_no_row' => static function () {
+        $db = new CategoryStoreDatabase();
+        $store = new ShopCategoryStore($db, 5);
+        $store->assign(12, [$store->create('Root')]);
+        $before = $db->config;
+        foreach ([99, 12] as $articleId) {
+            $store->setCouplingState($articleId, [], []);
+            $store->setFilters($articleId, []);
+        }
+        same($before, $db->config);
+    },
+    'states_are_per_shop' => static function () {
+        $db = new CategoryStoreDatabase();
+        $store = new ShopCategoryStore($db, 5);
+        $other = new ShopCategoryStore($db, 50);
+        $store->setCouplingState(20, [2], []);
+        $store->setCouplingState(12, [1], [15]);
+        $store->setOnRequest(14, true);
+        $other->setCouplingState(13, [7], [15]);
+        $other->setFilters(13, [15]);
+        same([12 => ['main' => [1], 'filter' => [15]], 20 => ['main' => [2], 'filter' => []]], $store->couplingStates());
+        same([13 => ['main' => [7], 'filter' => [15]]], $other->couplingStates());
+        same([], $store->articlesWithFilter(15));
+        same([13], $other->articlesWithFilter(15));
+    },
+    'delete_records_redirect' => static function () {
+        $db = new CategoryStoreDatabase();
+        [$store, $parent, $child] = storeWithSyncedChild($db);
+        same([], $store->redirects());
+        $store->delete($child);
+        same([[
+            'id' => 124, 'name' => 'Duesen', 'slug' => 'duesen', 'datum' => date('Y-m-d'),
+            'zielKategorie' => $parent, 'zielSlug' => 'ersatzteile', 'status' => 'offen',
+            'noch_aktiv' => true, 'hinfaellig' => false,
+        ]], $store->redirects());
+        same([], (new ShopCategoryStore($db, 50))->redirects());
+    },
+    'acknowledged_deletion_is_inactive' => static function () {
+        [$store, , $child] = storeWithSyncedChild(new CategoryStoreDatabase());
+        $store->delete($child);
+        $store->acknowledgeDeletion(124);
+        same([124], array_column($store->redirects(), 'id'));
+        same(false, $store->redirects()[0]['noch_aktiv']);
+    },
+    'unsynced_category_needs_no_redirect' => static function () {
+        $store = new ShopCategoryStore(new CategoryStoreDatabase(), 5);
+        $store->delete($store->create('Local only'));
+        same([], $store->redirects());
+    },
+    'deleted_target_is_replaced' => static function () {
+        [$store, $parent, $child] = storeWithSyncedChild(new CategoryStoreDatabase());
+        $store->delete($child);
+        // A category that never reached WooCommerce can be a target as well.
+        $local = $store->create('Local only', $parent);
+        $store->updateRedirect(124, $local, null);
+        $store->delete($local);
+        same([$parent], array_column($store->redirects(), 'zielKategorie'));
+        $store->delete($parent);
+        same([124, 123], array_column($store->redirects(), 'id'));
+        same([0, 0], array_column($store->redirects(), 'zielKategorie'));
+        same(['', ''], array_column($store->redirects(), 'zielSlug'));
+    },
+    'reused_slug_is_obsolete' => static function () {
+        [$store, , $child] = storeWithSyncedChild(new CategoryStoreDatabase());
+        $store->delete($child);
+        $store->acknowledgeDeletion(124);
+        same(false, $store->redirects()[0]['hinfaellig']);
+        $store->create('Duesen');
+        same(true, $store->redirects()[0]['hinfaellig']);
+    },
+    'redirect_update_is_validated' => static function () {
+        $db = new CategoryStoreDatabase();
+        [$store, $parent, $child] = storeWithSyncedChild($db);
+        $store->delete($child);
+        $store->updateRedirect(124, null, 'erledigt');
+        same(['erledigt', $parent], [$store->redirects()[0]['status'], $store->redirects()[0]['zielKategorie']]);
+        $store->updateRedirect(124, 0, null);
+        same(['erledigt', 0], [$store->redirects()[0]['status'], $store->redirects()[0]['zielKategorie']]);
+        $before = $db->config;
+        rejectsInvalid(static fn () => $store->updateRedirect(124, $parent, 'foo'));
+        rejectsInvalid(static fn () => $store->updateRedirect(999, null, 'offen'));
+        rejectsInvalid(static fn () => $store->updateRedirect(124, 99, 'offen'));
+        same($before, $db->config);
+    },
+    'full_list_keeps_open_redirects' => static function () {
+        $db = new CategoryStoreDatabase();
+        [$store, , $child] = storeWithSyncedChild($db);
+        $key = 'woocommerce_category_redirects_5';
+        $store->delete($child);
+        $template = json_decode($db->config[$key], true)[124];
+        // Fill the row up to the limit; every filler entry is larger than the one added below.
+        $fill = static function (array $status) use ($template): array {
+            $entries = [];
+            for ($id = 1001; ; $id++) {
+                $entry = ['name' => str_repeat('a', 200), 'slug' => 'alt-' . $id, 'status' => $status[$id] ?? 'offen'] + $template;
+                if (strlen(json_encode($entries + [$id => $entry])) >= 65000) {
+                    return $entries;
+                }
+                $entries[$id] = $entry;
+            }
+        };
+        $entries = $fill([1002 => 'erledigt', 1003 => 'verworfen']);
+        $db->config[$key] = json_encode($entries);
+        $next = $store->create('Naechste');
+        $store->setWcId($next, 125, 'naechste');
+        while (strlen($db->config[$key]) < 64999) {
+            $entries[1001]['name'] .= 'a';
+            $db->config[$key] = json_encode($entries);
+        }
+        $store->delete($next);
+        check(strlen($db->config[$key]) < 65000);
+        unset($entries[1002]);
+        same([...array_keys($entries), 125], array_column($store->redirects(), 'id'));
+
+        $entries = $fill([]);
+        while (strlen(json_encode($entries)) < 64999) {
+            $entries[1001]['name'] .= 'a';
+        }
+        $db->config[$key] = json_encode($entries);
+        $last = $store->create('Letzte');
+        $store->setWcId($last, 126, 'letzte');
+        $before = $db->config;
+        try {
+            $store->delete($last);
+            throw new LogicException('Open redirect dropped.');
+        } catch (LengthException $error) {
+            same($before, $db->config);
+        }
+        check(in_array($last, array_column($store->tree(), 'id'), true));
+        // Closing an entry of a full list has to stay possible, even though the longer status needs space.
+        $store->updateRedirect(1002, null, 'erledigt');
+        $store->delete($last);
+        same(126, array_column($store->redirects(), 'id', 'slug')['letzte']);
+        check(!in_array(1002, array_column($store->redirects(), 'id'), true));
     },
 ]);
