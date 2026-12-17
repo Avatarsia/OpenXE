@@ -17,7 +17,7 @@ use Xentral\Modules\Api\Resource\Result\ItemResult;
  * (`artikel_onlineshops`, Reiter "Onlineshop").
  *
  * Writes return `shop_sync`, the effect on the product in the shop:
- * hide_queued, still_visible, transfer_queued or unchanged.
+ * hide_queued, hide_waiting, hide_manual, still_visible, transfer_queued, transfer_waiting or unchanged.
  */
 class ArticleOnlineShopResource extends AbstractResource
 {
@@ -63,7 +63,7 @@ class ArticleOnlineShopResource extends AbstractResource
         $this->validateData($inputVars);
 
         return $this->change((int)$inputVars['artikel'], [(int)$inputVars['shop']],
-            fn () => parent::insert($inputVars, $inputMapping));
+            fn () => parent::insert($inputVars, $inputMapping), $this->isRemoval($inputVars));
     }
 
     public function edit($id, $inputVars, $inputMapping = null)
@@ -78,7 +78,7 @@ class ArticleOnlineShopResource extends AbstractResource
             function () use ($id, $row, $inputVars, $inputMapping) {
                 $this->expectUnchangedRow($id, $row);
                 return parent::edit($id, $inputVars, $inputMapping);
-            });
+            }, $this->isRemoval($inputVars));
     }
 
     public function delete($id)
@@ -89,23 +89,30 @@ class ArticleOnlineShopResource extends AbstractResource
             $this->expectUnchangedRow($id, $row);
             $this->db->perform($this->deleteQuery()->getStatement(), ['id' => $id]);
             return new ItemResult(['id' => $id]);
-        });
+        }, true);
+    }
+
+    /** Writes of other fields must not touch the visibility of the product. */
+    private function isRemoval(array $inputVars): bool
+    {
+        return isset($inputVars['aktiv']) && (int)$inputVars['aktiv'] === 0;
     }
 
     /**
      * @param int      $articleId
      * @param int[]    $shopIds The first shop is the one reported in `shop_sync`.
      * @param callable $write   Writes the assignment and returns an ItemResult.
+     * @param bool     $remove  Hide the product in the first shop even if it was not assigned before.
      *
      * @return ItemResult
      */
-    private function change(int $articleId, array $shopIds, callable $write): ItemResult
+    private function change(int $articleId, array $shopIds, callable $write, bool $remove): ItemResult
     {
         // No plain read before the locks: it would fix the snapshot of the transaction too early.
         $this->rejectVariant($articleId);
         $this->db->beginTransaction();
         try {
-            $change = (new ShopAssignmentChange($this->db))->run($articleId, $shopIds, $write);
+            $change = (new ShopAssignmentChange($this->db))->run($articleId, $shopIds, $write, $remove ? [$shopIds[0]] : []);
             foreach ($change['shops'] as $shopId => $outcome) {
                 $this->updateTransfer($articleId, $shopId, $outcome);
             }
@@ -119,9 +126,11 @@ class ArticleOnlineShopResource extends AbstractResource
             throw $error;
         }
         $sync = $change['shops'][$shopIds[0]];
-        $result = new ItemResult($change['result']->getData() + [
-            'shop_sync' => $sync === ShopAssignmentChange::ASSIGNED ? 'transfer_queued' : $sync,
-        ]);
+        if ($sync === ShopAssignmentChange::ASSIGNED) {
+            $exports = $this->db->fetchValue('SELECT artikelexport FROM shopexport WHERE id = :shop', ['shop' => $shopIds[0]]);
+            $sync = (int)$exports === 1 ? 'transfer_queued' : 'transfer_waiting';
+        }
+        $result = new ItemResult($change['result']->getData() + ['shop_sync' => $sync]);
         $result->setSuccess(true);
 
         return $result;

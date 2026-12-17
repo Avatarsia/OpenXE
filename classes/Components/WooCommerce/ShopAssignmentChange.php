@@ -9,6 +9,10 @@ use Throwable;
 final class ShopAssignmentChange
 {
     public const HIDE_QUEUED = 'hide_queued';
+    /** Queued, but the automatic sync of the shop is switched off. */
+    public const HIDE_WAITING = 'hide_waiting';
+    /** Queued, but an earlier attempt requires manual work in the shop. */
+    public const HIDE_MANUAL = 'hide_manual';
     public const STILL_VISIBLE = 'still_visible';
     public const ASSIGNED = 'assigned';
     public const UNCHANGED = 'unchanged';
@@ -27,14 +31,21 @@ final class ShopAssignmentChange
         return !empty($settings['felder']['visibilitySync']);
     }
 
+    /** Whether cronjobs/shopimport.php processes the shop, which also hides the queued products. */
+    public static function syncsAutomatically(array $shop): bool
+    {
+        return !empty($shop['aktiv']) && !empty($shop['cronjobaktiv']) && empty($shop['demomodus']);
+    }
+
     /**
      * Joins an open transaction, otherwise uses its own.
      *
      * @param list<int> $shopIds All shops whose assignment $mutate may change.
      * @param callable $mutate Receives the database and writes the assignment.
+     * @param list<int> $removedShopIds Shops to hide the product in even if it was not assigned before.
      * @return array{result: mixed, shops: array<int, string>}
      */
-    public function run(int $articleId, array $shopIds, callable $mutate): array
+    public function run(int $articleId, array $shopIds, callable $mutate, array $removedShopIds = []): array
     {
         $shopIds = array_values(array_unique(array_map('intval', $shopIds)));
         sort($shopIds, SORT_NUMERIC);
@@ -56,7 +67,9 @@ final class ShopAssignmentChange
             }
             $shops = [];
             foreach ($shopIds as $shopId) {
-                $shops[$shopId] = $this->applyVisibility($articleId, $shopId, $before[$shopId], $after[$shopId]);
+                $changed = $before[$shopId] !== $after[$shopId]
+                    || (!$after[$shopId] && in_array($shopId, $removedShopIds, true));
+                $shops[$shopId] = $changed ? $this->applyVisibility($articleId, $shopId, $after[$shopId]) : self::UNCHANGED;
             }
             if ($ownTransaction) {
                 $this->database->commit();
@@ -87,13 +100,10 @@ final class ShopAssignmentChange
         );
     }
 
-    private function applyVisibility(int $articleId, int $shopId, bool $before, bool $after): string
+    private function applyVisibility(int $articleId, int $shopId, bool $assigned): string
     {
-        if ($before === $after) {
-            return self::UNCHANGED;
-        }
         $queue = new VisibilityQueue($this->database, $shopId);
-        if ($after) {
+        if ($assigned) {
             (new ShopCategoryStore($this->database, $shopId))->invalidateArticleExport($articleId);
             if (isset($queue->pending()[$articleId])) {
                 $queue->cancel($articleId);
@@ -101,7 +111,7 @@ final class ShopAssignmentChange
             return self::ASSIGNED;
         }
         $shop = $this->database->fetchRow(
-            'SELECT modulename, geloescht, einstellungen_json FROM shopexport WHERE id = :shop',
+            'SELECT modulename, geloescht, aktiv, cronjobaktiv, demomodus, einstellungen_json FROM shopexport WHERE id = :shop',
             ['shop' => $shopId]
         );
         if (!$shop || !self::hidesUnassigned($shop)) {
@@ -111,7 +121,10 @@ final class ShopAssignmentChange
             'SELECT ' . ArticleDataRepository::SHOP_SKU_SQL . ' FROM artikel AS a WHERE a.id = :article',
             ['article' => $articleId, 'shop' => $shopId]
         );
-        $queue->enqueue($articleId, (string) $sku);
-        return self::HIDE_QUEUED;
+        $entry = $queue->enqueue($articleId, (string) $sku);
+        if (!empty($entry['manualAction'])) {
+            return self::HIDE_MANUAL;
+        }
+        return self::syncsAutomatically($shop) ? self::HIDE_QUEUED : self::HIDE_WAITING;
     }
 }

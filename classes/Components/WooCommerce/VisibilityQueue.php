@@ -32,15 +32,18 @@ final class VisibilityQueue
             : Closure::fromCallable($monotonicClock);
     }
 
-    public function enqueue(int $articleId, string $sku): void
+    /** @return array The queue entry; an existing one for the same SKU is kept with its retry state. */
+    public function enqueue(int $articleId, string $sku): array
     {
         $sku = trim($sku);
         if ($articleId < 1 || $sku === '') {
             throw new InvalidArgumentException('WooCommerce-Ausblendung erfordert eine Artikel-ID und SKU.');
         }
-        $this->transactional(function () use ($articleId, $sku): void {
+        $queued = [];
+        $this->transactional(function () use ($articleId, $sku, &$queued): void {
             $entries = $this->lockedEntries();
             if (($entries[$articleId]['sku'] ?? null) === $sku) {
+                $queued = $entries[$articleId];
                 return;
             }
             $now = time();
@@ -51,7 +54,9 @@ final class VisibilityQueue
                 throw new LengthException('WooCommerce-Sichtbarkeitsqueue ist voll (maximal 2000 Eintraege und 65000 Bytes).');
             }
             $this->save($entries);
+            $queued = $entries[$articleId];
         });
+        return $queued;
     }
 
     public function cancel(int $articleId): void

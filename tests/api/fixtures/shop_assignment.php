@@ -68,11 +68,11 @@ function resetShopAssignments(Database $db): void
     $db->exec("SET SESSION sql_mode = ''");
     $db->exec("INSERT INTO artikel (id, nummer, name_de, variante, variante_von) VALUES
         (10, 'A-10', 'Hauptartikel', 0, 0), (11, 'A-11', 'Variante', 1, 10), (12, '', 'Ohne Nummer', 0, 0)");
-    $db->exec("INSERT INTO shopexport (id, bezeichnung, aktiv, geloescht, modulename, einstellungen_json, passwort) VALUES
-        (2, 'Woocommerce', 1, 0, 'shopimporter_woocommerce', '{\"felder\":{\"visibilitySync\":\"1\",\"secret\":\"geheim\"}}', 'geheim'),
-        (3, 'B2B', 1, 0, 'shopimporter_woocommerce', '{\"felder\":{\"visibilitySync\":\"\"}}', 'geheim'),
-        (4, 'Shopware', 0, 0, 'shopimporter_shopware6', '{\"felder\":{\"visibilitySync\":\"1\"}}', 'geheim'),
-        (5, 'Alt', 1, 1, 'shopimporter_woocommerce', '{\"felder\":{\"visibilitySync\":\"1\"}}', 'geheim')");
+    $db->exec("INSERT INTO shopexport (id, bezeichnung, aktiv, geloescht, cronjobaktiv, modulename, einstellungen_json, passwort) VALUES
+        (2, 'Woocommerce', 1, 0, 1, 'shopimporter_woocommerce', '{\"felder\":{\"visibilitySync\":\"1\",\"secret\":\"geheim\"}}', 'geheim'),
+        (3, 'B2B', 1, 0, 1, 'shopimporter_woocommerce', '{\"felder\":{\"visibilitySync\":\"\"}}', 'geheim'),
+        (4, 'Shopware', 0, 0, 0, 'shopimporter_shopware6', '{\"felder\":{\"visibilitySync\":\"1\"}}', 'geheim'),
+        (5, 'Alt', 1, 1, 1, 'shopimporter_woocommerce', '{\"felder\":{\"visibilitySync\":\"1\"}}', 'geheim')");
     $db->exec("INSERT INTO artikel_onlineshops (id, artikel, shop, aktiv, pseudolager, lieferzeitmanuell, last_article_hash) VALUES
         (100, 10, 2, 1, '', '', 'hash'), (101, 10, 3, 1, '', '', 'hash'), (102, 12, 2, 1, '', '', 'hash')");
     $db->exec("SET SESSION sql_mode = 'STRICT_ALL_TABLES'");
