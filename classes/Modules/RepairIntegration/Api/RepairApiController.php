@@ -28,6 +28,9 @@ final class RepairApiController
     private const ATTACHMENT_TIMEOUT = 10; // @php83: add type int
     private const ATTACHMENT_MAX_BYTES = 26214400; // 25 MB @php83: add type int
     private const ATTACHMENT_MAX_COUNT = 20; // @php83: add type int
+
+    /** Dekodierte Obergrenze fuer sync/document (als Base64 unter 1 MiB Body). */
+    private const DOCUMENT_MAX_BYTES = 716800; // @php83: add type int
     private const ATTACHMENT_CREATOR = 'WP-API'; // @php83: add type string
     /**
      * Legacy-Praefix in `datei`.`nummer`, ueber das Re-Pushes ihre Importe
@@ -116,12 +119,12 @@ final class RepairApiController
             $this->processPushDetails($data);
             $this->respond(200, ['success' => true]);
         } catch (AuthenticationException $e) {
-            $this->logInbound(null, $rawBody ?? '', false, $e->getMessage());
+            $this->logInbound(null, self::bodyFingerprint($rawBody ?? ''), false, $e->getMessage());
             $this->respond(401, ['success' => false, 'error' => $e->getMessage()]);
         } catch (ValidationException $e) {
             $this->respond(400, ['success' => false, 'error' => $e->getMessage()]);
         } catch (ForbiddenException $e) {
-            $this->respond(403, ['success' => false, 'error' => $e->getMessage()]);
+            $this->respond($e->getCode() ?: 403, ['success' => false, 'error' => $e->getMessage()]);
         } catch (\Throwable $e) {
             error_log(
                 'RepairIntegration push failed: ' . get_class($e) . ': ' . $e->getMessage()
@@ -152,12 +155,12 @@ final class RepairApiController
             $this->logInbound(null, $rawBody, true, '', 'ping');
             $this->respond(200, ['success' => true, 'pong' => true]);
         } catch (AuthenticationException $e) {
-            $this->logInbound(null, $rawBody ?? '', false, $e->getMessage(), 'ping');
+            $this->logInbound(null, self::bodyFingerprint($rawBody ?? ''), false, $e->getMessage(), 'ping');
             $this->respond(401, ['success' => false, 'error' => $e->getMessage()]);
         } catch (ValidationException $e) {
             $this->respond(400, ['success' => false, 'error' => $e->getMessage()]);
         } catch (ForbiddenException $e) {
-            $this->respond(403, ['success' => false, 'error' => $e->getMessage()]);
+            $this->respond($e->getCode() ?: 403, ['success' => false, 'error' => $e->getMessage()]);
         } catch (\Throwable $e) {
             error_log(
                 'RepairIntegration ping failed: ' . get_class($e) . ': ' . $e->getMessage()
@@ -249,7 +252,7 @@ final class RepairApiController
         );
 
         if ($count >= self::MAX_REQUESTS_PER_MINUTE) {
-            throw new ForbiddenException('RATE_LIMIT_EXCEEDED');
+            throw new ForbiddenException('RATE_LIMIT_EXCEEDED', 429);
         }
 
         $this->db->perform(
@@ -342,18 +345,21 @@ final class RepairApiController
                     throw new ForbiddenException('INITIAL_REQUEST_KEY_CONFLICT');
                 }
                 // A retried create-only request must never overwrite a later repair snapshot.
+                // Adresse und Anhaenge liegen hinter dem Commit und fehlen, wenn der
+                // erste Versuch dort abbrach: nur diese beiden Schritte nachholen.
+                if (empty($binding['anonymized_at'])) {
+                    $this->linkAdresseAndAttachments((int)$ticket['id'], $ticketSchluessel, $data, $createdAt);
+                }
                 return;
             }
             if ($exchangeInitial) {
                 $this->db->beginTransaction();
                 $initialTransaction = true;
             }
-            $isNewTicket = false;
             if (!$ticket) {
                 // No ticket found — create one from the WP payload.
                 // Der WP-Status wird nur hier ausgewertet: nach der Anlage besitzt
                 // OpenXE den Workflow, bestehende Tickets werden nie ueberschrieben.
-                $isNewTicket = true;
                 $wpStatus = self::normalizeWpStatus($data['status'] ?? null);
                 $mappedStatus = $this->resolveOpenXeStatus($wpStatus, (string)$data['service_type']);
                 $ticket = $this->createTicketFromPayload($data, $mappedStatus ?? self::DEFAULT_STATUS, $createdAt);
@@ -414,15 +420,120 @@ final class RepairApiController
             $this->db->fetchValue('SELECT RELEASE_LOCK(:name)', ['name' => $lockName]);
         }
 
-        // Adresse: bei Neuanlage immer, bei Bestandstickets nur solange dort
-        // noch keine Adresse haengt (manuelle Zuordnung hat Vorrang).
-        if ($isNewTicket || (int)($ticket['adresse'] ?? 0) === 0) {
-            $this->linkCustomerAdresse((int)$ticket['id'], $data);
-        }
-
-        $this->importAttachments($data, (string)$ticket['schluessel'], $createdAt);
+        $this->linkAdresseAndAttachments((int)$ticket['id'], (string)$ticket['schluessel'], $data, $createdAt);
 
         $this->logInbound($ticketSchluessel, (string)json_encode($data), true);
+    }
+
+    /**
+     * Schritte nach dem Anlage-Commit. Wiederholbar: die Adresse wird nur
+     * verknuepft, solange keine am Ticket haengt (manuelle Zuordnung hat
+     * Vorrang), Anhaenge erkennt importAttachments am Marker.
+     */
+    private function linkAdresseAndAttachments(int $ticketId, string $ticketSchluessel, array $data, ?string $createdAt): void
+    {
+        $this->withFileLock($ticketSchluessel, function () use ($ticketId, $ticketSchluessel, $data, $createdAt): void {
+            $adresse = (int)$this->db->fetchValue('SELECT `adresse` FROM `ticket` WHERE `id` = :id', ['id' => $ticketId]);
+            if ($adresse === 0) {
+                $this->linkCustomerAdresse($ticketId, $data);
+            }
+            $this->importAttachments($data, $ticketSchluessel, $createdAt);
+        });
+    }
+
+    /** Serialisiert die Pruefung "schon vorhanden?" und das Speichern je Ticket. */
+    private function withFileLock(string $ticketSchluessel, callable $work): mixed
+    {
+        $lockName = 'repair_files_' . $ticketSchluessel;
+        if ((int)$this->db->fetchValue('SELECT GET_LOCK(:name, 10)', ['name' => $lockName]) !== 1) {
+            throw new \RuntimeException('Datei-Lock nicht erhalten: ' . $lockName);
+        }
+        try {
+            return $work();
+        } finally {
+            $this->db->fetchValue('SELECT RELEASE_LOCK(:name)', ['name' => $lockName]);
+        }
+    }
+
+    /**
+     * Speichert einen von WP uebertragenen Beleg (sync/document) am Ticket.
+     *
+     * @param array<string, mixed> $data
+     * @return array{success: bool, stored: bool, reason?: string}
+     */
+    public function importDocument(int $ticketId, array $data): array
+    {
+        foreach (['file_name', 'mime_type', 'sha256', 'content_base64'] as $field) {
+            if (!is_string($data[$field] ?? null)) {
+                throw new \InvalidArgumentException('INVALID_DOCUMENT');
+            }
+        }
+        $extension = ['text/html' => 'html', 'application/pdf' => 'pdf'][$data['mime_type']] ?? null;
+        if ($extension === null) {
+            throw new \InvalidArgumentException('INVALID_DOCUMENT_TYPE');
+        }
+        $fileName = $data['file_name'];
+        if (strlen($fileName) > 200 || preg_match('/^Beleg-[A-Za-z0-9-]+\.' . $extension . '$/D', $fileName) !== 1) {
+            throw new \InvalidArgumentException('INVALID_DOCUMENT_NAME');
+        }
+        $content = base64_decode($data['content_base64'], true);
+        if ($content === false || $content === '') {
+            throw new \InvalidArgumentException('INVALID_DOCUMENT_CONTENT');
+        }
+        if (strlen($content) > self::DOCUMENT_MAX_BYTES) {
+            throw new \InvalidArgumentException('DOCUMENT_TOO_LARGE');
+        }
+        $hash = hash('sha256', $content);
+        if (!hash_equals($hash, strtolower($data['sha256']))) {
+            throw new \InvalidArgumentException('DOCUMENT_HASH_MISMATCH');
+        }
+        if ($extension === 'pdf' && !str_starts_with($content, '%PDF-')) {
+            throw new \InvalidArgumentException('INVALID_DOCUMENT_CONTENT');
+        }
+
+        $details = $this->detailsGateway->getByTicketId($ticketId);
+        if ($details === null) {
+            throw new \RuntimeException('TICKET_NOT_FOUND');
+        }
+        if (!empty($details['anonymized_at'])) {
+            return ['success' => true, 'stored' => false, 'reason' => 'anonymized'];
+        }
+        $ticketSchluessel = (string)$details['ticket_schluessel'];
+
+        return $this->withFileLock($ticketSchluessel, function () use ($ticketId, $ticketSchluessel, $fileName, $content, $hash): array {
+            $existing = (int)$this->db->fetchValue(
+                "SELECT COUNT(*)
+                   FROM `datei` AS `d`
+                   INNER JOIN `datei_stichwoerter` AS `ds` ON `ds`.`datei` = `d`.`id`
+                   LEFT JOIN `datei_version` AS `dv` ON `dv`.`datei` = `d`.`id`
+                  WHERE `d`.`geloescht` = 0
+                    AND (`d`.`titel` = :titel OR `dv`.`dateiname` = :dateiname)
+                    AND ((`ds`.`objekt` = 'Ticket' AND `ds`.`parameter` IN (
+                            SELECT CAST(`id` AS CHAR) FROM `ticket_nachricht` WHERE `ticket` = :key))
+                        OR (`ds`.`objekt` = 'ticket_header' AND `ds`.`parameter` = :ticket_id))",
+                ['titel' => $fileName, 'dateiname' => $fileName, 'key' => $ticketSchluessel, 'ticket_id' => (string)$ticketId]
+            );
+            if ($existing > 0) {
+                return ['success' => true, 'stored' => false, 'reason' => 'already_present'];
+            }
+            // Gleiche Nachricht wie importAttachments. Tickets ohne API-Nachricht
+            // (z.B. manuell angelegt) bekommen die Datei am Ticketkopf.
+            $nachrichtId = (int)$this->db->fetchValue(
+                "SELECT MIN(`id`) FROM `ticket_nachricht` WHERE `ticket` = :key AND `medium` = 'api'",
+                ['key' => $ticketSchluessel]
+            );
+            $this->storeTicketAttachment(
+                $content,
+                $fileName,
+                'WP-REPAIR-DOC-' . $hash,
+                'sync/document',
+                $ticketSchluessel,
+                $nachrichtId > 0 ? $nachrichtId : $ticketId,
+                null,
+                $nachrichtId > 0 ? 'Ticket' : 'ticket_header'
+            );
+            return ['success' => true, 'stored' => true];
+        });
     }
 
     /**
@@ -637,7 +748,7 @@ final class RepairApiController
             ? "{$customerName} <{$customerEmail}>"
             : ($customerName !== '' ? $customerName : $customerEmail);
 
-        $companyName = (string)($data['customer']['company'] ?? '');
+        $companyName = trim((string)($data['customer']['company'] ?? ''));
         $notiz = "Automatisch erstellt via WP API Push ({$serviceType})";
         if ($companyName !== '') {
             $notiz .= " | Firma: {$companyName}";
@@ -1239,6 +1350,7 @@ final class RepairApiController
         string $ticketSchluessel,
         int $nachrichtId,
         ?string $createdAt,
+        string $objekt = 'Ticket',
     ): void {
         $beschreibung = sprintf(
             "Automatisch importiert aus der WP-Reparaturanfrage %s.\nQuelle: %s",
@@ -1314,7 +1426,7 @@ final class RepairApiController
             $sort = 1 + (int)$this->db->fetchValue(
                 'SELECT MAX(`sort`) FROM `datei_stichwoerter`
                   WHERE `objekt` = :objekt AND `parameter` = :parameter',
-                ['objekt' => 'Ticket', 'parameter' => (string)$nachrichtId]
+                ['objekt' => $objekt, 'parameter' => (string)$nachrichtId]
             );
 
             $this->db->perform(
@@ -1324,7 +1436,7 @@ final class RepairApiController
                 [
                     'datei' => $fileId,
                     'subjekt' => 'Anhang',
-                    'objekt' => 'Ticket',
+                    'objekt' => $objekt,
                     'parameter' => (string)$nachrichtId,
                     'sort' => $sort,
                 ]
@@ -1452,8 +1564,9 @@ final class RepairApiController
 
         if (isset($data['customer']) && is_array($data['customer'])) {
             $c = $data['customer'];
-            $mapped['customer_type'] = isset($c['company']) && $c['company'] !== null ? 'business' : 'private';
-            $mapped['company_name'] = $c['company'] ?? null;
+            $company = trim((string)($c['company'] ?? ''));
+            $mapped['customer_type'] = $company !== '' ? 'business' : 'private';
+            $mapped['company_name'] = isset($c['company']) ? $company : null;
             $mapped['vat_id'] = $c['vat_id'] ?? null;
         }
 
@@ -1499,6 +1612,15 @@ final class RepairApiController
             + \Xentral\Modules\RepairIntegration\Service\RepairStatusModel::map(
                 is_array($data['service_details'] ?? null) ? $data['service_details'] : [],
                 is_string($data['status'] ?? null) ? strtolower(trim($data['status'])) : null);
+    }
+
+    /**
+     * Nicht authentifizierte Bodies sind fremder Inhalt: fuer das Protokoll
+     * bleiben nur Laenge und Hash.
+     */
+    private static function bodyFingerprint(string $rawBody): string
+    {
+        return (string)json_encode(['length' => strlen($rawBody), 'sha256' => hash('sha256', $rawBody)]);
     }
 
     private function logInbound(

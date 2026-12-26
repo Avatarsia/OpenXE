@@ -295,16 +295,19 @@ final class RepairStatusExchangeService
             if ($ticket === null || $this->statuses->getWpMapping($ticket['status']) === null) {
                 throw new \InvalidArgumentException('UNMAPPED_REQUEST');
             }
-            RepairStatusModel::apply($this->db, $ticketId, $wertgarantie, $legacyStatus);
+            $explicit = RepairStatusModel::isExplicit($wertgarantie);
+            if ($explicit) RepairStatusModel::apply($this->db, $ticketId, $wertgarantie);
             $stored = $this->stored($ticketId);
             // Recover a committed legacy Core write before comparing remote timestamps.
+            $captured = null;
             if ($stored === null || $stored['native_status'] !== $ticket['status'] || $this->hasNewHistory($stored, $this->history($ticket))) {
-                if ($this->captureLocked($ticketId, null) === null && $stored !== null && $stored['native_status'] !== $ticket['status']) {
+                $captured = $this->captureLocked($ticketId, null);
+                if ($captured === null && $stored !== null && $stored['native_status'] !== $ticket['status']) {
                     throw new \RuntimeException('STATUS_HISTORY_UNCLEAR');
                 }
                 $stored = $this->stored($ticketId);
             }
-            $current = $stored === null ? null : $this->withDecision($this->eventFromRow($stored), $ticket);
+            $current = $stored === null ? null : $this->eventFromRow($stored);
             $seen = $this->db->fetchRow('SELECT ticket_id,payload FROM repair_status_exchange_events WHERE event_id=:uuid', ['uuid' => $event['event_id']]);
             if ($seen) {
                 $original = self::validateEvent(json_decode($seen['payload'], true, 512, JSON_THROW_ON_ERROR));
@@ -313,7 +316,14 @@ final class RepairStatusExchangeService
                     throw new \InvalidArgumentException('STATUS_EVENT_CONFLICT');
                 }
             }
-            if ($seen || ($current !== null && self::compareEvents($event, $current) <= 0)) {
+            $newer = !$seen && ($current === null || self::compareEvents($event, $current) > 0);
+            // A decision derived from the status, or its absence, is only as recent as the event itself.
+            $capturedDecision = $captured !== null && RepairStatusModel::nativeDecision($ticket['status']) !== null;
+            if (!$explicit && !$capturedDecision && ($newer || $seen)) {
+                RepairStatusModel::apply($this->db, $ticketId, $wertgarantie, $newer ? $legacyStatus : null);
+            }
+            if (!$newer) {
+                $current = $current === null ? null : $this->withDecision($current, $ticket);
                 $result = ['success' => true, 'applied' => false, 'event' => $current, 'reason' => $seen ? 'duplicate' : 'not_newer'];
             } else {
                 $category = ServiceType::tryFrom($ticket['service_type'])?->statusCategory();
@@ -375,9 +385,14 @@ final class RepairStatusExchangeService
         if ($choice !== null && !in_array($choice, ['local', 'remote'], true)) {
             throw new \InvalidArgumentException('INVALID_CHOICE');
         }
-        if ($apply) RepairStatusModel::apply($this->db, $ticketId, $remote, $remote['status'] ?? null);
-        if (isset($remote['status'])) $remote['status'] = RepairStatusModel::normalize($remote['status']);
         $local = $this->getSnapshot($ticketId);
+        // A missing or status-derived remote decision must not revert a newer local one.
+        $stale = isset($local['status_event']) && $local['status_event']['changed_at_utc'] > (string)($remote['status_event']['changed_at_utc'] ?? '');
+        if ($apply && (!$stale || RepairStatusModel::isExplicit($remote))) {
+            RepairStatusModel::apply($this->db, $ticketId, $remote, $remote['status'] ?? null);
+            $local = $this->getSnapshot($ticketId);
+        }
+        if (isset($remote['status'])) $remote['status'] = RepairStatusModel::normalize($remote['status']);
         $ticket = $this->ticket($ticketId);
         $result = ['state' => 'unclear', 'event' => $local['status_event'], 'changed' => false];
         if ($ticket === null || $local['status'] === null || empty($remote['status'])) {

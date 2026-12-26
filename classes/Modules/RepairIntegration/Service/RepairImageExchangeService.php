@@ -9,6 +9,7 @@ final class RepairImageExchangeService
 {
     public const MAX_BYTES = 26214400;
     private const TYPES = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
+    private const VIDEO_TYPES = ['video/mp4' => 'mp4', 'video/quicktime' => 'mov'];
     private array $errors = [];
 
     public function __construct(private readonly Database $db, private readonly RepairConfigService $config, private readonly ?string $dmsRoot = null) {}
@@ -48,12 +49,18 @@ final class RepairImageExchangeService
                 $path = $this->readPath($file);
                 if (!is_file($path)) throw new \RuntimeException('IMAGE_FILE_MISSING');
                 $mime = (new \finfo(FILEINFO_MIME_TYPE))->file($path);
-                if (!isset(self::TYPES[$mime])) continue;
-                if (filesize($path) > self::MAX_BYTES) throw new \RuntimeException('IMAGE_TOO_LARGE');
+                $video = isset(self::VIDEO_TYPES[$mime]);
+                if (!$video && !isset(self::TYPES[$mime])) continue;
+                if (filesize($path) > self::MAX_BYTES) {
+                    if ($video) continue;
+                    throw new \RuntimeException('IMAGE_TOO_LARGE');
+                }
                 $hash = hash_file('sha256', $path);
                 $alias = $this->db->fetchRow('SELECT origin_id,uploaded_at_utc FROM repair_media_exchange
                     WHERE ticket_id=:t AND file_id=:f AND version_id=:v AND sha256=:h ORDER BY id LIMIT 1',
                     ['t'=>$ticketId,'f'=>$file['file_id'],'v'=>$file['version_id'],'h'=>$hash]);
+                // Only videos received through the exchange are listed, never local or v1 attachments.
+                if ($video && !$alias) continue;
                 $origin = $alias ? $alias['origin_id'] : 'openxe:'.$this->instanceId().':'.$file['file_id'].':'.$file['version_id'];
                 $images[] = ['origin_id'=>$origin,'sha256'=>$hash,'mime_type'=>$mime,'file_name'=>basename(str_replace('\\','/',$file['dateiname'])),
                     'uploaded_at_utc'=>$alias['uploaded_at_utc'] ?? $this->date((string)$file['datum'])];
@@ -90,7 +97,8 @@ final class RepairImageExchangeService
         if (!preg_match('/^[a-f0-9]{64}$/D',$hash) || !hash_equals($hash,hash('sha256',$content))) throw new \InvalidArgumentException('IMAGE_HASH_MISMATCH');
         if ($content === '' || strlen($content)>self::MAX_BYTES) throw new \InvalidArgumentException('IMAGE_SIZE_INVALID');
         $mime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($content);
-        if (!isset(self::TYPES[$mime]) || @getimagesizefromstring($content) === false) throw new \InvalidArgumentException('IMAGE_TYPE_INVALID');
+        $extension = self::TYPES[$mime] ?? self::VIDEO_TYPES[$mime] ?? null;
+        if ($extension === null || (isset(self::TYPES[$mime]) && @getimagesizefromstring($content) === false)) throw new \InvalidArgumentException('IMAGE_TYPE_INVALID');
         if (isset($image['mime_type']) && $image['mime_type'] !== $mime) throw new \InvalidArgumentException('IMAGE_TYPE_MISMATCH');
         $originLock='repair_media_origin:'.sha1((string)$this->db->fetchValue('SELECT DATABASE()').':'.$image['origin_id']);
         if ((int)$this->db->fetchValue('SELECT GET_LOCK(:n,10)',['n'=>$originLock]) !== 1) throw new \RuntimeException('IMAGE_ORIGIN_LOCK_TIMEOUT');
@@ -118,7 +126,7 @@ final class RepairImageExchangeService
             if ($match === null) {
                 $name = basename(str_replace('\\','/',(string)($image['file_name'] ?? 'photo')));
                 $name = substr(preg_replace('/[\x00-\x1f\x7f]/','',$name),0,180);
-                $name = ($name === '' ? 'photo' : pathinfo($name,PATHINFO_FILENAME)).'.'.self::TYPES[$mime];
+                $name = ($name === '' ? 'photo' : pathinfo($name,PATHINFO_FILENAME)).'.'.$extension;
                 $protected=(int)$this->db->fetchValue("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='datei' AND COLUMN_NAME='geschuetzt'")>0;
                 $this->db->perform("INSERT INTO datei(titel,beschreibung,nummer,geloescht,firma".($protected?',geschuetzt':'').") VALUES(:n,'Reparaturbild-Sync',:o,0,1".($protected?',0':'').")",['n'=>$name,'o'=>'REPAIR-SYNC-'.hash('sha256',$image['origin_id'])]);
                 $fileId = (int)$this->db->lastInsertId();
@@ -144,7 +152,7 @@ final class RepairImageExchangeService
                 $beforeCommit((int)$match['file_id']);
             }
             $this->db->commit();
-            return ['success'=>true,'created'=>$created,'image'=>['origin_id'=>$image['origin_id'],'sha256'=>$hash,'mime_type'=>$mime,'file_name'=>$image['file_name'] ?? 'photo.'.self::TYPES[$mime],'uploaded_at_utc'=>$date]];
+            return ['success'=>true,'created'=>$created,'image'=>['origin_id'=>$image['origin_id'],'sha256'=>$hash,'mime_type'=>$mime,'file_name'=>$image['file_name'] ?? 'photo.'.$extension,'uploaded_at_utc'=>$date]];
         } catch (\Throwable $e) {
             if ($this->db->inTransaction()) $this->db->rollBack();
             if ($written !== null && is_file($written)) unlink($written);

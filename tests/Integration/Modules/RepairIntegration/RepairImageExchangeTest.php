@@ -58,6 +58,44 @@ final class RepairImageExchangeTest extends TestCase
         self::assertSame(base64_decode(self::PNG),$this->images->export(1,$list[0]['origin_id'])['content']);
         self::assertSame('1',$this->db->fetchValue("SELECT parameter FROM datei_stichwoerter WHERE objekt='Ticket'"));
     }
+    private function video(string $brand='isom'):string
+    {
+        return "\0\0\0\x18ftyp".$brand."\0\0\2\0".$brand.'mp41'."\0\0\0\x08free";
+    }
+    public function testVideosAreStoredListedOnceAndNeverSentBack():void
+    {
+        foreach([['isom','video/mp4','clip.mp4'],['qt  ','video/quicktime','clip.MOV']] as $i=>[$brand,$mime,$name]) {
+            $bytes=$this->video($brand);
+            $input=['origin_id'=>'wp:22222222-2222-4222-8222-222222222222:'.($i+7),'sha256'=>hash('sha256',$bytes),'file_name'=>$name];
+            $first=$this->images->import(1,$input,$bytes);$again=$this->images->import(1,$input,$bytes);
+            self::assertTrue($first['created']);self::assertFalse($again['created']);
+            self::assertSame($mime,$first['image']['mime_type']);
+            self::assertSame($bytes,$this->images->export(1,$input['origin_id'])['content']);
+        }
+        self::assertSame(['clip.mp4','clip.mov'],$this->db->fetchCol('SELECT dateiname FROM datei_version ORDER BY id'));
+        $manifest=$this->images->manifest(1);
+        self::assertSame(['video/mp4','video/quicktime'],array_column($manifest,'mime_type'));
+        self::assertSame(['to_local'=>[],'to_remote'=>[]],\Xentral\Modules\RepairIntegration\Service\RepairReconcileService::imageDelta($manifest,[]));
+    }
+    public function testVideoWithoutExchangeOriginStaysOutOfTheManifest():void
+    {
+        $bytes=$this->video();
+        $this->images->import(1,['origin_id'=>'wp:22222222-2222-4222-8222-222222222222:7','sha256'=>hash('sha256',$bytes),'file_name'=>'a.mp4'],$bytes);
+        $this->db->perform('DELETE FROM repair_media_exchange');
+        self::assertSame([],$this->images->manifest(1));self::assertSame([],$this->images->getErrors());
+        $again=$this->images->import(1,['origin_id'=>'wp:22222222-2222-4222-8222-222222222222:7','sha256'=>hash('sha256',$bytes),'file_name'=>'a.mp4'],$bytes);
+        self::assertFalse($again['created']);self::assertCount(1,$this->images->manifest(1));
+    }
+    public function testVideoNameWithForeignContentIsRejectedAndMobileListStaysImageOnly():void
+    {
+        $bytes='<?php echo 1; ?>';
+        try { $this->images->import(1,['origin_id'=>'wp:22222222-2222-4222-8222-222222222222:7','sha256'=>hash('sha256',$bytes),'file_name'=>'a.mp4'],$bytes);self::fail('Foreign content accepted'); }
+        catch(\InvalidArgumentException $e) { self::assertSame('IMAGE_TYPE_INVALID',$e->getMessage()); }
+        $mobile=new \Xentral\Modules\RepairIntegration\Service\RepairMobileImageService($this->db,new RepairConfigService($this->db),$this->root);
+        try { $mobile->store(1,'a.mp4',$this->video(),null,null);self::fail('Mobile video accepted'); }
+        catch(\InvalidArgumentException $e) { self::assertSame('IMAGE_TYPE_INVALID',$e->getMessage()); }
+        self::assertSame(0,(int)$this->db->fetchValue('SELECT COUNT(*) FROM datei'));
+    }
     public function testDifferentOriginSameBytesDoesNotDuplicateWithinTicket():void
     {
         $this->images->import(1,$this->input(),base64_decode(self::PNG));

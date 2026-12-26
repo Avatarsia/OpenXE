@@ -33,6 +33,10 @@ final class RepairMobileImageService
         if (strlen($bytes) > self::MAX_BYTES) {
             throw new \InvalidArgumentException('IMAGE_SIZE_INVALID');
         }
+        // The shared import also accepts videos; the mobile image list does not.
+        if (@getimagesizefromstring($bytes) === false) {
+            throw new \InvalidArgumentException('IMAGE_TYPE_INVALID');
+        }
         $hash = hash('sha256', $bytes);
         // Older clients omit the request UUID. Identical uploads already share a DMS file.
         $key = substr(hash('sha256', $ticketId . ':' . ($uuid ?? $hash)), 0, 32);

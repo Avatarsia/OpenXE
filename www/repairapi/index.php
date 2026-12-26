@@ -68,7 +68,9 @@ if (str_starts_with($exchangePath, 'sync/')) {
     $exchange = new \Xentral\Modules\RepairIntegration\Api\RepairExchangeApiController(
         $controller, $configService,
         new \Xentral\Modules\RepairIntegration\Service\RepairStatusExchangeService($db, $configService, $statusConfigGateway),
-        new \Xentral\Modules\RepairIntegration\Service\RepairImageExchangeService($db, $configService)
+        new \Xentral\Modules\RepairIntegration\Service\RepairImageExchangeService($db, $configService),
+        new \Xentral\Modules\RepairIntegration\Service\RepairDetailsExchangeService($db),
+        new \Xentral\Modules\RepairIntegration\Service\RepairChecklistService($db)
     );
     $exchange->dispatch(substr($exchangePath, 5));
     return;
