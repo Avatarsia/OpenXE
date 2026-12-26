@@ -10,6 +10,13 @@ use Xentral\Modules\RepairIntegration\Gateway\RepairSyncQueueGateway;
 
 final class RepairTicketMergeService
 {
+    /** Tabellen des WP-/App-Abgleichs, die ueber ticket_id am Reparaturvorgang haengen. */
+    private const EXCHANGE_TABLES = [
+        'repair_status_exchange', 'repair_status_exchange_events', 'repair_media_exchange', 'repair_exchange_pending',
+        'repair_media_failures', 'repair_mobile_token', 'repair_mobile_note', 'repair_mobile_result', 'repair_mobile_image',
+        'repair_detail_events', 'repair_checklist',
+    ];
+
     public function __construct(
         private readonly Database $db,
         private readonly RepairDetailsGateway $detailsGateway,
@@ -28,11 +35,11 @@ final class RepairTicketMergeService
         }
 
         $source = $this->db->fetchRow(
-            'SELECT `id`, `schluessel` FROM `ticket` WHERE `id` = :id',
+            'SELECT `id`, `schluessel`, `privat` FROM `ticket` WHERE `id` = :id',
             ['id' => $sourceTicketId]
         );
         $target = $this->db->fetchRow(
-            'SELECT `id`, `schluessel` FROM `ticket` WHERE `id` = :id',
+            'SELECT `id`, `schluessel`, `privat` FROM `ticket` WHERE `id` = :id',
             ['id' => $targetTicketId]
         );
 
@@ -42,6 +49,18 @@ final class RepairTicketMergeService
 
         $this->db->beginTransaction();
         try {
+            // 0. Der Abgleich sperrt dieselben Zeilen: kein Event darf waehrend des Umzugs dazwischenkommen.
+            $this->db->fetchAll(
+                'SELECT `id` FROM `ticket_repair_details` WHERE `ticket_id` IN (:source_id, :target_id) FOR UPDATE',
+                ['source_id' => $sourceTicketId, 'target_id' => $targetTicketId]
+            );
+            $sourceDetails = $this->detailsGateway->getByTicketId($sourceTicketId);
+            $targetDetails = $this->detailsGateway->getByTicketId($targetTicketId);
+            $wpNumber = trim((string)($sourceDetails['wp_request_number'] ?? ''));
+            if ($wpNumber !== '') {
+                $this->assertWpRequestSurvives($wpNumber, $source, $target, $targetDetails);
+            }
+
             // 1. Move messages (ticket_nachricht.ticket = schluessel VARCHAR)
             $this->db->perform(
                 'UPDATE `ticket_nachricht` SET `ticket` = :target_key WHERE `ticket` = :source_key',
@@ -62,8 +81,9 @@ final class RepairTicketMergeService
             );
 
             // 4. Handle repair_details
-            $sourceDetails = $this->detailsGateway->getByTicketId($sourceTicketId);
-            $targetDetails = $this->detailsGateway->getByTicketId($targetTicketId);
+            if ($wpNumber !== '') {
+                $this->moveExchangeData($sourceTicketId, $targetTicketId, $targetDetails === null);
+            }
             if ($sourceDetails !== null && $targetDetails === null) {
                 $this->detailsGateway->moveToTicket(
                     $sourceTicketId, $targetTicketId, $target['schluessel']
@@ -77,8 +97,12 @@ final class RepairTicketMergeService
                 $sourceTicketId, $targetTicketId, $target['schluessel']
             );
 
-            // 6. Delete pending sync entries for source
-            $this->syncQueueGateway->deletePendingForTicket($sourceTicketId);
+            // 6. Pending sync entries follow a moved WP request, otherwise they are obsolete
+            if ($wpNumber !== '' && $targetDetails === null) {
+                $this->syncQueueGateway->moveToTicket($sourceTicketId, $targetTicketId, $target['schluessel']);
+            } else {
+                $this->syncQueueGateway->deletePendingForTicket($sourceTicketId);
+            }
 
             // 7. Update message counts
             $this->updateMessageCount($target['schluessel']);
@@ -94,7 +118,7 @@ final class RepairTicketMergeService
             );
 
             $this->db->commit();
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             $this->db->rollBack();
             throw $e;
         }
@@ -111,6 +135,70 @@ final class RepairTicketMergeService
             'target_ticket' => $target['schluessel'],
             'messages_in_target' => $messageCount,
         ];
+    }
+
+    /**
+     * WP kennt nur seine Vorgangsnummer: ginge sie beim Zusammenfuehren verloren,
+     * liefe jede weitere Uebertragung des Vorgangs endlos auf Fehler.
+     */
+    private function assertWpRequestSurvives(string $wpNumber, array $source, array $target, ?array $targetDetails): void
+    {
+        $targetNumber = trim((string)($targetDetails['wp_request_number'] ?? ''));
+        if ($targetNumber !== '' && $targetNumber !== $wpNumber) {
+            throw new \DomainException(sprintf(
+                'Zusammenfuehren nicht moeglich: Beide Tickets gehoeren zu verschiedenen WordPress-Reparaturen (%s und %s). Es wurde nichts geaendert.',
+                $wpNumber,
+                $targetNumber
+            ));
+        }
+        if ($targetDetails !== null && $targetNumber === '') {
+            throw new \DomainException(sprintf(
+                'Zusammenfuehren nicht moeglich: Die WordPress-Reparatur %s wuerde verloren gehen, weil das Ziel-Ticket eigene Reparatur-Details hat. '
+                . 'Bitte Quelle und Ziel tauschen. Es wurde nichts geaendert.',
+                $wpNumber
+            ));
+        }
+        if (!empty($target['privat']) && empty($source['privat'])) {
+            throw new \DomainException(sprintf(
+                'Zusammenfuehren nicht moeglich: Das Ziel-Ticket ist privat, die WordPress-Reparatur %s koennte nicht mehr abgeglichen werden. Es wurde nichts geaendert.',
+                $wpNumber
+            ));
+        }
+    }
+
+    /**
+     * Zieht den Abgleichstand auf das Ziel um. $moveRequest: der Vorgang selbst
+     * zieht um (Ziel hatte keine Details), sonst haben beide dieselbe WP-Nummer
+     * und der Stand des Ziels hat Vorrang.
+     */
+    private function moveExchangeData(int $sourceTicketId, int $targetTicketId, bool $moveRequest): void
+    {
+        $ids = ['target_id' => $targetTicketId, 'source_id' => $sourceTicketId];
+        if ($moveRequest) {
+            // Der Status gehoert zum Vorgang. Bliebe der Status des Ziel-Tickets, ginge er als
+            // vermeintlich neue Aenderung an WP und damit an den Kunden. Die uebernommenen
+            // Protokolle des Ziels gelten als erfasst, sofern der Quellstatus es war.
+            $this->db->perform(
+                'UPDATE `repair_status_exchange` e
+                 INNER JOIN `ticket` s ON s.`id` = e.`ticket_id` AND s.`status` = e.`native_status`
+                 SET e.`history_id` = GREATEST(e.`history_id`, (
+                     SELECT COALESCE(MAX(p.`id`), 0) FROM `ticket_protokoll` p WHERE p.`ticket` = :target_id))
+                 WHERE e.`ticket_id` = :source_id',
+                $ids
+            );
+            $this->db->perform(
+                'UPDATE `ticket` t INNER JOIN `ticket` s ON s.`id` = :source_id SET t.`status` = s.`status` WHERE t.`id` = :target_id',
+                $ids
+            );
+        }
+        foreach (self::EXCHANGE_TABLES as $table) {
+            if ($moveRequest) {
+                // Ohne Details sind Reste am Ziel verwaist und wuerden den Umzug blockieren.
+                $this->db->perform("DELETE FROM `{$table}` WHERE `ticket_id` = :target_id", ['target_id' => $targetTicketId]);
+            }
+            $this->db->perform("UPDATE IGNORE `{$table}` SET `ticket_id` = :target_id WHERE `ticket_id` = :source_id", $ids);
+            $this->db->perform("DELETE FROM `{$table}` WHERE `ticket_id` = :source_id", ['source_id' => $sourceTicketId]);
+        }
     }
 
     private function updateMessageCount(string $schluessel): void

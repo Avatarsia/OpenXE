@@ -2,13 +2,14 @@
 declare(strict_types=1);
 namespace Xentral\Modules\RepairIntegration\Api;
 
-use Xentral\Modules\RepairIntegration\Service\{RepairConfigService,RepairImageExchangeService,RepairStatusExchangeService};
+use Xentral\Modules\RepairIntegration\Service\{RepairChecklistService,RepairConfigService,RepairDetailsExchangeService,RepairImageExchangeService,RepairStatusExchangeService};
 use Xentral\Modules\RepairIntegration\Exception\{AuthenticationException,ForbiddenException};
 
 final class RepairExchangeApiController
 {
     public function __construct(private readonly RepairApiController $guard, private readonly RepairConfigService $config,
-        private readonly RepairStatusExchangeService $statuses, private readonly RepairImageExchangeService $images) {}
+        private readonly RepairStatusExchangeService $statuses, private readonly RepairImageExchangeService $images,
+        private readonly RepairDetailsExchangeService $details, private readonly RepairChecklistService $checklists) {}
 
     public function dispatch(string $path): void
     {
@@ -39,6 +40,17 @@ final class RepairExchangeApiController
                 if (!is_array($event)) throw new \InvalidArgumentException('INVALID_EVENT');
                 $this->respond(200,(new RepairStatusExchangeApiController($this->statuses))->handle($event)); return;
             }
+            if (in_array($path,['details','document','checklist'],true) && $method === 'POST') {
+                if (!str_starts_with($type,'application/json')) throw new \InvalidArgumentException('JSON_REQUIRED');
+                $data = json_decode($raw,true,512,JSON_THROW_ON_ERROR);
+                if (!is_array($data) || !is_string($data['request_number'] ?? null)) throw new \InvalidArgumentException('INVALID_REQUEST_NUMBER');
+                $ticketId = $this->images->ticketId($data['request_number']);
+                $this->respond(200,match ($path) {
+                    'details' => $this->details->receive($ticketId,$data),
+                    'document' => $this->guard->importDocument($ticketId,$data),
+                    'checklist' => $this->checklists->receive($ticketId,$data['checklist'] ?? null),
+                }); return;
+            }
             $number = (string)($method==='POST'?($_POST['request_number'] ?? ''):($_GET['request_number'] ?? ''));
             $ticketId = $this->images->ticketId($number);
             if ($path === 'manifest' && $method === 'GET') {
@@ -67,7 +79,7 @@ final class RepairExchangeApiController
             }
             $this->respond(405,['success'=>false,'error'=>'METHOD_NOT_ALLOWED']);
         } catch (AuthenticationException $e) { $this->respond(401,['success'=>false,'error'=>$e->getMessage()]);
-        } catch (ForbiddenException $e) { $this->respond(403,['success'=>false,'error'=>$e->getMessage()]);
+        } catch (ForbiddenException $e) { $this->respond($e->getCode() ?: 403,['success'=>false,'error'=>$e->getMessage()]);
         } catch (\InvalidArgumentException|\JsonException $e) { $this->respond(422,['success'=>false,'error'=>$e->getMessage()]);
         } catch (\Throwable $e) {
             $notFound = in_array($e->getMessage(),['TICKET_NOT_FOUND','IMAGE_NOT_FOUND'],true);

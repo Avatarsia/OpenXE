@@ -96,7 +96,7 @@ Authorization: Bearer <bearer-token>
 
 ### Rate-Limit
 
-60 Requests / Minute / Remote-IP (Tabelle `repair_api_ratelimit`, Window-Key `YmdHi`). Bei Ueberschreitung HTTP 403 `RATE_LIMIT_EXCEEDED`.
+60 Requests / Minute / Remote-IP (Tabelle `repair_api_ratelimit`, Window-Key `YmdHi`). Bei Ueberschreitung HTTP 429 `RATE_LIMIT_EXCEEDED`.
 
 ### Payload-Schema
 
@@ -164,7 +164,7 @@ Body-Max: 65536 Bytes (`MAX_PAYLOAD_SIZE`).
 - `200 OK`: `{ "success": true }`
 - `400`: `{ "success": false, "error": "INVALID_JSON" | "UNSUPPORTED_MEDIA_TYPE" | "Missing required field: <name>" | "Invalid service_type" | "PAYLOAD_TOO_LARGE" }`
 - `401`: `{ "success": false, "error": "MISSING_AUTH" | "INVALID_BEARER_TOKEN" | "INVALID_SIGNATURE" | "TIMESTAMP_EXPIRED" | "SHARED_SECRET_NOT_CONFIGURED" }`
-- `403`: `{ "success": false, "error": "RATE_LIMIT_EXCEEDED" }`
+- `429`: `{ "success": false, "error": "RATE_LIMIT_EXCEEDED" }`
 - `500`: `{ "success": false, "error": "INTERNAL_ERROR" }`
 
 ### Ticket-Anlage
@@ -229,7 +229,7 @@ Ausgehend werden auch alte Queue-Payloads auf die neuen Keys normalisiert.
 
 ### Audit-Log
 
-Jeder Request (Erfolg und Fehler) wird in `repair_sync_log` mit `direction = 'inbound'`, `action = 'push_details'` geloggt, inkl. Remote-IP und gekuerztem Payload.
+Jeder Request (Erfolg und Fehler) wird in `repair_sync_log` mit `direction = 'inbound'`, `action = 'push_details'` geloggt, inkl. Remote-IP und gekuerztem Payload. Bei fehlgeschlagener Authentifizierung stehen dort statt des Bodys nur Laenge, SHA-256 und Grund.
 
 ---
 
@@ -329,7 +329,7 @@ Kennt das Ziel-Plugin einen dieser Slugs noch nicht, antwortet es mit einem non-
 
 ### Migration bestehender Installationen
 
-Der Seed (`002_...`) laeuft nur bei Erstinstallation (`RepairIntegrationMigration::needsInstall()`). Bestehende Installationen bekommen Mapping-Aenderungen, neue Status und neue Spalten ueber die Upgrade-Kette `Migration/sql/003_*.sql` bis `012_status_model.sql` (1.3.0: `005_customer_quote_amount.sql` ergaenzt `ticket_repair_details.customer_quote_amount`, idempotent per information_schema-Check):
+Der Seed (`002_...`) laeuft nur bei Erstinstallation (`RepairIntegrationMigration::needsInstall()`). Bestehende Installationen bekommen Mapping-Aenderungen, neue Status und neue Spalten ueber die Upgrade-Kette `Migration/sql/003_*.sql` bis `014_wp_details_checklist.sql` (1.14.0; 1.3.0: `005_customer_quote_amount.sql` ergaenzt `ticket_repair_details.customer_quote_amount`, idempotent per information_schema-Check):
 
 - `RepairIntegrationMigration::needsUpgrade()` vergleicht die in `systemconfig` (`repair_integration.schema_version`) gespeicherte Version mit `SCHEMA_VERSION`
 - `upgrade()` fuehrt das Upgrade-SQL aus und schreibt die neue Version
@@ -484,6 +484,31 @@ zusaetzlich Versanddienstleister und Sendungsnummer; alle Werte HTML-escaped.
 `cancelled` wird von WordPress separat als normaler Statuswechsel nach `closed`
 uebertragen; es gibt keine zusaetzliche OpenXE-Statuslogik oder Rueckuebertragung.
 
+
+## Weitere sync-Routen aus WP (OpenXE Schema 1.14.0)
+
+`POST /repairapi/index.php/sync/<pfad>`, JSON bis 1 MiB, Authentifizierung wie `sync/status`.
+Fehler: 422 Validierung, 404 `TICKET_NOT_FOUND`, 401/403 Auth, 503 deaktiviert.
+Wiederholtes Senden ist folgenlos und liefert 200.
+
+- `sync/details` (`request_number`, `event_id`, `changed_at_utc`, `changes.<feld>.{old,new}`):
+  Compare-and-set fuer serial_number, manufacturer, model und company_name.
+  Ergebnis je Feld `applied`, `unchanged` oder `conflict` (OpenXE-Wert bleibt).
+  Name, Kontakt und Anschrift werden nur protokolliert (`noted`); der Adressstamm
+  `adresse` wird nie geaendert. Hoechstens ein interner Protokolleintrag je `event_id`.
+- `sync/document` (`file_name`, `mime_type`, `sha256`, `content_base64`): Beleg als HTML oder PDF
+  bis 700 KiB. Gibt es den Dateinamen am Ticket schon: `stored:false`, `reason:already_present`.
+- `sync/checklist` (`checklist`): Werkstatt-Checkliste, WP fuehrt. Nur eine groessere `revision`
+  wird uebernommen; der Reparatur-Tab zeigt sie nur an.
+- `sync/image` nimmt zusaetzlich MP4 und MOV bis 25 MiB an (Typ am Inhalt geprueft, keine
+  Vorschaubilder). Die Bildliste der Mobile-API enthaelt weiterhin nur Bilder.
+- Anonymisierte Vorgaenge nehmen keine Daten mehr an: `sync/details` meldet nur `noted` ohne Protokoll,
+  `sync/document` `stored:false` (`reason:anonymized`), `sync/checklist` `applied:false`.
+- Erneutes `exchange_initial` holt nach einem Abbruch nur fehlende Adressverknuepfung und Anhaenge nach.
+  Details, Status und eine manuelle Adresszuordnung bleiben.
+
+Beim Zusammenfuehren von Tickets zieht der WP-Vorgang der Quelle samt Sync-Daten auf das Ziel um.
+Sind beide Tickets mit WP-Vorgaengen verknuepft, wird das Zusammenfuehren abgelehnt.
 
 ## KVA-Entscheidung (WP v3.41.0, OpenXE Schema 1.12.0)
 

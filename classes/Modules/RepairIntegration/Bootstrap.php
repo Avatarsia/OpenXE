@@ -65,7 +65,9 @@ final class Bootstrap
 
     public static function onInitRepairExchangeApiController(ContainerInterface $container): \Xentral\Modules\RepairIntegration\Api\RepairExchangeApiController
     {
-        return new \Xentral\Modules\RepairIntegration\Api\RepairExchangeApiController($container->get('RepairApiController'), $container->get('RepairConfigService'), $container->get('RepairStatusExchangeService'), $container->get('RepairImageExchangeService'));
+        return new \Xentral\Modules\RepairIntegration\Api\RepairExchangeApiController($container->get('RepairApiController'), $container->get('RepairConfigService'), $container->get('RepairStatusExchangeService'), $container->get('RepairImageExchangeService'),
+            new \Xentral\Modules\RepairIntegration\Service\RepairDetailsExchangeService($container->get('Database')),
+            new \Xentral\Modules\RepairIntegration\Service\RepairChecklistService($container->get('Database')));
     }
 
     public static function onInitRepairDetailsGateway(ContainerInterface $container): RepairDetailsGateway

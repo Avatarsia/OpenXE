@@ -375,7 +375,7 @@ final class RepairStatusExchangePersistenceTest extends TestCase
         self::$db->perform("UPDATE systemconfig SET value='1.9.0' WHERE namespace='repair_integration' AND `key`='schema_version'");
         $migration = new RepairIntegrationMigration(self::$db);
         $migration->upgrade();
-        self::assertSame('1.13.0', $migration->getCurrentVersion());
+        self::assertSame('1.14.0', $migration->getCurrentVersion());
         self::assertNull((new RepairDetailsGateway(self::$db))->getByTicketId(1)['wertgarantie']);
         self::$db->perform("UPDATE systemconfig SET value='1.9.0' WHERE namespace='repair_integration' AND `key`='schema_version'");
         $migration->upgrade();
@@ -425,7 +425,7 @@ final class RepairStatusExchangePersistenceTest extends TestCase
         self::$db->perform("UPDATE systemconfig SET value='1.10.0' WHERE namespace='repair_integration' AND `key`='schema_version'");
         $migration = new RepairIntegrationMigration(self::$db);
         $migration->upgrade();
-        self::assertSame('1.13.0', $migration->getCurrentVersion());
+        self::assertSame('1.14.0', $migration->getCurrentVersion());
         self::assertNull((new RepairDetailsGateway(self::$db))->getByTicketId(1)['shipping_feedback']);
         $gateway = new RepairDetailsGateway(self::$db);
         $saved = '{"choice":"later"}';
@@ -463,7 +463,7 @@ final class RepairStatusExchangePersistenceTest extends TestCase
         (new RepairConfigService(self::$db))->set('schema_version', '1.11.0');
         $migration->upgrade();
         $migration->upgrade();
-        self::assertSame('1.13.0', $migration->getCurrentVersion());
+        self::assertSame('1.14.0', $migration->getCurrentVersion());
         $gateway = new RepairStatusConfigGateway(self::$db);
         $groups = [
             'new'=>['neu'], 'received'=>['eingegangen'], 'cancelled'=>['storniert'], 'closed'=>['abgeschlossen'],
@@ -496,6 +496,41 @@ final class RepairStatusExchangePersistenceTest extends TestCase
                 self::assertSame($gateway->getByWpMapping($wp,$category), $gateway->getByWpMapping($old,$category));
             }
         }
+    }
+
+    public function testStaleEventNeverRevertsNewerQuoteDecision(): void
+    {
+        $gateway = new RepairDetailsGateway(self::$db);
+        $id = (int)$gateway->getByTicketId(1)['id'];
+        $approved = $this->event('approved');
+        $this->exchange->receive($approved);
+        $gateway->update($id, ['quote_decision' => 'declined']);
+        $this->exchange->receive($approved);
+        self::assertSame('declined', $gateway->getByTicketId(1)['quote_decision'], 'duplicate legacy status');
+        $older = ['event_id' => '20112233-4455-4677-8899-aabbccddeeff'] + $this->event('approved', '2026-10-19T10:00:00.000001Z');
+        self::assertSame('not_newer', $this->exchange->receive($older)['reason']);
+        self::assertSame('declined', $gateway->getByTicketId(1)['quote_decision'], 'older legacy status');
+        // Decided in OpenXE, still in the outbox: WordPress reports "undecided" with an older event.
+        $older['status'] = 'quote_sent';
+        $older['service_details'] = ['quote_decision' => null];
+        self::assertSame('declined', $this->exchange->receive($older)['event']['service_details']['quote_decision']);
+        self::assertSame('declined', $gateway->getByTicketId(1)['quote_decision'], 'older event without decision');
+        // An explicit decision is attached freshly by WordPress and may be newer than its event.
+        $older['service_details'] = ['quote_decision' => 'approved'];
+        $this->exchange->receive($older);
+        self::assertSame('approved', $gateway->getByTicketId(1)['quote_decision']);
+    }
+
+    public function testReconcileKeepsNewerLocalQuoteDecision(): void
+    {
+        $gateway = new RepairDetailsGateway(self::$db);
+        $this->exchange->changeLocalStatus(1, 'repariert');
+        $gateway->update((int)$gateway->getByTicketId(1)['id'], ['quote_decision' => 'approved']);
+        $remote = ['status' => 'quote_sent', 'quote_decision' => null, 'status_event' => $this->event('quote_sent')];
+        $result = $this->exchange->reconcile(1, $remote, true);
+        self::assertSame('local_newer', $result['state']);
+        self::assertSame('approved', $gateway->getByTicketId(1)['quote_decision']);
+        self::assertSame('approved', $result['event']['service_details']['quote_decision']);
     }
 
     public function testQuoteDecisionPersistsAcrossV1V2AndNativePushes(): void

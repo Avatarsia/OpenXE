@@ -21,9 +21,11 @@ final class RepairReconcileService
             if (isset($byOrigin[$image['origin_id']]) && $byOrigin[$image['origin_id']] !== $image['sha256']) throw new \InvalidArgumentException('IMAGE_ORIGIN_HASH_CONFLICT');
             $byOrigin[$image['origin_id']]=$image['sha256'];
         }
+        // Videos are only received from WordPress, never uploaded back.
+        $exportable=array_filter($local,static fn(array $image): bool => !str_starts_with((string)($image['mime_type'] ?? ''),'video/'));
         $localHashes=array_column($local,null,'sha256');$remoteHashes=array_column($remote,null,'sha256');
         return ['to_local'=>array_values(array_diff_key(array_column($remote,null,'sha256'),$localHashes)),
-            'to_remote'=>array_values(array_diff_key(array_column($local,null,'sha256'),$remoteHashes))];
+            'to_remote'=>array_values(array_diff_key(array_column($exportable,null,'sha256'),$remoteHashes))];
     }
 
     public function start(string $mode): int
@@ -159,7 +161,6 @@ final class RepairReconcileService
         }
         if ($apply) RepairWertgarantie::apply($this->db, $id, $remote);
         if ($apply) RepairShippingFeedback::apply($this->db, $id, $remote);
-        if ($apply) RepairStatusModel::apply($this->db, $id, $remote, $remote['status'] ?? null);
         $result=['ticket_id'=>$id,'state'=>'equal','errors'=>[],'added_local'=>0,'added_remote'=>0,
             'local_status'=>$this->statuses->getSnapshot($id)['status'],'remote_status'=>$remote['status'] ?? null];
         try {

@@ -33,7 +33,7 @@ final class RepairMobileApiController
         } catch (AuthenticationException $e) {
             $this->respond(401,['success'=>false,'error'=>'invalid_auth']);
         } catch (ForbiddenException $e) {
-            $this->respond(403,['success'=>false,'error'=>$e->getMessage()]);
+            $this->respond($e->getCode() ?: 403,['success'=>false,'error'=>$e->getMessage()]);
         } catch (\Throwable $e) {
             [$code,$error] = $this->error($e);
             $this->respond($code,['success'=>false,'error'=>$error]);

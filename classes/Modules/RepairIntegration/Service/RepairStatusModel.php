@@ -41,6 +41,12 @@ final class RepairStatusModel
         return ['quote_decision' => $source['quote_decision']];
     }
 
+    /** Only an explicit decision may be newer than its (older or repeated) status event. */
+    public static function isExplicit(array $source): bool
+    {
+        return in_array($source['quote_decision'] ?? null, ['approved', 'declined'], true);
+    }
+
     public static function apply(Database $db, int $ticketId, array $source, ?string $legacyStatus = null): void
     {
         $mapped = self::map($source, $legacyStatus);
