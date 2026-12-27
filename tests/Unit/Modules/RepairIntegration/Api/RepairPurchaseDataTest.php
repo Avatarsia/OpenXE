@@ -15,7 +15,7 @@ final class RepairPurchaseDataTest extends TestCase
         $class = new \ReflectionClass(RepairApiController::class);
         $mapped = $class->getMethod('mapInboundData')->invoke(
             $class->newInstanceWithoutConstructor(),
-            ['service_details' => $serviceDetails]
+            ['request_number' => '202612270001', 'service_details' => $serviceDetails]
         );
         return array_intersect_key($mapped, array_flip(self::FIELDS));
     }
@@ -58,7 +58,7 @@ final class RepairPurchaseDataTest extends TestCase
             ini_set('error_log', (string)$previous);
             unlink($log);
         }
-        self::assertStringContainsString('purchase_date', $written);
+        self::assertStringContainsString('invalid purchase_date ignored (202612270001)', $written);
         self::assertStringNotContainsString((string)$date, $written);
     }
 
@@ -75,5 +75,22 @@ final class RepairPurchaseDataTest extends TestCase
         foreach (['order_number' => 100, 'po_number' => 100, 'invoice_number' => 100, 'seller' => 255] as $field => $length) {
             self::assertSame(str_repeat("\u{00FC}", $length), $mapped[$field]);
         }
+    }
+
+    public function testOnlyCutValuesAreLoggedWithoutTheirContent(): void
+    {
+        $log = tempnam(sys_get_temp_dir(), 'repair-log-');
+        $previous = ini_set('error_log', $log);
+        try {
+            $this->map(['invoice_number' => str_repeat('R', 100), 'seller' => str_repeat('S', 255)]);
+            self::assertSame('', (string)file_get_contents($log));
+            $this->map(['invoice_number' => str_repeat("\u{00FC}", 101)]);
+            $written = (string)file_get_contents($log);
+        } finally {
+            ini_set('error_log', (string)$previous);
+            unlink($log);
+        }
+        self::assertStringContainsString('invoice_number cut from 101 to 100 characters (202612270001)', $written);
+        self::assertStringNotContainsString("\u{00FC}", $written);
     }
 }

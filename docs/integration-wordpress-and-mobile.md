@@ -518,6 +518,6 @@ und `purchase_date`. Schema 1.14.0 ergaenzt `order_number` und `po_number`
 als nullable `VARCHAR(100)`.
 
 - Leere, fehlende oder nicht skalare Werte werden ignoriert und loeschen nichts.
-- Zu lange Werte werden auf die Spaltenlaenge gekuerzt.
-- Ein ungueltiges `purchase_date` wird ignoriert und ohne Wert geloggt; der Push laeuft weiter.
+- Zu lange Werte werden auf die Spaltenlaenge gekuerzt; Feld, Laengen und Auftragsnummer werden geloggt, der Wert nicht.
+- Ein ungueltiges `purchase_date` wird ignoriert und mit Auftragsnummer, aber ohne Wert geloggt; der Push laeuft weiter.
 - Anzeige im Reparatur-Tab: Kaufdaten nur bei `reparatur`, `po_number` bei jedem Service-Typ.
