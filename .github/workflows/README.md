@@ -26,18 +26,25 @@ After fetching both remotes, configuration is loaded directly from the fetched
 used, so a manifest change takes effect in the next manually requested build.
 
 `.github/integration-dependencies.json` declares the first and last branches
-and four kinds of checks for the 20 topics.
+and five kinds of checks for the 20 topics.
 
 - `requires` checks both manifest order and Git ancestry.
 - `after` checks order only. The API calls WooCommerce services at runtime
   and does not inherit the importer history.
-- `contains` checks that the current source tip is an ancestor of the topic.
-  Removing a topic requires updating its input rules. Its sources need
-  no separate manifest entries. This includes the shared
-  pagination, batch and SDK commits and the digital order fix.
+- `contains` requires each named source branch to exist and its current tip
+  to be an ancestor of the topic. Use this for embedded inputs with open PRs.
 - `split` pins the reviewed source tips for changes shared between topics.
-  A moved or missing source needs review. Compare the resulting files
-  before updating a pin. The check cannot prove semantic equivalence.
+  A moved tip always fails. Missing sources fail unless listed in `retained`.
+- `retained` maps each source eligible for retirement to one or more topics
+  and the full commit ID each topic must contain, even after branch deletion.
+  For a whole source, record its tip. While it exists, its current tip must
+  also be included. For a split source, record the integrated commit in each
+  affected topic and keep the original tip in `split` for comparison.
+
+Before retiring a source, verify the latest tip, check for PRs and unpushed
+work, and archive any history outside the surviving topics. After a rebase,
+compare the resulting files before updating the recorded IDs. Ancestry alone
+cannot detect a later revert or prove equivalent behavior.
 
 Keep open PRs on their original branches. Incorporate a change once, then
 merge its source into the owning topic. For split sources, record the
@@ -106,7 +113,7 @@ To edit the manifest:
 
 Run local checks from a checkout based on the control branch. Local mode
 uses HEAD for the control entry and local branches for the other topics.
-Embedded and split source checks use fetched origin refs, including when
+Source checks use fetched origin refs, including when
 a local PR checkout is behind. No network access or GitHub output is used.
 
 ```bash
@@ -117,8 +124,9 @@ python3 -m unittest discover -s .github/scripts/tests -v
 Omit `--local` to validate the fetched origin refs just as CI does.
 
 After an unpublished rebase, use `--local-rebase` to check HEAD against the
-local control branch and validate all embedded and split sources locally.
-This requires a local branch for each source. CI continues to use origin.
+local control branch and validate sources locally. Each required source
+needs a local branch. Retired sources still require their integrated
+commits in the local topics. CI continues to use origin.
 
 ## Manual trigger
 
