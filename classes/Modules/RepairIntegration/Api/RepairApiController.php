@@ -1489,7 +1489,13 @@ final class RepairApiController
             foreach (['order_number' => 100, 'po_number' => 100, 'invoice_number' => 100, 'seller' => 255] as $field => $maxLength) {
                 $value = $s[$field] ?? null;
                 $value = is_string($value) || is_int($value) || is_float($value) ? trim((string)$value) : '';
-                if ($value !== '') $mapped[$field] = mb_substr($value, 0, $maxLength, 'UTF-8');
+                if ($value === '') continue;
+                $length = mb_strlen($value, 'UTF-8');
+                if ($length > $maxLength) {
+                    error_log(sprintf('RepairIntegration: %s cut from %d to %d characters (%s)',
+                        $field, $length, $maxLength, (string)($data['request_number'] ?? '?')));
+                }
+                $mapped[$field] = mb_substr($value, 0, $maxLength, 'UTF-8');
             }
             $purchaseDate = $s['purchase_date'] ?? null;
             $purchaseDate = is_string($purchaseDate) || is_int($purchaseDate) || is_float($purchaseDate) ? trim((string)$purchaseDate) : '';
@@ -1497,7 +1503,7 @@ final class RepairApiController
                 if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $purchaseDate, $m) && checkdate((int)$m[2], (int)$m[3], (int)$m[1])) {
                     $mapped['purchase_date'] = $purchaseDate;
                 } else {
-                    error_log('RepairIntegration: invalid purchase_date ignored');
+                    error_log(sprintf('RepairIntegration: invalid purchase_date ignored (%s)', (string)($data['request_number'] ?? '?')));
                 }
             }
             $mapped['is_express'] = !empty($s['is_express']) ? 1 : 0;
