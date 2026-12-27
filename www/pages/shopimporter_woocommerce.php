@@ -659,7 +659,7 @@ class Shopimporter_Woocommerce extends ShopimporterBase
     $data = $this->CatchRemoteCommand('data');
 
     if ($data->orderStatus !== OrderStatus::Completed)
-      return;
+      return 'ok';
 
     $shipments = [];
     foreach ($data->shipments as $shipment) {
