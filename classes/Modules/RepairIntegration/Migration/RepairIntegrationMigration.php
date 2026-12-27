@@ -9,7 +9,7 @@ final class RepairIntegrationMigration
 {
     private const CONFIG_NAMESPACE = 'repair_integration'; // @php83: add type string
     private const SCHEMA_VERSION_KEY = 'schema_version'; // @php83: add type string
-    private const SCHEMA_VERSION = '1.14.0'; // @php83: add type string
+    private const SCHEMA_VERSION = '1.15.0'; // @php83: add type string
 
     /**
      * Explizite Upgrade-Kette: gespeicherte Version => auszufuehrender Schritt.
@@ -36,7 +36,8 @@ final class RepairIntegrationMigration
         '1.10.0' => ['sql' => 'shipping_feedback', 'to' => '1.11.0'],
         '1.11.0' => ['sql' => '012_status_model.sql', 'to' => '1.12.0'],
         '1.12.0' => ['sql' => '013_mobile.sql', 'to' => '1.13.0'],
-        '1.13.0' => ['sql' => '014_wp_details_checklist.sql', 'to' => '1.14.0'],
+        '1.13.0' => ['sql' => 'purchase_fields', 'to' => '1.14.0'],
+        '1.14.0' => ['sql' => '014_wp_details_checklist.sql', 'to' => '1.15.0'],
     ];
 
     public function __construct(
@@ -60,6 +61,7 @@ final class RepairIntegrationMigration
         $this->ensureQuoteDecisionField();
         $this->executeSqlFile(__DIR__ . '/sql/012_status_model.sql');
         $this->executeSqlFile(__DIR__ . '/sql/013_mobile.sql');
+        $this->ensurePurchaseFields();
         $this->executeSqlFile(__DIR__ . '/sql/014_wp_details_checklist.sql');
         $this->setVersion(self::SCHEMA_VERSION);
     }
@@ -90,6 +92,8 @@ final class RepairIntegrationMigration
                 $this->ensureWertgarantieField();
             } elseif ($step['sql'] === 'shipping_feedback') {
                 $this->ensureShippingFeedbackField();
+            } elseif ($step['sql'] === 'purchase_fields') {
+                $this->ensurePurchaseFields();
             } elseif ($step['sql'] === '005_customer_quote_amount.sql') {
                 // SQL PREPARE cannot itself be sent through mysqli::prepare.
                 $exists = $this->db->fetchValue(
@@ -105,6 +109,10 @@ final class RepairIntegrationMigration
                 }
                 if ($step['sql'] === '008_beleg_positions.sql') {
                     $this->ensurePositionFields();
+                }
+                if ($step['sql'] === '014_wp_details_checklist.sql') {
+                    // Vorabstaende der v2 trugen 1.14.0 ohne die Kaufdatenfelder.
+                    $this->ensurePurchaseFields();
                 }
                 $this->executeSqlFile(__DIR__ . '/sql/' . $step['sql']);
             }
@@ -167,6 +175,20 @@ final class RepairIntegrationMigration
             );
             if ((int)$exists === 0) {
                 $this->db->perform("ALTER TABLE ticket_repair_details ADD COLUMN `$column` $definition");
+            }
+        }
+    }
+
+    private function ensurePurchaseFields(): void
+    {
+        foreach (['order_number', 'po_number'] as $column) {
+            $exists = $this->db->fetchValue(
+                "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
+                 AND TABLE_NAME = 'ticket_repair_details' AND COLUMN_NAME = :column",
+                ['column' => $column]
+            );
+            if ((int)$exists === 0) {
+                $this->db->perform("ALTER TABLE ticket_repair_details ADD COLUMN `$column` VARCHAR(100) DEFAULT NULL");
             }
         }
     }

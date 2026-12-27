@@ -44,7 +44,7 @@ final class RepairChecklistService
         try {
             $payload = $this->db->fetchValue('SELECT payload FROM repair_checklist WHERE ticket_id=:id', ['id' => $ticketId]);
         } catch (\Throwable $e) {
-            // Vor der Migration auf 1.14.0 fehlt die Tabelle; der Reparatur-Tab muss trotzdem laden.
+            // Vor der Migration auf 1.15.0 fehlt die Tabelle; der Reparatur-Tab muss trotzdem laden.
             error_log('RepairIntegration: Checkliste nicht lesbar: ' . $e->getMessage());
             return '';
         }
