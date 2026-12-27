@@ -57,6 +57,9 @@ final class AssignmentFixtureDatabase
         if (str_contains($sql, 'FROM artikel_onlineshops')) {
             return $this->assignment === null ? false : $this->assignment + ['id' => 10];
         }
+        if (str_contains($sql, 'FROM shopexport WHERE id = :shop')) {
+            return $this->shop + ['modulename' => 'shopimporter_woocommerce', 'geloescht' => 0];
+        }
         if (str_contains($sql, 'FROM lager_platz ')) {
             return $this->stockPlace($params);
         }

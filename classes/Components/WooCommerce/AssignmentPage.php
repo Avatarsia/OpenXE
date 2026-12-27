@@ -915,45 +915,29 @@ final class AssignmentPage
 
     private function toggleShop(int $shopId, int $articleId, int $enabled, bool $visibilitySync, bool $hadLegacyAssignment): void
     {
-        $params = ['shop' => $shopId, 'article' => $articleId];
-        // Lock the assignment before the visibility queue, in the same order as its drain.
-        $assignment = $this->db->fetchRow(
-            'SELECT id, aktiv FROM artikel_onlineshops WHERE artikel = :article AND shop = :shop'
-            . ' ORDER BY aktiv DESC, id LIMIT 1 FOR UPDATE',
-            $params
-        );
-        $queue = new VisibilityQueue($this->db, $shopId);
-        if ($enabled === 0) {
-            if ($assignment) {
-                $this->db->perform('UPDATE artikel_onlineshops SET aktiv = :enabled WHERE artikel = :article AND shop = :shop',
-                    $params + ['enabled' => 0]);
-            } elseif ($hadLegacyAssignment && $visibilitySync) {
-                // Keep an explicit unassignment after clearing the only legacy reference.
-                $this->insertAssignment($params, 0);
-            }
-            if ($hadLegacyAssignment) {
-                $this->db->perform(
-                    'UPDATE artikel SET shop = IF(shop = :shop, 0, shop), shop2 = IF(shop2 = :shop2, 0, shop2),'
-                    . ' shop3 = IF(shop3 = :shop3, 0, shop3) WHERE id = :article',
-                    $params + ['shop2' => $shopId, 'shop3' => $shopId]
-                );
-            }
-            if ($visibilitySync && ((int) ($assignment['aktiv'] ?? 0) === 1 || $hadLegacyAssignment)) {
-                $sku = $this->db->fetchValue(
-                    'SELECT ' . ArticleDataRepository::SHOP_SKU_SQL . ' FROM artikel AS a WHERE a.id = :article',
+        (new ShopAssignmentChange($this->db))->run($articleId, [$shopId],
+            function () use ($shopId, $articleId, $enabled, $visibilitySync, $hadLegacyAssignment): void {
+                $params = ['shop' => $shopId, 'article' => $articleId];
+                $assignment = $this->db->fetchRow(
+                    'SELECT id, aktiv FROM artikel_onlineshops WHERE artikel = :article AND shop = :shop'
+                    . ' ORDER BY aktiv DESC, id LIMIT 1 FOR UPDATE',
                     $params
                 );
-                $queue->enqueue($articleId, (string) $sku);
-            }
-        } else {
-            if ($assignment) {
-                $this->db->perform('UPDATE artikel_onlineshops SET aktiv = :enabled WHERE id = :id',
-                    ['enabled' => 1, 'id' => (int) $assignment['id']]);
-            } else {
-                $this->insertAssignment($params, 1);
-            }
-            $queue->cancel($articleId);
-        }
+                if ($enabled === 0) {
+                    if ($assignment) {
+                        $this->db->perform('UPDATE artikel_onlineshops SET aktiv = :enabled WHERE artikel = :article AND shop = :shop',
+                            $params + ['enabled' => 0]);
+                    } elseif ($hadLegacyAssignment && $visibilitySync) {
+                        // Keep an explicit unassignment after clearing the only legacy reference.
+                        $this->insertAssignment($params, 0);
+                    }
+                } elseif ($assignment) {
+                    $this->db->perform('UPDATE artikel_onlineshops SET aktiv = :enabled WHERE id = :id',
+                        ['enabled' => 1, 'id' => (int) $assignment['id']]);
+                } else {
+                    $this->insertAssignment($params, 1);
+                }
+            });
     }
 
     private function insertAssignment(array $params, int $enabled): void
