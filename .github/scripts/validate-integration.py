@@ -26,7 +26,7 @@ def valid_branch(branch):
     )
 
 
-def check_links(kind, links, refs):
+def check_links(kind, links, refs, source_prefix):
     positions = {name: index for index, name in enumerate(refs)}
     for child, parents in links.items():
         if not valid_branch(child) or not isinstance(parents, list) or not all(valid_branch(p) for p in parents):
@@ -37,7 +37,7 @@ def check_links(kind, links, refs):
             continue
         for parent in parents:
             if kind == "contains":
-                source = ORIGIN + parent
+                source = source_prefix + parent
             else:
                 if parent not in refs:
                     raise ValueError(child + " requires active branch " + parent)
@@ -48,7 +48,7 @@ def check_links(kind, links, refs):
                 raise ValueError(parent + " is not an ancestor of " + child)
 
 
-def validate(manifest, dependencies, local=False):
+def validate(manifest, dependencies, local=False, rebased=False):
     branches = []
     for line in manifest.read_text(encoding="utf-8").splitlines():
         branch = line.strip()
@@ -78,11 +78,13 @@ def validate(manifest, dependencies, local=False):
     if branches[-1] != last:
         raise ValueError(last + " must be last in the manifest")
 
+    local = local or rebased
     prefix = "refs/heads/" if local else ORIGIN
+    source_prefix = prefix if rebased else ORIGIN
     refs = {branch: prefix + branch for branch in branches}
     if local:
-        if not git_succeeds("merge-base", "--is-ancestor", ORIGIN + first, "HEAD"):
-            raise ValueError("Local HEAD must include the fetched control branch")
+        if not git_succeeds("merge-base", "--is-ancestor", source_prefix + first, "HEAD"):
+            raise ValueError("Local HEAD must include the control branch " + source_prefix + first)
         refs[first] = "HEAD"
     for branch, ref in refs.items():
         if not git_succeeds("rev-parse", "--verify", ref + "^{commit}"):
@@ -91,12 +93,12 @@ def validate(manifest, dependencies, local=False):
             raise ValueError("Missing remote branch: origin/" + branch)
 
     for kind in ("requires", "after", "contains"):
-        check_links(kind, rules.get(kind, {}), refs)
+        check_links(kind, rules.get(kind, {}), refs, source_prefix)
     for source, expected in rules.get("split", {}).items():
         if not valid_branch(source) or not isinstance(expected, str):
             raise ValueError("Split sources must map branch names to commit IDs")
         tip = subprocess.run(
-            ["git", "rev-parse", "--verify", ORIGIN + source + "^{commit}"],
+            ["git", "rev-parse", "--verify", source_prefix + source + "^{commit}"],
             capture_output=True, text=True,
         )
         if tip.returncode or tip.stdout.strip() != expected:
@@ -111,9 +113,10 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--github-output", type=Path)
     mode.add_argument("--local", action="store_true", help="Check HEAD and local integration branches")
+    mode.add_argument("--local-rebase", action="store_true", help="Use local branches for all sources after a rebase")
     args = parser.parse_args()
     try:
-        branches = validate(args.manifest, args.dependencies, args.local)
+        branches = validate(args.manifest, args.dependencies, args.local, args.local_rebase)
         if args.github_output:
             delimiter = "branches_" + uuid.uuid4().hex
             with args.github_output.open("a", encoding="utf-8", newline="\n") as output:

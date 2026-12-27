@@ -116,6 +116,10 @@ python3 -m unittest discover -s .github/scripts/tests -v
 
 Omit `--local` to validate the fetched origin refs just as CI does.
 
+After an unpublished rebase, use `--local-rebase` to check HEAD against the
+local control branch and validate all embedded and split sources locally.
+This requires a local branch for each source. CI continues to use origin.
+
 ## Manual trigger
 
 1. Go to the *Actions* tab

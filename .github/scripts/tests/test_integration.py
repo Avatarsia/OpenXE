@@ -59,7 +59,7 @@ class IntegrationConfigTest(unittest.TestCase):
         )
         return result.stdout.strip()
 
-    def validate(self, branches=None, rules=None, local=False):
+    def validate(self, branches=None, rules=None, local=False, rebased=False):
         self.manifest.write_text(
             "# test manifest\n\n" + "\n".join(self.branches if branches is None else branches) + "\n",
             encoding="utf-8",
@@ -68,7 +68,7 @@ class IntegrationConfigTest(unittest.TestCase):
         return subprocess.run(
             [sys.executable, str(SCRIPTS / "validate-integration.py"),
              "--manifest", str(self.manifest), "--dependencies", str(self.dependencies),
-             *(["--local"] if local else ["--github-output", str(self.output)])],
+             *(["--local-rebase"] if rebased else ["--local"] if local else ["--github-output", str(self.output)])],
             cwd=self.repo, capture_output=True, text=True, encoding="utf-8",
         )
 
@@ -190,6 +190,25 @@ class IntegrationConfigTest(unittest.TestCase):
 
     def test_local_checkout_must_include_control_branch(self):
         self.assert_rejected(self.validate(local=True), "control branch")
+
+    def test_local_rebase_checks_local_sources_and_control_without_changing_remote_mode(self):
+        for name, tip in self.tips.items():
+            self.git("update-ref", "refs/heads/" + name, tip)
+        self.git("update-ref", "refs/heads/" + CI, self.base)
+        self.git("update-ref", "refs/heads/embedded", self.tips[BATCH])
+        self.git("update-ref", "refs/heads/source", self.tips[SDK])
+        rules = dict(self.rules, contains={SDK: ["embedded"]}, split={"source": self.tips[SDK]})
+        result = self.validate(rules=rules, rebased=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.output.exists())
+        self.assert_rejected(self.validate(rules=rules), "not an ancestor")
+        self.assert_rejected(self.validate(rules=rules, local=True), "control branch")
+        self.git("update-ref", "refs/heads/source", self.tips[BATCH])
+        self.assert_rejected(self.validate(rules=rules, rebased=True), "Review split source")
+        self.git("update-ref", "refs/heads/embedded", self.tips[PARITY])
+        self.assert_rejected(self.validate(rules=rules, rebased=True), "not an ancestor")
+        self.git("update-ref", "refs/heads/" + CI, self.tips[CI])
+        self.assert_rejected(self.validate(rules=rules, rebased=True), "control branch")
 
     def test_remote_override_must_be_last(self):
         branches = [CI, PAGINATION, BATCH, OVERRIDE, SDK]
