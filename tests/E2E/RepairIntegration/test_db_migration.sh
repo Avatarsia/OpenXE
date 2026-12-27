@@ -98,6 +98,8 @@ assert_column_exists "ticket_repair_details" "manufacturer"
 assert_column_exists "ticket_repair_details" "serial_number"
 assert_column_exists "ticket_repair_details" "diagnosis_result"
 assert_column_exists "ticket_repair_details" "anonymized_at"
+assert_column_exists "ticket_repair_details" "order_number"
+assert_column_exists "ticket_repair_details" "po_number"
 echo ""
 
 # -------------------------------------------------------

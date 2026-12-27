@@ -271,7 +271,11 @@ class TicketCustom extends Ticket
             $facts['Kostenfreigabe'] = $limit === 'consult_always' ? 'Vor jeder Reparatur Ruecksprache'
                 : (is_numeric($limit) ? 'Bis ' . $limit . ' EUR, darueber Ruecksprache' : (in_array($limit, ['unlimited', 'no_limit'], true) ? 'Keine Begrenzung' : $limit));
             $facts['Garantie'] = ['yes' => 'Ja', 'no' => 'Nein'][$details['warranty_status'] ?? ''] ?? '';
+            $facts['Kaufdatum'] = preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', (string)($details['purchase_date'] ?? ''), $m)
+                && checkdate((int)$m[2], (int)$m[3], (int)$m[1]) ? $m[3] . '.' . $m[2] . '.' . $m[1] : '';
+            foreach (['seller' => 'Haendler', 'invoice_number' => 'Rechnungsnummer', 'order_number' => 'Ordernummer'] as $key => $label) $facts[$label] = $details[$key] ?? '';
         }
+        $facts['Bestellnummer Kunde'] = $details['po_number'] ?? '';
         $values = \Xentral\Modules\RepairIntegration\Service\RepairPositionTemplate::values($details, (string)($details['ticket_schluessel'] ?? $ticketId));
         if ($type === 'wartung') $facts['Wartungspaket'] = $values['wartungspaket'];
         if ($type === 'reverse_engineering') {

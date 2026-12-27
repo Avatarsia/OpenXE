@@ -481,7 +481,7 @@ final class RepairSystemV2Test extends TestCase
     {
         $this->push();
         $migration = new RepairIntegrationMigration($this->db);
-        self::assertSame('1.14.0', $migration->getCurrentVersion());
+        self::assertSame('1.15.0', $migration->getCurrentVersion());
         $fresh = [$this->db->fetchAll('SHOW COLUMNS FROM repair_checklist'), $this->db->fetchAll('SHOW COLUMNS FROM repair_detail_events')];
         $this->db->perform('DROP TABLE repair_checklist');
         $this->db->perform('DROP TABLE repair_detail_events');
@@ -489,7 +489,7 @@ final class RepairSystemV2Test extends TestCase
         self::assertSame('', (new RepairChecklistService($this->db))->renderForTicket($this->ticketId()), 'Tab laedt auch vor der Migration');
 
         $migration->upgrade();
-        self::assertSame('1.14.0', $migration->getCurrentVersion());
+        self::assertSame('1.15.0', $migration->getCurrentVersion());
         self::assertSame($fresh, [$this->db->fetchAll('SHOW COLUMNS FROM repair_checklist'), $this->db->fetchAll('SHOW COLUMNS FROM repair_detail_events')]);
         (new RepairChecklistService($this->db))->receive($this->ticketId(), $this->checklist(1));
 
@@ -498,8 +498,28 @@ final class RepairSystemV2Test extends TestCase
         $migration->upgrade();
         $migration->install();
         self::assertSame(1, $this->rows('repair_checklist'), 'Wiederholung darf keine Daten verlieren');
-        self::assertSame('1.14.0', $migration->getCurrentVersion());
+        self::assertSame('1.15.0', $migration->getCurrentVersion());
         self::assertFalse($migration->needsUpgrade());
+    }
+
+    /** Vorabstand der v2: 1.14.0 mit Checkliste, aber ohne Kaufdatenfelder. */
+    public function testMigrationUpgradeFromEarlyV2AddsPurchaseFieldsAndKeepsChecklist(): void
+    {
+        $this->push();
+        (new RepairChecklistService($this->db))->receive($this->ticketId(), $this->checklist(1));
+        $this->db->perform('ALTER TABLE ticket_repair_details DROP COLUMN order_number, DROP COLUMN po_number');
+        (new RepairConfigService($this->db))->set('schema_version', '1.14.0');
+
+        $migration = new RepairIntegrationMigration($this->db);
+        self::assertTrue($migration->needsUpgrade());
+        $migration->upgrade();
+
+        self::assertSame('1.15.0', $migration->getCurrentVersion());
+        self::assertSame(2, (int)$this->db->fetchValue(
+            "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
+             AND TABLE_NAME = 'ticket_repair_details' AND COLUMN_NAME IN ('order_number', 'po_number')"
+        ));
+        self::assertSame(1, $this->rows('repair_checklist'));
     }
 
     /** Startet den echten Entry-Point www/repairapi/index.php. */

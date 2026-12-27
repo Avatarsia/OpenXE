@@ -109,6 +109,7 @@ Optional:
 - `customer_quote_amount` (Zahl oder numerischer String) — vom Kunden im WP-Frontend freigegebener KVA-Preis. Wird in `ticket_repair_details.customer_quote_amount` gespeichert und im Repair-Panel read-only angezeigt. Tolerant geparst (auch deutsche Schreibweise); ungueltige Werte werden ignoriert (error_log), nie mit 400 abgelehnt. **WP-Plugin muss das Feld ab dem naechsten Plugin-Release liefern** — aeltere Plugin-Versionen senden es nicht, das Feld bleibt dann `NULL`.
 - `media_urls` (Array) — Kunden-Medien (Bilder/Videos), werden heruntergeladen und als Dateien an die erste Ticket-Nachricht gehaengt. Eintraege als blanke URL (`"https://..."`) oder als Objekt `{ "url": "...", "media_id": 123 }`. `media_id` ist optional, aber **empfohlen**: die stabile WP-Attachment-ID wird als Idempotenz-Marker (`WP-REPAIR-MEDIA-ID-<id>` in `datei.nummer`) genutzt und ueberlebt einen URL-Wechsel der WP-Uploads; ohne `media_id` gilt der Legacy-Marker `sha1(url)` (Duplikat-Importe bei URL-Wechsel). **WP-Plugin muss `media_id` ab dem naechsten Plugin-Release liefern.** Erlaubte MIME-Typen: `image/jpeg`, `image/png`, `image/webp`, `video/mp4`, `video/quicktime`; max. 20 Anhaenge (inkl. `document_url`), max. 25 MB pro Datei.
 - `document_url` (String oder Objekt wie bei `media_urls`) — zusaetzliches Dokument (z.B. HTML-Zusammenfassung), zusaetzlich erlaubter MIME-Typ `text/html`.
+- `service_details.order_number`, `po_number`, `invoice_number` (je max 100 Zeichen), `seller` (max 255), `purchase_date` (`YYYY-MM-DD` oder `null`) — siehe [Kaufdaten](#kaufdaten-schema-1140).
 
 Feldnamen-Aliase (das Plugin sendet je nach Version die kurze oder lange Variante, `mapInboundData()` akzeptiert beide):
 
@@ -279,7 +280,7 @@ Response 200:
 
 ### Status-Mapping-Tabelle
 
-Gepflegt in `ticket_status_config`, ausgeliefert von `Migration/sql/002_seed_status_config.sql` (aktuelle Schema-Version 1.12.0; aktualisiert durch `012_status_model.sql`). `wp_status_mapping = NULL` bedeutet: kein Outbound-Push. `notify_customer = 1` steuert `RepairEmailService::shouldSendNotification()` — der eigentliche Mailversand ist noch nicht verdrahtet (der Hook bereitet ihn nur vor, siehe Kommentar in `TicketStatusChangeHook`), das Flag ist heute also reine Konfiguration.
+Gepflegt in `ticket_status_config`, ausgeliefert von `Migration/sql/002_seed_status_config.sql` (aktuelle Schema-Version 1.15.0; aktualisiert durch `012_status_model.sql`). `wp_status_mapping = NULL` bedeutet: kein Outbound-Push. `notify_customer = 1` steuert `RepairEmailService::shouldSendNotification()` — der eigentliche Mailversand ist noch nicht verdrahtet (der Hook bereitet ihn nur vor, siehe Kommentar in `TicketStatusChangeHook`), das Flag ist heute also reine Konfiguration.
 
 | Slug              | Label                                  | Kategorie             | Sort | `wp_status_mapping` | `next_status_slug` | notify |
 |-------------------|----------------------------------------|-----------------------|------|---------------------|--------------------|--------|
@@ -329,7 +330,7 @@ Kennt das Ziel-Plugin einen dieser Slugs noch nicht, antwortet es mit einem non-
 
 ### Migration bestehender Installationen
 
-Der Seed (`002_...`) laeuft nur bei Erstinstallation (`RepairIntegrationMigration::needsInstall()`). Bestehende Installationen bekommen Mapping-Aenderungen, neue Status und neue Spalten ueber die Upgrade-Kette `Migration/sql/003_*.sql` bis `014_wp_details_checklist.sql` (1.14.0; 1.3.0: `005_customer_quote_amount.sql` ergaenzt `ticket_repair_details.customer_quote_amount`, idempotent per information_schema-Check):
+Der Seed (`002_...`) laeuft nur bei Erstinstallation (`RepairIntegrationMigration::needsInstall()`). Bestehende Installationen bekommen Mapping-Aenderungen, neue Status und neue Spalten ueber die Upgrade-Kette `Migration/sql/003_*.sql` bis `014_wp_details_checklist.sql` (1.15.0; 1.3.0: `005_customer_quote_amount.sql` ergaenzt `ticket_repair_details.customer_quote_amount`, idempotent per information_schema-Check):
 
 - `RepairIntegrationMigration::needsUpgrade()` vergleicht die in `systemconfig` (`repair_integration.schema_version`) gespeicherte Version mit `SCHEMA_VERSION`
 - `upgrade()` fuehrt das Upgrade-SQL aus und schreibt die neue Version
@@ -485,7 +486,7 @@ zusaetzlich Versanddienstleister und Sendungsnummer; alle Werte HTML-escaped.
 uebertragen; es gibt keine zusaetzliche OpenXE-Statuslogik oder Rueckuebertragung.
 
 
-## Weitere sync-Routen aus WP (OpenXE Schema 1.14.0)
+## Weitere sync-Routen aus WP (OpenXE Schema 1.15.0)
 
 `POST /repairapi/index.php/sync/<pfad>`, JSON bis 1 MiB, Authentifizierung wie `sync/status`.
 Fehler: 422 Validierung, 404 `TICKET_NOT_FOUND`, 401/403 Auth, 503 deaktiviert.
@@ -532,3 +533,16 @@ Anzeige im Reparatur-Tab als Freigegeben/Abgelehnt (leerer Wert ohne Anzeige).
 `neu.next_status_slug` wechselt nur vom bisherigen `offen` zu `eingegangen`,
 weil Geraeteeingang fuer alle Kategorien gemeinsam ist. `eingegangen` hat keinen
 kategorie-fremden automatischen Folgestatus; `storniert` ist terminal.
+
+## Kaufdaten (Schema 1.14.0)
+
+Felder unter `service_details`, gespeichert in gleichnamigen Spalten von
+`ticket_repair_details`: `order_number` (Ordernummer des Kaufs, Garantiefall),
+`po_number` (Bestellnummer des Geschaeftskunden), `invoice_number`, `seller`
+und `purchase_date`. Schema 1.14.0 ergaenzt `order_number` und `po_number`
+als nullable `VARCHAR(100)`.
+
+- Leere, fehlende oder nicht skalare Werte werden ignoriert und loeschen nichts.
+- Zu lange Werte werden auf die Spaltenlaenge gekuerzt; Feld, Laengen und Auftragsnummer werden geloggt, der Wert nicht.
+- Ein ungueltiges `purchase_date` wird ignoriert und mit Auftragsnummer, aber ohne Wert geloggt; der Push laeuft weiter.
+- Anzeige im Reparatur-Tab: Kaufdaten nur bei `reparatur`, `po_number` bei jedem Service-Typ.

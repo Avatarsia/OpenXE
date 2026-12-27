@@ -102,7 +102,7 @@ final class RepairPositionPersistenceTest extends TestCase
         $migration = new RepairIntegrationMigration(self::$db);
         (new RepairConfigService(self::$db))->set('schema_version', '1.5.0');
         $migration->upgrade(); $migration->upgrade();
-        self::assertSame('1.14.0', $migration->getCurrentVersion());
+        self::assertSame('1.15.0', $migration->getCurrentVersion());
         foreach (['repair_status_exchange', 'repair_media_exchange', 'repair_exchange_jobs', 'repair_media_failures'] as $table) {
             self::assertSame(1, (int)self::$db->fetchValue('SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=:table', ['table'=>$table]));
         }
@@ -118,7 +118,7 @@ final class RepairPositionPersistenceTest extends TestCase
         $migration = new RepairIntegrationMigration(self::$db);
         (new RepairConfigService(self::$db))->set('schema_version', '1.8.0');
         $migration->upgrade(); $migration->upgrade();
-        self::assertSame('1.14.0', $migration->getCurrentVersion());
+        self::assertSame('1.15.0', $migration->getCurrentVersion());
         $rows = self::$db->fetchAll("SELECT `user`, action, permission FROM userrights
             WHERE module = 'repairintegration' AND action IN ('linkbeleg', 'unlinkbeleg', 'belegtickets')
             ORDER BY `user`, action");
@@ -238,7 +238,7 @@ final class RepairPositionPersistenceTest extends TestCase
         self::assertStringEndsWith('#tabs-2', $this->app->Location->url);
         self::assertSame(1, (int)self::$db->fetchValue('SELECT COUNT(*) FROM rechnung_position'));
         self::assertSame('41.176471', self::$db->fetchValue('SELECT preis FROM rechnung_position'));
-        self::assertStringContainsString('Keine Reparatur durchgefuehrt', (string)self::$db->fetchValue('SELECT beschreibung FROM rechnung_position'));
+        self::assertStringContainsString("Keine Reparatur durchgef\u{00FC}hrt", (string)self::$db->fetchValue('SELECT beschreibung FROM rechnung_position'));
     }
 
     public function testFeeStaysAtOriginalGrossAmountWithNativeCustomerDiscount(): void
