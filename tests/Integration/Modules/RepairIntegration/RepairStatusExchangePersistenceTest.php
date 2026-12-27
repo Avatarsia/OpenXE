@@ -375,7 +375,7 @@ final class RepairStatusExchangePersistenceTest extends TestCase
         self::$db->perform("UPDATE systemconfig SET value='1.9.0' WHERE namespace='repair_integration' AND `key`='schema_version'");
         $migration = new RepairIntegrationMigration(self::$db);
         $migration->upgrade();
-        self::assertSame('1.13.0', $migration->getCurrentVersion());
+        self::assertSame('1.14.0', $migration->getCurrentVersion());
         self::assertNull((new RepairDetailsGateway(self::$db))->getByTicketId(1)['wertgarantie']);
         self::$db->perform("UPDATE systemconfig SET value='1.9.0' WHERE namespace='repair_integration' AND `key`='schema_version'");
         $migration->upgrade();
@@ -425,7 +425,7 @@ final class RepairStatusExchangePersistenceTest extends TestCase
         self::$db->perform("UPDATE systemconfig SET value='1.10.0' WHERE namespace='repair_integration' AND `key`='schema_version'");
         $migration = new RepairIntegrationMigration(self::$db);
         $migration->upgrade();
-        self::assertSame('1.13.0', $migration->getCurrentVersion());
+        self::assertSame('1.14.0', $migration->getCurrentVersion());
         self::assertNull((new RepairDetailsGateway(self::$db))->getByTicketId(1)['shipping_feedback']);
         $gateway = new RepairDetailsGateway(self::$db);
         $saved = '{"choice":"later"}';
@@ -463,7 +463,7 @@ final class RepairStatusExchangePersistenceTest extends TestCase
         (new RepairConfigService(self::$db))->set('schema_version', '1.11.0');
         $migration->upgrade();
         $migration->upgrade();
-        self::assertSame('1.13.0', $migration->getCurrentVersion());
+        self::assertSame('1.14.0', $migration->getCurrentVersion());
         $gateway = new RepairStatusConfigGateway(self::$db);
         $groups = [
             'new'=>['neu'], 'received'=>['eingegangen'], 'cancelled'=>['storniert'], 'closed'=>['abgeschlossen'],
