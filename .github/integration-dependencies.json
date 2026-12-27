@@ -31,10 +31,10 @@
     "themen/briefpapier": ["Briefpapier"]
   },
   "split": {
-    "php85-upgrade": "f013cf2f0c9bfe0b8d0f39c14ed6d43159bc7790",
-    "feature/dark-theme": "4c7b375487d19e1f10ac90cafb72861841b5460a",
-    "fix/briefpapier-logo-formate": "d28783301191fffaa2f1c71b2e832d2c61ebe980",
-    "integration/briefpapier-logo-formate": "7280be160f4bcc7a8f565c7cd2dd477bf225eb22",
-    "feature/api-shop-zuordnung": "18c26cb9eb3bb3f04e85a115320eb301f72e7a45"
+    "php85-upgrade": "4d6124da7d4b7510e5b143cd19c99674c8f2bf87",
+    "feature/dark-theme": "ddbf44f7522334d7129eb81d3ae3c97e6f003ecd",
+    "fix/briefpapier-logo-formate": "50f70a51c81a214ffbd6a697708d117ac8d6c994",
+    "integration/briefpapier-logo-formate": "afeb3956b44873364edca72f7a5bb10ef101aa3a",
+    "feature/api-shop-zuordnung": "e31faf2da8588dec147166a9401e19c7bb431c16"
   }
 }
