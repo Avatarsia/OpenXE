@@ -4,6 +4,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import uuid
@@ -48,6 +49,30 @@ def check_links(kind, links, refs, source_prefix):
                 raise ValueError(parent + " is not an ancestor of " + child)
 
 
+def check_retained(retained, refs, source_prefix, split):
+    """Only retire named sources whose reviewed commits remain in all owning topics."""
+    missing = set()
+    for source, owners in retained.items():
+        if not valid_branch(source) or source in refs or not isinstance(owners, dict) or not owners:
+            raise ValueError("Invalid retained source: " + source)
+        ref = source_prefix + source
+        status = subprocess.run(["git", "show-ref", "--verify", "--quiet", ref]).returncode
+        if status == 1:
+            missing.add(source)
+        elif status != 0:
+            raise ValueError("Cannot check source: " + source)
+        for owner, commit in owners.items():
+            if owner not in refs or not isinstance(commit, str) or not re.fullmatch("[0-9a-f]{40}", commit):
+                raise ValueError("Invalid retained commit or topic for " + source + ": " + owner)
+            if not git_succeeds("merge-base", "--is-ancestor", commit, refs[owner]):
+                raise ValueError(source + " commit " + commit + " is not an ancestor of " + owner)
+            # A live source may have advanced since review. Split tips are checked separately.
+            if source not in missing and source not in split:
+                if not git_succeeds("merge-base", "--is-ancestor", ref, refs[owner]):
+                    raise ValueError(source + " is not an ancestor of " + owner)
+    return missing
+
+
 def validate(manifest, dependencies, local=False, rebased=False):
     branches = []
     for line in manifest.read_text(encoding="utf-8").splitlines():
@@ -67,7 +92,7 @@ def validate(manifest, dependencies, local=False, rebased=False):
         raise ValueError("Dependency configuration must be an object")
     if "requires" not in rules:
         raise ValueError("requires must be an object")
-    for key in ("requires", "after", "contains", "split"):
+    for key in ("requires", "after", "contains", "split", "retained"):
         if not isinstance(rules.get(key, {}), dict):
             raise ValueError(key + " must be an object")
     first, last = rules.get("first"), rules.get("last")
@@ -94,9 +119,13 @@ def validate(manifest, dependencies, local=False, rebased=False):
 
     for kind in ("requires", "after", "contains"):
         check_links(kind, rules.get(kind, {}), refs, source_prefix)
-    for source, expected in rules.get("split", {}).items():
-        if not valid_branch(source) or not isinstance(expected, str):
+    split = rules.get("split", {})
+    missing = check_retained(rules.get("retained", {}), refs, source_prefix, split)
+    for source, expected in split.items():
+        if not valid_branch(source) or not isinstance(expected, str) or not re.fullmatch("[0-9a-f]{40}", expected):
             raise ValueError("Split sources must map branch names to commit IDs")
+        if source in missing:
+            continue
         tip = subprocess.run(
             ["git", "rev-parse", "--verify", source_prefix + source + "^{commit}"],
             capture_output=True, text=True,

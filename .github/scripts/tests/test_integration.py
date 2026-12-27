@@ -165,6 +165,55 @@ class IntegrationConfigTest(unittest.TestCase):
         rules = dict(self.rules, split={"missing": self.tips[BATCH]})
         self.assert_rejected(self.validate(rules=rules), "Review split source")
 
+    def test_retired_branch_needs_its_commit_in_the_owner(self):
+        rules = dict(self.rules, retained={"old": {SDK: self.tips[BATCH]}})
+        result = self.validate(rules=rules)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.output.read_text().splitlines()[1:-1], self.branches)
+        self.output.unlink()
+        rules["retained"]["old"][SDK] = self.tips[PARITY]
+        self.assert_rejected(self.validate(rules=rules), "not an ancestor")
+
+    def test_existing_source_must_still_be_in_the_owner(self):
+        self.git("update-ref", "refs/remotes/origin/old", self.tips[PARITY])
+        rules = dict(self.rules, retained={"old": {SDK: self.tips[BATCH]}})
+        self.assert_rejected(self.validate(rules=rules), "not an ancestor")
+
+    def test_retired_split_requires_every_destination(self):
+        rules = dict(self.rules, split={"old": self.base},
+                     retained={"old": {BATCH: self.tips[PAGINATION], SDK: self.tips[SDK]}})
+        result = self.validate(rules=rules)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.output.unlink()
+        rules["retained"]["old"][SDK] = self.tips[PARITY]
+        self.assert_rejected(self.validate(rules=rules), "not an ancestor")
+        rules["retained"]["old"][SDK] = self.tips[SDK]
+        self.git("update-ref", "refs/remotes/origin/old", self.tips[SDK])
+        self.assert_rejected(self.validate(rules=rules), "Review split source")
+
+    def test_retained_rules_cannot_skip_a_required_source(self):
+        rules = dict(self.rules, contains={SDK: ["pr"]}, retained={"old": {SDK: self.tips[BATCH]}})
+        self.assert_rejected(self.validate(rules=rules), "not an ancestor")
+
+    def test_retained_rules_reject_empty_invalid_or_unknown_destinations(self):
+        for targets in ({}, [], {"missing": self.base}, {SDK: "HEAD"}, {SDK: self.base[:8]},
+                        {SDK: None}, {SDK: "0" * 40}):
+            with self.subTest(targets=targets):
+                result = self.validate(rules=dict(self.rules, retained={"old": targets}))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("::error::", result.stderr)
+                self.assertFalse(self.output.exists())
+
+    def test_retained_local_rebase_uses_local_sources(self):
+        for name, tip in self.tips.items():
+            self.git("update-ref", "refs/heads/" + name, tip)
+        self.git("switch", "-q", CI)
+        self.git("update-ref", "refs/heads/old", self.tips[PARITY])
+        rules = dict(self.rules, retained={"old": {SDK: self.tips[BATCH]}})
+        result = self.validate(rules=rules, local=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_rejected(self.validate(rules=rules, rebased=True), "not an ancestor")
+
     def test_local_mode_cannot_supply_workflow_output(self):
         result = subprocess.run(
             [sys.executable, str(SCRIPTS / "validate-integration.py"),
@@ -174,7 +223,7 @@ class IntegrationConfigTest(unittest.TestCase):
         self.assert_rejected(result, "not allowed")
 
     def test_invalid_topic_rules_are_rejected(self):
-        for key in ("after", "contains", "split"):
+        for key in ("after", "contains", "split", "retained"):
             self.assert_rejected(self.validate(rules=dict(self.rules, **{key: []})), "must be an object")
 
     def test_local_mode_uses_control_checkout_and_local_topic_tips_only(self):
