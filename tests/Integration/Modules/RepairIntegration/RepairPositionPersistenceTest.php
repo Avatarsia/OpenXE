@@ -238,7 +238,7 @@ final class RepairPositionPersistenceTest extends TestCase
         self::assertStringEndsWith('#tabs-2', $this->app->Location->url);
         self::assertSame(1, (int)self::$db->fetchValue('SELECT COUNT(*) FROM rechnung_position'));
         self::assertSame('41.176471', self::$db->fetchValue('SELECT preis FROM rechnung_position'));
-        self::assertStringContainsString('Keine Reparatur durchgefuehrt', (string)self::$db->fetchValue('SELECT beschreibung FROM rechnung_position'));
+        self::assertStringContainsString("Keine Reparatur durchgef\u{00FC}hrt", (string)self::$db->fetchValue('SELECT beschreibung FROM rechnung_position'));
     }
 
     public function testFeeStaysAtOriginalGrossAmountWithNativeCustomerDiscount(): void
