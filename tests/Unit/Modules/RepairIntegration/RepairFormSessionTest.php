@@ -58,7 +58,7 @@ final class RepairFormSessionTest extends TestCase
         $nextRequest = SessionHandler::createSession();
         self::assertTrue($nextRequest->isCsrfTokenValid('repair_beleg', $app->Tpl->values['REPAIR_CSRF']));
         self::assertSame('keep', $_SESSION['existing_login']);
-        self::assertStringContainsString('Steckverbindungen', $app->Tpl->values['REPAIR_PUBLIC_DIAGNOSIS']);
+        self::assertStringContainsString('Verkabelung/Elektronik', $app->Tpl->values['REPAIR_PUBLIC_DIAGNOSIS']);
         self::assertStringContainsString('Testdruck', $app->Tpl->values['REPAIR_FINAL_CHECK']);
     }
 
