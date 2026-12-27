@@ -83,6 +83,84 @@ function matrixArticle()
 }
 
 runTests([
+    'brand pages are shared by parent create and simple update but excluded from children' => static function () {
+        $api = new ProductApi();
+        $api->collections['products'] = [['id' => 12, 'sku' => 'SIMPLE']];
+        $api->collections['products/1001/variations'] = [];
+        for ($i = 1; $i <= 101; $i++) {
+            $api->collections['products/brands'][] = ['id' => $i, 'name' => 'Brand ' . $i];
+        }
+        $sync = new ProductSynchronizer($api);
+        $sync->sync(matrixArticle() + ['marke' => 'Brand 101']);
+        $sync->sync(['nummer' => 'SIMPLE', 'marke' => 'Brand 2']);
+        same([['id' => 101]], $api->writes[0][2]['brands']);
+        check(!isset($api->writes[1][2]['brands']));
+        check(!isset($api->writes[2][2]['brands']));
+        same('products/12', $api->writes[3][1]);
+        same([['id' => 2]], $api->writes[3][2]['brands']);
+        same(2, count(array_keys(array_column($api->reads, 0), 'products/brands')));
+    },
+    'missing or blank brand leaves existing assignment untouched without lookup' => static function () {
+        $api = new ProductApi();
+        $api->collections['products'] = [['id' => 12, 'sku' => 'X', 'brands' => [['id' => 5]]]];
+        $sync = new ProductSynchronizer($api);
+        $sync->sync(['nummer' => 'X', 'hersteller' => 'Maker']);
+        $sync->sync(['nummer' => 'X', 'marke' => '  ']);
+        same([['id' => 5]], $api->collections['products'][0]['brands']);
+    },
+    'unknown and ambiguous brands only log an error' => static function () {
+        $api = new ProductApi();
+        $api->collections['products'] = [['id' => 12, 'sku' => 'X', 'brands' => [['id' => 5]]]];
+        $api->collections['products/brands'] = [['id' => 1, 'name' => 'A'], ['id' => 2, 'name' => 'A']];
+        $logger = new class {
+            public $errors = [];
+            public function error($message) { $this->errors[] = $message; }
+        };
+        $sync = new ProductSynchronizer($api);
+        foreach (['Unknown', 'A'] as $name) {
+            $sync->sync(['nummer' => 'X', 'marke' => $name], [], ['logger' => $logger]);
+        }
+        same(2, count($logger->errors));
+        same(['products/12', 'products/12'], array_column($api->writes, 1));
+        same([['id' => 5]], $api->collections['products'][0]['brands']);
+    },
+    'brand lookup failure propagates before writing and permits retry' => static function () {
+        $api = new ProductApi();
+        $api->collections['products'] = [];
+        $sync = new ProductSynchronizer($api);
+        $article = ['nummer' => 'X', 'marke' => 'A'];
+        try {
+            $sync->sync($article);
+            throw new RuntimeException('Expected lookup failure');
+        } catch (RuntimeException $error) {
+            same('Unexpected GET products/brands', $error->getMessage());
+        }
+        same([], $api->writes);
+        $api->collections['products/brands'] = [['id' => 1, 'name' => 'A']];
+        $sync->sync($article);
+        same([['id' => 1]], $api->writes[0][2]['brands']);
+    },
+    'repeated brand page stops before writing' => static function () {
+        $api = new class extends ProductApi {
+            public function get($endpoint, $query = []) {
+                if ($endpoint === 'products/brands') {
+                    if ($query['page'] > 2) {
+                        throw new RuntimeException('Loop in brand pagination.');
+                    }
+                    return array_map(static fn ($id) => ['id' => $id, 'name' => 'B' . $id], range(1, 100));
+                }
+                return parent::get($endpoint, $query);
+            }
+        };
+        $api->collections['products'] = [];
+        try {
+            (new ProductSynchronizer($api))->sync(['nummer' => 'X', 'marke' => 'B1']);
+            throw new RuntimeException('Expected pagination failure');
+        } catch (RuntimeException $error) {
+            same('WooCommerce repeated a brand during pagination.', $error->getMessage());
+        }
+        same([], $api->writes);
+    },
     'category pages beyond 100 and parent scope reuse existing legacy categories' => static function () {
         $api = new ProductApi();
         $api->collections['products/categories'] = [];
@@ -257,7 +335,8 @@ runTests([
         $api = new ProductApi();
         $api->collections['products'] = [['id' => 60, 'sku' => 'CHILD', 'type' => 'variation', 'parent_id' => 50]];
         $api->collections['products/50/variations'] = [['id' => 60, 'sku' => 'CHILD']];
-        $result = (new ProductSynchronizer($api))->sync(['nummer' => 'CHILD', 'preis' => 10, 'lag' => 0, 'ean' => '123']);
+        $result = (new ProductSynchronizer($api))->sync(['nummer' => 'CHILD', 'preis' => 10, 'lag' => 0, 'ean' => '123', 'marke' => 'A']);
+        check(!isset($api->writes[0][2]['brands']));
         same(60, $result['id']);
         same('products/50/variations/60', $api->writes[0][1]);
         same('123', $api->writes[0][2]['global_unique_id']);

@@ -968,7 +968,7 @@ class Shopimporter_Woocommerce extends ShopimporterBase
             $this->logger->debug("WooCommerce Metadatasmarty angewendet", $commonMetaData);
         }
 
-      $productSync = new ProductSynchronizer($this->client);
+      $productSync ??= new ProductSynchronizer($this->client);
       $productOptions = ['backorders' => $this->backorders];
       $productData = $tmp[$i];
       if ($this->exportDownloads && $this->downloadSettings !== null) {
@@ -1026,6 +1026,7 @@ class Shopimporter_Woocommerce extends ShopimporterBase
         array_values(array_filter($this->dateienuebertragen)),
         function ($files) { return $this->uploadFiles($files); }
       );
+      $productOptions['logger'] = $this->logger;
       $productResult = $productSync->sync($productData, $commonProductAtts, $productOptions);
       $product_id = $productResult['id'];
       $this->logger->info("WooCommerce Artikel synchronisiert: $nummer / $product_id");
@@ -1430,7 +1431,7 @@ class Shopimporter_Woocommerce extends ShopimporterBase
             'cols' => 80,
             'rows' => 5,
             'bezeichnung' => '{|Artikeldaten Smarty-Template JSON|}:',
-            'info' => 'Beispiel:<br>{<br />&nbsp; &nbsp; "name_en": "{$artikel-&gt;hersteller} {$artikel-&gt;name_en}"<br />}',
+            'info' => 'Beispiel:<br>{<br />&nbsp; &nbsp; "name_en": "{$artikel-&gt;hersteller} {$artikel-&gt;name_en}",<br />&nbsp; &nbsp; "marke": "{$artikel-&gt;hersteller}"<br />}',
             'size' => 120,
         ],
         'metadatasmarty' => [

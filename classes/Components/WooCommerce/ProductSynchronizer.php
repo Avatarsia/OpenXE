@@ -9,6 +9,7 @@ use RuntimeException;
 class ProductSynchronizer
 {
     private $client;
+    private ?array $brandIdsByName = null;
 
     public function __construct($client)
     {
@@ -75,6 +76,16 @@ class ProductSynchronizer
             $this->client->put('products/' . $parentId . '/variations/' . $id, $this->variationPayload($mapped));
             return ['id' => $id, 'variations' => []];
         }
+        $brand = is_string($article['marke'] ?? null) ? trim($article['marke']) : '';
+        if ($brand !== '') {
+            $ids = $this->brandIds($brand);
+            if (count($ids) === 1) {
+                $mapped['brands'] = [['id' => $ids[0]]];
+            } elseif (isset($options['logger'])) {
+                $reason = $ids ? 'nicht eindeutig' : 'nicht gefunden';
+                $options['logger']->error('WooCommerce Marke ' . $reason . ': ' . $brand);
+            }
+        }
         if ($existing !== null) {
             $id = (int) $existing['id'];
             $this->client->put('products/' . $id, $mapped);
@@ -129,6 +140,37 @@ class ProductSynchronizer
             $result['variations'][$sourceId] = $variationId;
         }
         return $result;
+    }
+
+    private function brandIds(string $name): array
+    {
+        if ($this->brandIdsByName === null) {
+            $ids = [];
+            $seen = [];
+            for ($page = 1; ; $page++) {
+                $rows = $this->client->get('products/brands', ['per_page' => 100, 'page' => $page]);
+                if (!is_array($rows)) {
+                    throw new RuntimeException('Invalid WooCommerce brand response.');
+                }
+                foreach ($rows as $row) {
+                    $row = (array) $row;
+                    if (!isset($row['name']) || (int) ($row['id'] ?? 0) <= 0) {
+                        throw new RuntimeException('Invalid WooCommerce brand.');
+                    }
+                    $id = (int) $row['id'];
+                    if (isset($seen[$id])) {
+                        throw new RuntimeException('WooCommerce repeated a brand during pagination.');
+                    }
+                    $seen[$id] = true;
+                    $ids[$row['name']][] = $id;
+                }
+                if (count($rows) < 100) {
+                    break;
+                }
+            }
+            $this->brandIdsByName = $ids;
+        }
+        return $this->brandIdsByName[$name] ?? [];
     }
 
     /** Maps actual remote export keys; absent optional fields do not erase shop values. */
