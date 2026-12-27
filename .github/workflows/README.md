@@ -25,11 +25,26 @@ After fetching both remotes, configuration is loaded directly from the fetched
 `origin/feature/ci-workflow` commit. The manifest already on `production` is not
 used, so a manifest change takes effect in the next manually requested build.
 
-`.github/integration-dependencies.json` declares the required first/last branches
-and the WooCommerce stack: pagination -> batch stock sync -> Composer SDK.
-Before any merge, the validator rejects empty/duplicate/invalid/missing branches,
-missing or misordered dependencies, and dependencies absent from the child
-branch's Git history. Disabled child branches do not require their parents.
+`.github/integration-dependencies.json` declares the first and last branches
+and four kinds of checks for the 20 topics.
+
+- `requires` checks both manifest order and Git ancestry.
+- `after` checks order only. The API calls WooCommerce services at runtime
+  and does not inherit the importer history.
+- `contains` checks that the current source tip is an ancestor of the topic.
+  Removing a topic requires updating its input rules. Its sources need
+  no separate manifest entries. This includes the shared
+  pagination, batch and SDK commits and the digital order fix.
+- `split` pins the reviewed source tips for changes shared between topics.
+  A moved or missing source needs review. Compare the resulting files
+  before updating a pin. The check cannot prove semantic equivalence.
+
+Keep open PRs on their original branches. Incorporate a change once, then
+merge its source into the owning topic. For split sources, record the
+source and revision in the derived commit. PHP/PDF owns FPDI, WooCommerce
+owns importer acknowledgements and shop assignment services, and the API
+owns endpoints and RAML. Stationery owns logo upload and layout, including
+the upload hint formerly changed by the dark theme.
 
 ### Pass 1 - isolated merge tests
 
@@ -74,9 +89,8 @@ On any failure:
 Add or remove branches in `.github/integration-branches.txt`. Lines
 starting with `#` and blank lines are ignored. Order matters for Pass 2 -
 put foundational branches first. Update `.github/integration-dependencies.json`
-in the same branch when adding or changing a dependency. For active child
-branches, every declared parent must be active, earlier in the manifest,
-and an ancestor of the child tip. The CI branch must remain first and the
+in the same branch when adding or changing a dependency.
+The CI branch must remain first and the
 production remote override must remain last.
 
 **The `feature/ci-workflow` branch must stay in the manifest**, otherwise
@@ -90,12 +104,17 @@ To edit the manifest:
 3. Commit and push
 4. The change takes effect on the next manual trigger; pushing starts no build
 
-Local configuration checks (Python standard library and Git only):
+Run local checks from a checkout based on the control branch. Local mode
+uses HEAD for the control entry and local branches for the other topics.
+Embedded and split source checks use fetched origin refs, including when
+a local PR checkout is behind. No network access or GitHub output is used.
 
 ```bash
-python3 .github/scripts/validate-integration.py
+python3 .github/scripts/validate-integration.py --local
 python3 -m unittest discover -s .github/scripts/tests -v
 ```
+
+Omit `--local` to validate the fetched origin refs just as CI does.
 
 ## Manual trigger
 

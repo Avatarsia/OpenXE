@@ -9,6 +9,9 @@ import sys
 import uuid
 
 
+ORIGIN = "refs/remotes/origin/"
+
+
 def git_succeeds(*args):
     return subprocess.run(
         ["git", *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -23,7 +26,29 @@ def valid_branch(branch):
     )
 
 
-def validate(manifest, dependencies):
+def check_links(kind, links, refs):
+    positions = {name: index for index, name in enumerate(refs)}
+    for child, parents in links.items():
+        if not valid_branch(child) or not isinstance(parents, list) or not all(valid_branch(p) for p in parents):
+            raise ValueError("Dependencies must map valid branch names to lists of branch names")
+        if child not in refs:
+            if kind == "contains":
+                raise ValueError("Missing topic for embedded inputs: " + child)
+            continue
+        for parent in parents:
+            if kind == "contains":
+                source = ORIGIN + parent
+            else:
+                if parent not in refs:
+                    raise ValueError(child + " requires active branch " + parent)
+                if positions[parent] >= positions[child]:
+                    raise ValueError(parent + " must precede " + child)
+                source = refs[parent]
+            if kind != "after" and not git_succeeds("merge-base", "--is-ancestor", source, refs[child]):
+                raise ValueError(parent + " is not an ancestor of " + child)
+
+
+def validate(manifest, dependencies, local=False):
     branches = []
     for line in manifest.read_text(encoding="utf-8").splitlines():
         branch = line.strip()
@@ -40,9 +65,11 @@ def validate(manifest, dependencies):
     rules = json.loads(dependencies.read_text(encoding="utf-8"))
     if not isinstance(rules, dict):
         raise ValueError("Dependency configuration must be an object")
-    requires = rules.get("requires")
-    if not isinstance(requires, dict):
+    if "requires" not in rules:
         raise ValueError("requires must be an object")
+    for key in ("requires", "after", "contains", "split"):
+        if not isinstance(rules.get(key, {}), dict):
+            raise ValueError(key + " must be an object")
     first, last = rules.get("first"), rules.get("last")
     if not valid_branch(first) or not valid_branch(last):
         raise ValueError("first and last must be valid branch names")
@@ -51,26 +78,29 @@ def validate(manifest, dependencies):
     if branches[-1] != last:
         raise ValueError(last + " must be last in the manifest")
 
-    for branch in branches:
-        if not git_succeeds("rev-parse", "--verify", "refs/remotes/origin/" + branch + "^{commit}"):
+    prefix = "refs/heads/" if local else ORIGIN
+    refs = {branch: prefix + branch for branch in branches}
+    if local:
+        if not git_succeeds("merge-base", "--is-ancestor", ORIGIN + first, "HEAD"):
+            raise ValueError("Local HEAD must include the fetched control branch")
+        refs[first] = "HEAD"
+    for branch, ref in refs.items():
+        if not git_succeeds("rev-parse", "--verify", ref + "^{commit}"):
+            if local:
+                raise ValueError("Missing local branch: " + branch)
             raise ValueError("Missing remote branch: origin/" + branch)
 
-    positions = {branch: index for index, branch in enumerate(branches)}
-    for child, parents in requires.items():
-        if not valid_branch(child) or not isinstance(parents, list) or not all(valid_branch(p) for p in parents):
-            raise ValueError("Dependencies must map valid branch names to lists of branch names")
-        if child not in positions:
-            continue
-        for parent in parents:
-            if parent not in positions:
-                raise ValueError(child + " requires active branch " + parent)
-            if positions[parent] >= positions[child]:
-                raise ValueError(parent + " must precede " + child)
-            if not git_succeeds(
-                "merge-base", "--is-ancestor",
-                "refs/remotes/origin/" + parent, "refs/remotes/origin/" + child,
-            ):
-                raise ValueError(parent + " is not an ancestor of " + child)
+    for kind in ("requires", "after", "contains"):
+        check_links(kind, rules.get(kind, {}), refs)
+    for source, expected in rules.get("split", {}).items():
+        if not valid_branch(source) or not isinstance(expected, str):
+            raise ValueError("Split sources must map branch names to commit IDs")
+        tip = subprocess.run(
+            ["git", "rev-parse", "--verify", ORIGIN + source + "^{commit}"],
+            capture_output=True, text=True,
+        )
+        if tip.returncode or tip.stdout.strip() != expected:
+            raise ValueError("Review split source: " + source)
     return branches
 
 
@@ -78,10 +108,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, default=Path(".github/integration-branches.txt"))
     parser.add_argument("--dependencies", type=Path, default=Path(".github/integration-dependencies.json"))
-    parser.add_argument("--github-output", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--github-output", type=Path)
+    mode.add_argument("--local", action="store_true", help="Check HEAD and local integration branches")
     args = parser.parse_args()
     try:
-        branches = validate(args.manifest, args.dependencies)
+        branches = validate(args.manifest, args.dependencies, args.local)
         if args.github_output:
             delimiter = "branches_" + uuid.uuid4().hex
             with args.github_output.open("a", encoding="utf-8", newline="\n") as output:

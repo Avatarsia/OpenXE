@@ -1,29 +1,40 @@
 {
   "first": "feature/ci-workflow",
   "last": "config/production-remote-override",
-  "requires": {
-    "feature/dhl-rest-tracking": [
-      "feature/dhl-rest-additional-insurance"
+  "requires": {},
+  "after": {
+    "feature/network-printer-module": ["themen/php-pdf"],
+    "themen/oberflaeche": ["themen/dark-theme"],
+    "themen/api": ["themen/woocommerce"],
+    "themen/briefpapier": ["themen/php-pdf", "themen/dark-theme"]
+  },
+  "contains": {
+    "themen/core": [
+      "fix/bootstrap-static-cross-check", "fix/location-redirect-proxy-port", "fix/player-custom-module-support"
     ],
-    "integration/briefpapier-logo-formate": [
-      "php85-upgrade",
-      "feature/dark-theme"
+    "themen/php-pdf": ["refactor/woocommerce-composer-sdk"],
+    "themen/supersearch": ["feature/supersearch-enhancement", "fix/supersearch-jsonserialize-returntype"],
+    "themen/oberflaeche": ["feature/plz-clean", "feature/row-highlight-clean", "fix/250-wiedervorlage-sidebar-counter"],
+    "themen/zahlungsstatus": ["feature/paid-marking-clean", "fix/rechnung-filter-storniert"],
+    "feature/verzugskosten-module": ["mahnfenster"],
+    "themen/woocommerce": [
+      "fix/woocommerce-order-import-pagination", "feature/woocommerce-batch-stock-sync",
+      "refactor/woocommerce-composer-sdk", "feature/woocommerce-functional-parity",
+      "fix/woocommerce-digital-order-import", "feature/woocommerce-artikeldaten",
+      "feature/woocommerce-assignment-hide-inactive"
     ],
-    "feature/woocommerce-batch-stock-sync": [
-      "fix/woocommerce-order-import-pagination"
+    "themen/api": [
+      "feature/api-artikelbaum-onlineshops", "feature/api-artikel-lagerkorrektur",
+      "fix/dateien-stichwoerter-245", "fix/versandpakete-247"
     ],
-    "refactor/woocommerce-composer-sdk": [
-      "feature/woocommerce-batch-stock-sync"
-    ],
-    "feature/woocommerce-functional-parity": [
-      "refactor/woocommerce-composer-sdk"
-    ],
-    "fix/woocommerce-digital-order-import": [
-      "feature/woocommerce-functional-parity"
-    ],
-    "feature/api-shop-zuordnung": [
-      "feature/woocommerce-assignment-hide-inactive",
-      "feature/api-artikelbaum-onlineshops"
-    ]
+    "feature/dhl-rest-tracking": ["feature/dhl-rest-additional-insurance"],
+    "themen/briefpapier": ["Briefpapier"]
+  },
+  "split": {
+    "php85-upgrade": "f013cf2f0c9bfe0b8d0f39c14ed6d43159bc7790",
+    "feature/dark-theme": "4c7b375487d19e1f10ac90cafb72861841b5460a",
+    "fix/briefpapier-logo-formate": "d28783301191fffaa2f1c71b2e832d2c61ebe980",
+    "integration/briefpapier-logo-formate": "7280be160f4bcc7a8f565c7cd2dd477bf225eb22",
+    "feature/api-shop-zuordnung": "18c26cb9eb3bb3f04e85a115320eb301f72e7a45"
   }
 }
