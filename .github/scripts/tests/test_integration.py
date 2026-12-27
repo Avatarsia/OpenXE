@@ -59,7 +59,7 @@ class IntegrationConfigTest(unittest.TestCase):
         )
         return result.stdout.strip()
 
-    def validate(self, branches=None, rules=None):
+    def validate(self, branches=None, rules=None, local=False):
         self.manifest.write_text(
             "# test manifest\n\n" + "\n".join(self.branches if branches is None else branches) + "\n",
             encoding="utf-8",
@@ -68,7 +68,7 @@ class IntegrationConfigTest(unittest.TestCase):
         return subprocess.run(
             [sys.executable, str(SCRIPTS / "validate-integration.py"),
              "--manifest", str(self.manifest), "--dependencies", str(self.dependencies),
-             "--github-output", str(self.output)],
+             *(["--local"] if local else ["--github-output", str(self.output)])],
             cwd=self.repo, capture_output=True, text=True, encoding="utf-8",
         )
 
@@ -127,6 +127,69 @@ class IntegrationConfigTest(unittest.TestCase):
     def test_ci_branch_must_be_first(self):
         branches = [PAGINATION, CI, BATCH, SDK, OVERRIDE]
         self.assert_rejected(self.validate(branches), "must be first")
+
+    def test_order_does_not_require_shared_history(self):
+        rules = dict(self.rules, after={OVERRIDE: [PARITY]})
+        result = self.validate(rules=rules)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_order_rejects_missing_or_late_topic(self):
+        rules = dict(self.rules, after={BATCH: [SDK]})
+        self.assert_rejected(self.validate(rules=rules), "must precede")
+        rules["after"] = {BATCH: ["missing"]}
+        self.assert_rejected(self.validate(rules=rules), "requires active branch")
+
+    def test_embedded_input_needs_no_manifest_entry_but_must_be_contained(self):
+        rules = dict(self.rules, requires={}, contains={SDK: [BATCH]})
+        branches = [CI, SDK, OVERRIDE]
+        result = self.validate(branches, rules)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.output.unlink()
+        self.git("update-ref", "refs/remotes/origin/" + BATCH, self.tips[PARITY])
+        self.assert_rejected(self.validate(branches, rules), "is not an ancestor")
+
+    def test_split_source_must_still_match_reviewed_commit(self):
+        rules = dict(self.rules, split={"source": self.tips[BATCH]})
+        self.git("update-ref", "refs/remotes/origin/source", self.tips[BATCH])
+        result = self.validate(rules=rules)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.output.unlink()
+        self.git("update-ref", "refs/remotes/origin/source", self.tips[SDK])
+        self.assert_rejected(self.validate(rules=rules), "Review split source")
+
+    def test_removing_a_bundle_requires_review_of_its_inputs(self):
+        rules = dict(self.rules, requires={}, contains={SDK: [BATCH]})
+        self.assert_rejected(self.validate([CI, OVERRIDE], rules), "Missing topic")
+
+    def test_missing_split_source_is_rejected(self):
+        rules = dict(self.rules, split={"missing": self.tips[BATCH]})
+        self.assert_rejected(self.validate(rules=rules), "Review split source")
+
+    def test_local_mode_cannot_supply_workflow_output(self):
+        result = subprocess.run(
+            [sys.executable, str(SCRIPTS / "validate-integration.py"),
+             "--local", "--github-output", str(self.output)],
+            cwd=self.repo, capture_output=True, text=True, encoding="utf-8",
+        )
+        self.assert_rejected(result, "not allowed")
+
+    def test_invalid_topic_rules_are_rejected(self):
+        for key in ("after", "contains", "split"):
+            self.assert_rejected(self.validate(rules=dict(self.rules, **{key: []})), "must be an object")
+
+    def test_local_mode_uses_control_checkout_and_local_topic_tips_only(self):
+        for name in self.branches[1:]:
+            self.git("update-ref", "refs/heads/" + name, self.tips[name])
+        self.git("update-ref", "-d", "refs/remotes/origin/" + SDK)
+        self.git("update-ref", "refs/remotes/origin/" + CI, self.base)
+        result = self.validate(local=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.output.exists())
+        self.git("update-ref", "-d", "refs/heads/" + SDK)
+        self.assert_rejected(self.validate(local=True), "Missing local branch")
+
+    def test_local_checkout_must_include_control_branch(self):
+        self.assert_rejected(self.validate(local=True), "control branch")
 
     def test_remote_override_must_be_last(self):
         branches = [CI, PAGINATION, BATCH, OVERRIDE, SDK]
