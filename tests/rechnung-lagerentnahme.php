@@ -74,7 +74,7 @@ $schema = file_get_contents(__DIR__ . '/../database/struktur.sql');
 foreach (['projekt', 'adresse', 'artikel', 'auftrag', 'auftrag_position', 'rechnung', 'rechnung_position', 'lieferschein',
     'lieferschein_position', 'lager', 'lager_platz', 'lager_platz_inhalt', 'lager_platz_vpe', 'lager_bewegung', 'lager_reserviert',
     'objekt_lager_platz', 'lager_charge', 'chargen_log', 'lager_mindesthaltbarkeitsdatum', 'mhd_log', 'artikel_onlineshops', 'beleg_chargesnmhd',
-    'lager_rechnung_lieferschein', 'sammelrechnung_position', 'rechnung_protokoll'] as $table) {
+    'lager_rechnung_lieferschein', 'sammelrechnung_position', 'rechnung_protokoll', 'zahlungsweisen'] as $table) {
     if (!preg_match('/^CREATE TABLE `' . $table . '` \([^;]+;/m', $schema, $match)) {
         throw new RuntimeException("Missing table $table in schema");
     }
@@ -137,13 +137,21 @@ $db->Query('UPDATE projekt SET rechnung_lagerentnahme = 0 WHERE id = 1');
 $erp->BelegFreigabe('rechnung', 4);
 expect(14.0, $stock(), 'Project opt-out releases without debiting stock');
 $db->Query("UPDATE projekt SET rechnung_lagerentnahme = 1 WHERE id = 1");
-$db->Query("INSERT INTO rechnung (id, adresse, projekt, status) VALUES (5, 1, 1, 'angelegt')");
+$db->Query("INSERT INTO zahlungsweisen (type, bezeichnung, freitext, modul, einstellungen_json, aktiv, projekt, automatischbezahlt)
+    VALUES ('stockpaid', 'Test', '', '', '{}', 1, 1, 1)");
+$db->Query("INSERT INTO rechnung (id, adresse, projekt, status, zahlungsstatus, zahlungsweise)
+    VALUES (5, 1, 1, 'angelegt', 'offen', 'stockpaid')");
 $erp->quickRelease = true;
 $erp->SchnellFreigabe('rechnung', 5);
 expect('angelegt', $db->Select('SELECT status FROM rechnung WHERE id = 5'), 'Empty invoice stays a draft');
+expect('offen', $db->Select('SELECT zahlungsstatus FROM rechnung WHERE id = 5'), 'An empty draft cannot be paid');
 $db->Query("INSERT INTO rechnung_position (rechnung, artikel, menge) VALUES (5, 1, 2)");
 $erp->SchnellFreigabe('rechnung', 5);
 expect(12.0, $stock(), 'Quick release with positions debits stock');
+expect('bezahlt', $db->Select('SELECT zahlungsstatus FROM rechnung WHERE id = 5'), 'Release applies the payment method');
+$erp->BelegFreigabe('rechnung', 5);
+expect(1, (int)$db->Select("SELECT COUNT(*) FROM rechnung_protokoll WHERE rechnung = 5 AND grund LIKE 'Automatisch als bezahlt%'"),
+    'Repeated release logs only one automatic payment');
 
 $makeDelivery(4, 0, 2);
 $db->Query('UPDATE lieferschein SET rechnungid = 5 WHERE id = 4');
@@ -176,12 +184,14 @@ expect(0.0, (float)$db->Select('SELECT SUM(menge) FROM lager_charge WHERE artike
 $erp->BelegFreigabe('rechnung', 8);
 expect('freigegeben', $db->Select('SELECT status FROM rechnung WHERE id = 8'), 'Batch shortage does not block release');
 expect(true, str_contains($erp->RechnungLagerwarnung(8), 'Artikel-ID: 4'), 'Batch shortage is recorded');
+$db->Query("UPDATE rechnung SET zahlungsweise = 'stockpaid', zahlungsstatus = 'offen' WHERE id = 9");
 foreach ([9] as $invoice) {
     try {
         $erp->BelegFreigabe('rechnung', $invoice);
         throw new LogicException('Invoice release accepted incomplete tracking information');
     } catch (DomainException $e) {
         expect('angelegt', $db->Select("SELECT status FROM rechnung WHERE id = $invoice"), 'Tracking failure leaves invoice as draft');
+        expect('offen', $db->Select("SELECT zahlungsstatus FROM rechnung WHERE id = $invoice"), 'Failed release cannot mark an invoice paid');
     }
 }
 expect(1.0, (float)$db->Select('SELECT SUM(menge) FROM lager_platz_inhalt WHERE artikel = 4'), 'Missing batch rolls back physical debit');
