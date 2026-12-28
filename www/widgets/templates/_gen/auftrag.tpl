@@ -102,7 +102,7 @@ function abweichend2()
 <tr><td>{|E-Mail|}:</td><td>[EMAIL][MSGEMAIL]</td></tr>
 <tr><td>{|Anschreiben|}:</td><td>[ANSCHREIBEN][MSGANSCHREIBEN]</td></tr>
 <tr><td></td><td>[ANSPRECHPARTNERPOPUP]&nbsp;</td></tr>
-</table>    
+</table>
 
 </fieldset>
 
