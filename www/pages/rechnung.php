@@ -207,13 +207,14 @@ class Rechnung extends GenRechnung
         if ($redirect) {
             $id = (int)$this->app->Secure->GetGET('id');
         }
-        $this->app->erp->RechnungArchivieren($id, 'xml');
+        $fileid = $this->app->erp->RechnungArchivieren($id, 'xml');
         if ($redirect) {
             $this->app->Location->execute('index.php?module=rechnung&action=edit&id='.$id);
         }
+        return $fileid;
     }
 
-    public function RechnungXMLDateiArchivieren(int $id): bool {
+    public function RechnungXMLDateiArchivieren(int $id): int {
         $result = $this->RechnungSmarty(id: $id, json: false, returnvalue: true);
 
         if ($result['success']) {
@@ -229,9 +230,13 @@ class Rechnung extends GenRechnung
                 parameter: $id,
                 geschuetzt: true
             );
-            return (bool)$fileid;
+        } else {
+            throw new Exception('XML-Rechnung fehlgeschlagen (Rechnung ' . $result['belegnr'] . '): ' . implode('; ', $result['errors']));
         }
-        return false;
+        if (empty($fileid)) {
+           throw new Exception('XML-Rechnung archivieren fehlgeschlagen (Rechnung ' . $result['belegnr'] . '): ' . implode('; ', $result['errors']));
+        }
+        return (int)$fileid;
     }
 
   function RechnungArchivierePDF()
@@ -1164,17 +1169,26 @@ class Rechnung extends GenRechnung
 
   function RechnungFreigabe($id='')
   {
-    if($id=='') {
+    $intern = $id != '';
+    if (!$intern) {
       $id = $this->app->Secure->GetGET('id');
-    } else {
-      $intern = true;
     }
-    
+
     $this->app->erp->RechnungNeuberechnen($id);
-    
+
     $this->app->erp->CheckVertrieb($id, 'rechnung');
     $this->app->erp->CheckBearbeiter($id, 'rechnung');
-    $this->app->erp->BelegFreigabe("rechnung",$id);
+    try {
+      $this->app->erp->BelegFreigabe('rechnung', $id);
+    } catch (DomainException $e) {
+      if ($intern) {
+        throw $e;
+      }
+      $meldung = htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8');
+      $msg = $this->app->erp->base64_url_encode('<div class="error">' . $meldung . '</div>');
+      $this->app->Location->execute("index.php?module=rechnung&action=edit&id=$id&msg=$msg");
+      return;
+    }
     if($intern) {
         return 1;
     }

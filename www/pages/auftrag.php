@@ -5762,21 +5762,11 @@ Die Gesamtsumme stimmt nicht mehr mit urspr&uuml;nglich festgelegten Betrag '.
           } else {
             $this->app->DB->Update("UPDATE rechnung SET lieferschein='$lieferschein' WHERE id='$rechnung' LIMIT 1");
 
-            $re_belegnr = (string)$this->app->DB->Select("SELECT belegnr FROM rechnung WHERE id='$rechnung' LIMIT 1");
-            if($re_belegnr==='' || $re_belegnr==='0')
-            {
-              $re_belegnr = $this->app->erp->GetNextNummer('rechnung',$projekt,$rechnung);
+            $invoiceState = $this->app->DB->SelectRow("SELECT belegnr, status FROM rechnung WHERE id='$rechnung' LIMIT 1");
+            $re_belegnr = (string)$invoiceState['belegnr'];
+            if ($re_belegnr === '' || $re_belegnr === '0') {
+              $re_belegnr = $this->app->erp->GetNextNummer('rechnung', $projekt, $rechnung);
             }
-
-            $this->app->DB->Update("UPDATE rechnung SET lieferschein='$lieferschein' WHERE id='$rechnung' LIMIT 1");
-
-            $re_belegnr = (string)$this->app->DB->Select("SELECT belegnr FROM rechnung WHERE id='$rechnung' LIMIT 1");
-            if($re_belegnr==='' || $re_belegnr==='0')
-            {
-              $re_belegnr = $this->app->erp->GetNextNummer('rechnung',$projekt,$rechnung);
-            }
-            $this->app->erp->Protokoll("WeiterfuehrenAuftragZuRechnung AB $belegnr (id $id) RE $re_belegnr (id $rechnung)");
-
             $this->app->DB->Update(
               sprintf(
                 "UPDATE rechnung SET belegnr = '%s' WHERE id = %d AND (belegnr = '' OR belegnr = '0')",
@@ -5789,6 +5779,9 @@ Die Gesamtsumme stimmt nicht mehr mit urspr&uuml;nglich festgelegten Betrag '.
                 $rechnung
               )
             );
+            if (in_array($invoiceState['status'], ['', 'angelegt'], true)) {
+              $this->app->erp->markInvoicePaidOnRelease((int)$rechnung);
+            }
             $this->app->erp->RechnungProtokoll($rechnung, 'Rechnung freigegeben');
           }
           $re_belegnr = (string)$this->app->DB->Select("SELECT belegnr FROM rechnung WHERE id='$rechnung' LIMIT 1");
@@ -5805,7 +5798,7 @@ Die Gesamtsumme stimmt nicht mehr mit urspr&uuml;nglich festgelegten Betrag '.
           );
 
           $this->app->erp->ANABREGSNeuberechnen($rechnung,"rechnung");
-          $this->app->erp->rechnung_zahlstatus_berechnen($id);
+          $this->app->erp->rechnung_zahlstatus_berechnen($rechnung);
           $this->app->erp->RechnungArchivieren($rechnung);
         }
       }
