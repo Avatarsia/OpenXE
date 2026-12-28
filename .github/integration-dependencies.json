@@ -9,13 +9,42 @@
     "themen/briefpapier": ["themen/php-pdf", "themen/dark-theme"]
   },
   "contains": {
-    "themen/core": ["fix/location-redirect-proxy-port"],
+    "themen/core": [
+      "fix/location-redirect-proxy-port",
+      "mwst_korrektion",
+      "fix/versandarten-foreach-null",
+      "fix/feldaudit-artikel-verkaufspreise",
+      "fix/feldaudit-amainvoice-zahlungsweise",
+      "fix/feldaudit-eu-aufwandskonto",
+      "fix/feldaudit-vorkommissionieren-etiketten",
+      "fix/feldaudit-lieferantengutschrift-nummernkreis",
+      "fix/feldaudit-paketmarke-empfaengerkontakt",
+      "fix/feldaudit-abo-artikelbeschreibung"
+    ],
     "themen/php-pdf": ["refactor/woocommerce-composer-sdk"],
-    "themen/oberflaeche": ["feature/plz-clean", "feature/row-highlight-clean"],
-    "themen/zahlungsstatus": ["feature/paid-marking-clean"],
+    "themen/oberflaeche": [
+      "feature/plz-clean",
+      "feature/row-highlight-clean",
+      "feature/detail-angebote-auftraege-clean",
+      "fix/feldaudit-buchungswaehrung",
+      "fix/feldaudit-projekt-freifeld-sortierung",
+      "fix/feldaudit-abolauf-sammelauswahl",
+      "fix/feldaudit-ticket-prioritaet",
+      "fix/feldaudit-lieferpakete-sammelauswahl",
+      "fix/feldaudit-zahlungsweisen-suche",
+      "fix/feldaudit-hilfe-zendesk"
+    ],
+    "themen/zahlungsstatus": [
+      "feature/paid-marking-clean",
+      "fix/feldaudit-zahlungsverkehr-ausgefuehrte",
+      "fix/feldaudit-verbindlichkeit-zahlungsstatus"
+    ],
     "feature/verzugskosten-module": ["mahnfenster"],
     "themen/woocommerce": ["fix/woocommerce-order-import-pagination", "feature/woocommerce-batch-stock-sync", "refactor/woocommerce-composer-sdk"],
     "themen/api": ["fix/dateien-stichwoerter-245", "fix/versandpakete-247"],
+    "feature/rechnung-lagerentnahme": [
+      "fix/feldaudit-rechnung-automatisch-bezahlt"
+    ],
     "feature/dhl-rest-tracking": ["feature/dhl-rest-additional-insurance"]
   },
   "retained": {
