@@ -10,6 +10,7 @@ use Xentral\Components\Database\SqlQuery\QueryFactory;
 use Xentral\Modules\RepairIntegration\Api\{RepairApiAuth,RepairApiController};
 use Xentral\Modules\RepairIntegration\Gateway\{RepairBelegGateway,RepairDetailsGateway,RepairStatusConfigGateway,RepairSyncQueueGateway};
 use Xentral\Modules\RepairIntegration\Migration\RepairIntegrationMigration;
+use Xentral\Modules\RepairIntegration\Service\RepairExchangeTransport;
 use Xentral\Modules\RepairIntegration\Service\{RepairChecklistService,RepairConfigService,RepairDetailsExchangeService,RepairImageExchangeService,RepairTicketMergeService};
 
 /**
@@ -295,6 +296,118 @@ final class RepairSystemV2Test extends TestCase
             ]]]];
     }
 
+    public function testPrivateChecklistPhotosNeverReachMirrorOrDms(): void
+    {
+        $this->push();
+        $id = $this->ticketId();
+        $config = new RepairConfigService($this->db);
+        $config->set('wp_api_key', bin2hex(random_bytes(16)));
+        $service = new RepairChecklistService($this->db);
+        $authorize = static fn(string $key): bool => $key === RepairChecklistService::tokenKey($id, self::NUMBER);
+        $upload = ['key'=>'eingang_fotos', 'client_request_id'=>'99ad86ba-c3c8-4c71-8dec-c72717998ee3'];
+        $photo = ['id'=>123, 'key'=>'eingang_fotos'];
+        ob_start();
+        imagejpeg(imagecreatetruecolor(2, 1));
+        $jpeg = (string)ob_get_clean();
+        $calls = 0;
+        $transport = new RepairExchangeTransport($config, function ($method, $path, $body, $max) use (&$calls, $photo, $upload, $jpeg) {
+            $calls++;
+            if ($method === 'POST') {
+                self::assertSame('checklist/photo', $path);
+                self::assertInstanceOf(\CURLStringFile::class, $body['photo']);
+                self::assertSame('image/jpeg', $body['photo']->mime);
+                self::assertSame($jpeg, $body['photo']->data);
+                unset($body['photo']);
+                self::assertSame(['request_number'=>self::NUMBER] + $upload, $body);
+                return json_encode(['success'=>true, 'photo'=>$photo + ['extra'=>'ignored']]);
+            }
+            if (str_starts_with($path, 'checklist/photo?')) {
+                self::assertSame('checklist/photo?request_number=' . self::NUMBER . '&photo_id=123', $path);
+                self::assertGreaterThan(8388608, $max);
+                return json_encode(['success'=>true, 'jpeg_base64'=>base64_encode($jpeg)]);
+            }
+            $list = $this->checklist(1);
+            foreach ($list['sections'][0]['items'] as &$item) $item['stamp'] = hash('sha256', $item['key']);
+            $list['private_photos'] = $calls === 1 ? [] : [$photo + ['url'=>'ignored']];
+            return json_encode(['success'=>true, 'checklist'=>$list]);
+        });
+        self::assertSame([], $service->exchange($id, $config, $transport, $authorize)['private_photos']);
+        for ($i=0; $i<2; $i++) {
+            self::assertSame(['photo'=>$photo], $service->photo($id, $config, $transport, $authorize, $upload, $jpeg));
+        }
+        self::assertSame([$photo], $service->exchange($id, $config, $transport, $authorize)['private_photos']);
+        self::assertSame(['jpeg_base64'=>base64_encode($jpeg)],
+            $service->photo($id, $config, $transport, $authorize, ['photo_id'=>123]));
+        foreach ([[['key'=>'diagnose_mechanik']+$upload,$jpeg], [['client_request_id'=>'invalid']+$upload,$jpeg],
+            [$upload, 'not a JPEG'], [$upload, str_repeat('x', 3145728)."\xff\xd9"], [['photo_id'=>-1],null]] as [$input,$bytes]) {
+            try {
+                $service->photo($id, $config, $transport, $authorize, $input, $bytes);
+                self::fail('Invalid photo accepted');
+            } catch (\InvalidArgumentException $e) { self::assertSame('INVALID_ITEM', $e->getMessage()); }
+        }
+        $this->db->perform('UPDATE ticket_repair_details SET anonymized_at=NOW()');
+        try {
+            $service->photo($id, $config, $transport, $authorize, ['photo_id'=>123]);
+            self::fail('Anonymized ticket accepted');
+        } catch (\RuntimeException $e) { self::assertSame('FORBIDDEN', $e->getMessage()); }
+        self::assertSame(5, $calls);
+        self::assertStringNotContainsString('private_photos', $this->db->fetchValue('SELECT payload FROM repair_checklist'));
+        self::assertSame(0, $this->rows('datei'));
+    }
+
+    public function testInternalChecklistLoadsEmptyAndMirrorsOnlyConfirmedStatusAndNote(): void
+    {
+        $this->push();
+        $id = $this->ticketId();
+        $config = new RepairConfigService($this->db);
+        $config->set('wp_api_key', bin2hex(random_bytes(16)));
+        $service = new RepairChecklistService($this->db);
+        $authorize = static fn(string $key): bool => $key === RepairChecklistService::tokenKey($id, self::NUMBER);
+        $change = ['key'=>'diagnose_mechanik', 'state'=>'issue', 'note'=>'intern', 'if_match'=>hash('sha256', '0')];
+        $calls = 0;
+        $transport = new RepairExchangeTransport($config, function ($method, $path, $body) use (&$calls, $change) {
+            $calls++;
+            if ($calls === 1) {
+                self::assertSame(['GET', 'checklist?request_number=' . self::NUMBER, null], [$method, $path, $body]);
+            } else {
+                self::assertSame(['POST', 'checklist'], [$method, $path]);
+                self::assertSame(['request_number'=>self::NUMBER, 'items'=>[$change]], json_decode($body, true));
+            }
+            if ($calls === 3) throw new \RuntimeException('WP_EXCHANGE_HTTP_409');
+            $list = $this->checklist($calls - 1, $calls === 1 ? '' : 'intern');
+            foreach ($list['sections'][0]['items'] as &$item) {
+                $item['stamp'] = hash('sha256', (string)($calls - 1));
+                $item['photos'] = ['private'];
+                if ($calls === 1) $item['state'] = null;
+            }
+            return json_encode(['success'=>true, 'checklist'=>$list]);
+        });
+        $empty = $service->exchange($id, $config, $transport, $authorize);
+        self::assertSame(0, $empty['revision']);
+        self::assertSame($change['if_match'], $empty['sections'][0]['items'][0]['stamp']);
+        self::assertArrayNotHasKey('photos', $empty['sections'][0]['items'][0]);
+        self::assertSame(0, $this->rows('repair_checklist'));
+        $saved = $service->exchange($id, $config, $transport, $authorize, $change + ['photos'=>[], 'request_number'=>'other']);
+        self::assertSame(1, $saved['revision']);
+        self::assertStringContainsString('intern', $service->renderForTicket($id));
+        $payload = $this->db->fetchValue('SELECT payload FROM repair_checklist');
+        self::assertStringNotContainsString('photos', $payload);
+        self::assertStringNotContainsString('stamp', $payload);
+        foreach (['WP_EXCHANGE_HTTP_409', 'INVALID_STAMP', 'FORBIDDEN', 'TICKET_NOT_EXPORTABLE', 'EXCHANGE_DISABLED'] as $error) {
+            if ($error === 'TICKET_NOT_EXPORTABLE') $this->db->perform('UPDATE ticket SET privat=1');
+            if ($error === 'EXCHANGE_DISABLED') $config->set('enabled', '0');
+            try {
+                $service->exchange($id, $config, $transport, $error === 'FORBIDDEN' ? static fn()=>false : $authorize,
+                    $error === 'INVALID_STAMP' ? ['if_match'=>''] + $change : $change);
+                self::fail('Expected ' . $error);
+            } catch (\RuntimeException|\InvalidArgumentException $e) {
+                self::assertSame($error, $e->getMessage());
+            }
+        }
+        self::assertSame(3, $calls);
+        self::assertSame($payload, $this->db->fetchValue('SELECT payload FROM repair_checklist'));
+    }
+
     public function testChecklistKeepsNewestRevisionAndEscapesOutput(): void
     {
         $this->push();
@@ -560,6 +673,26 @@ final class RepairSystemV2Test extends TestCase
             proc_terminate($process);
             proc_close($process);
         }
+    }
+
+    public function testInitialRouteRejectsLegacyAndDisabledModeOverHttp(): void
+    {
+        $this->withServer(function (callable $post): void {
+            $legacy = ['request_number'=>self::NUMBER, 'service_type'=>'reparatur'];
+            $initial = json_encode($legacy + ['exchange_initial'=>true]);
+            self::assertSame([400, ['success'=>false, 'error'=>'LEGACY_DETAIL_PUSH_DISABLED']],
+                $post('repair-status', json_encode($legacy)));
+            $config = new RepairConfigService($this->db);
+            $config->set('sync_v2_enabled', '0');
+            self::assertSame(503, $post('repair-status', $initial)[0]);
+            $config->set('sync_v2_enabled', '1');
+            $config->set('enabled', '0');
+            self::assertSame(503, $post('repair-status', $initial)[0]);
+            self::assertSame(0, $this->rows('ticket'));
+            $config->set('enabled', '1');
+            self::assertSame(200, $post('repair-status', $initial)[0]);
+            self::assertSame(1, $this->rows('ticket'));
+        });
     }
 
     public function testNewRoutesOverHttp(): void

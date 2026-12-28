@@ -116,6 +116,12 @@ final class RepairApiController
             }
             $this->validatePushDetailsSchema($data);
 
+            if (!$this->configService->isEnabled()) {
+                throw new ForbiddenException('EXCHANGE_DISABLED', 503);
+            }
+            if (($data['exchange_initial'] ?? false) !== true) {
+                throw new ValidationException('LEGACY_DETAIL_PUSH_DISABLED');
+            }
             $this->processPushDetails($data);
             $this->respond(200, ['success' => true]);
         } catch (AuthenticationException $e) {

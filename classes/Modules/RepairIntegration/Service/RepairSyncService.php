@@ -60,7 +60,7 @@ final class RepairSyncService
         try {
             $queueId = $this->queueCurrentStatus($ticketId, $oldStatus);
             // Atomic service writes already persisted their outbox entry before this call.
-            if ($queueId === null && $this->configService->get('sync_v2_enabled', '0') === '1') {
+            if ($queueId === null && $this->configService->isEnabled()) {
                 $current = (new RepairStatusExchangeService($this->db, $this->configService, $this->statusConfigGateway))
                     ->getSnapshot($ticketId)['status_event'];
                 $pending = $this->db->fetchRow("SELECT * FROM repair_sync_queue WHERE ticket_id=:id
@@ -89,76 +89,13 @@ final class RepairSyncService
             return null;
         }
 
-        if ($this->configService->get('sync_v2_enabled', '0') === '1') {
-            $event = (new RepairStatusExchangeService($this->db, $this->configService, $this->statusConfigGateway))
-                ->captureLocalChange($ticketId, $oldStatus);
-            if ($event === null) {
-                return null;
-            }
-            return (int)$this->db->fetchValue("SELECT id FROM repair_sync_queue WHERE ticket_id=:id
-                AND action='status_exchange' ORDER BY id DESC LIMIT 1", ['id' => $ticketId]);
-        }
-
-        $details = $this->detailsGateway->getByTicketId($ticketId);
-        if ($details === null || empty($details['wp_request_number'])) {
+        $event = (new RepairStatusExchangeService($this->db, $this->configService, $this->statusConfigGateway))
+            ->captureLocalChange($ticketId, $oldStatus);
+        if ($event === null) {
             return null;
         }
-
-        $ticket = $this->db->fetchRow(
-            'SELECT `status` FROM `ticket` WHERE `id` = :id',
-            ['id' => $ticketId]
-        );
-        if (!$ticket) {
-            return null;
-        }
-
-        $wpStatus = $this->statusConfigGateway->getWpMapping($ticket['status']);
-        if ($wpStatus === null) {
-            return null;
-        }
-
-        $baseUrl = $this->configService->getWpApiUrl();
-        if ($baseUrl === '') {
-            // Ohne wp_api_url waere jeder Push ein garantierter Fehlschlag:
-            // nichts einreihen, nur warnen.
-            $this->logWarning(sprintf(
-                'Status-Sync fuer Ticket #%d uebersprungen: wp_api_url ist nicht konfiguriert',
-                $ticketId
-            ));
-            return null;
-        }
-
-        $payloadData = [
-            'request_number' => $details['wp_request_number'],
-            'status' => $wpStatus,
-        ];
-        $decision = RepairStatusModel::nativeDecision($ticket['status']);
-        if ($decision !== null) {
-            RepairStatusModel::apply($this->db, $ticketId, ['quote_decision' => $decision]);
-            $payloadData['quote_decision'] = $decision;
-        }
-        // KVA-Betrag aus OpenXE mitsenden, sobald er gesetzt ist. Das Plugin
-        // nimmt `quote_amount` im Status-Endpoint entgegen und speichert ihn
-        // als customer_quote_amount der Anfrage.
-        $quoteAmount = self::formatQuoteAmount($details['quote_amount'] ?? null);
-        if ($quoteAmount !== null) {
-            $payloadData['quote_amount'] = $quoteAmount;
-        }
-        $payload = json_encode($payloadData, JSON_THROW_ON_ERROR);
-
-        $targetUrl = $baseUrl . '/wp-json/p3d/v1/requests/status';
-
-        // Insert first: a failed insert must not lose the previous delivery.
-        $latestId = $this->syncQueueGateway->enqueue(
-            $ticketId,
-            $details['ticket_schluessel'],
-            'status_change',
-            $payload,
-            $targetUrl,
-            $this->configService->getMaxRetries(),
-        );
-        $this->syncQueueGateway->supersedeOlderStatuses($ticketId, $latestId);
-        return $latestId;
+        return (int)$this->db->fetchValue("SELECT id FROM repair_sync_queue WHERE ticket_id=:id
+            AND action='status_exchange' ORDER BY id DESC LIMIT 1", ['id' => $ticketId]);
     }
 
     /**
@@ -267,12 +204,13 @@ final class RepairSyncService
 
     public function processQueue(): int
     {
+        if (!$this->configService->isEnabled()) return 0;
         // Reaper: Eintraege, die laenger als 15 Minuten in 'processing'
         // haengen (Worker abgestuerzt/gekillt), auf 'failed' zuruecksetzen,
         // damit sie der Retry-Logik wieder zugefuehrt werden.
         $this->syncQueueGateway->reapStaleProcessing(15);
 
-        $entries = $this->syncQueueGateway->getPendingEntries(50, $this->configService->get('sync_v2_enabled', '0') === '1');
+        $entries = $this->syncQueueGateway->getPendingEntries(50, true);
         $processed = 0;
 
         foreach ($entries as $entry) {
@@ -303,8 +241,8 @@ final class RepairSyncService
      */
     private function deliverEntry(array $entry, int $timeout): bool
     {
-        $v2 = $this->configService->get('sync_v2_enabled', '0') === '1';
-        if (($entry['action'] === 'status_exchange' && !$v2) || ($entry['action'] === 'status_change' && $v2)) {
+        if (!$this->configService->isEnabled() || $entry['action'] !== 'status_exchange'
+            || $this->configService->getWpApiUrl() === '' || $this->configService->getWpApiKey() === '') {
             return false;
         }
         try {
@@ -441,11 +379,10 @@ final class RepairSyncService
 
         $payload = json_decode((string)$item['payload'], true, 512, JSON_THROW_ON_ERROR);
         if (is_string($payload['status'] ?? null)) {
-            $source = $item['action'] === 'status_exchange' ? ($payload['service_details'] ?? []) : $payload;
+            $source = $payload['service_details'] ?? [];
             $decision = RepairStatusModel::map($source, $payload['status']);
             $payload['status'] = RepairStatusModel::normalize($payload['status']);
-            if ($item['action'] === 'status_exchange') $payload['service_details'] = $source + $decision;
-            else $payload += $decision;
+            $payload['service_details'] = $source + $decision;
         }
         $result = $this->request((string)$item['target_url'], json_encode($payload, JSON_THROW_ON_ERROR), $apiKey, $timeout);
         $httpCode = (int)$result['http_code'];
