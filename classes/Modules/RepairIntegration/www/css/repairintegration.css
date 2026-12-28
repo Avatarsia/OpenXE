@@ -160,7 +160,14 @@
 .repair-wg-badge { display: inline-block; padding: 3px 8px; border-radius: 3px; background: #eee; color: #444; }
 .repair-wg-recognized { background: #d9eddf; color: #215d32; }
 
-#repair-checklist h4 { margin: 14px 0 3px; }
+.repair-check-section { margin-top: 6px; border: 1px solid #d9e0e5; border-radius: 4px; overflow-wrap: anywhere; }
+.repair-check-section > summary { cursor: pointer; padding: 8px 10px; background: #f3f6f8; color: #233947; font-weight: 600; }
+.repair-check-section > summary:hover { background: #e8eff3; }
+.repair-check-section > summary small { float: right; margin-left: 8px; color: #435b69; font-size: 12px; font-weight: 400; }
+.repair-check-section > summary::after { display: block; content: ""; clear: both; }
+.repair-check-section > div { margin: 4px 10px; }
+.repair-check-section:has(.repair-check-error) > summary small { color: #a00018; }
+.repair-check-section:has(.repair-check-error) > summary small::before { content: "Nicht gespeichert \00b7 "; }
 .repair-check-row { display: grid; grid-template-columns: 2fr 9em 3fr 1fr; gap: 8px; align-items: center; padding: 5px 0; border-top: 1px solid #ddd; }
 .repair-check-row select, .repair-check-row textarea { width: 100%; min-width: 0; box-sizing: border-box; }
 .repair-check-row textarea { resize: vertical; min-height: 30px; }
