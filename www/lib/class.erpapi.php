@@ -34704,7 +34704,7 @@ function Firmendaten($field,$projekt="")
           case 1:
             if($aufwendung) {
               if(trim((String)$ustid) !== '') {
-                $tmperloes = $this->Firmendaten('steuer_aufwendung_inland_euermaessigt');
+                $tmperloes = $this->Firmendaten('steuer_aufwendung_inland_innergemeinschaftlich');
                 return;
               }
               if($umsatzsteuer === 'ermaessigt')
@@ -34900,7 +34900,7 @@ function Firmendaten($field,$projekt="")
               {
                 if(trim((String)$ustid) !== '')
                 {
-                  $tmperloes = $kategorie['steuer_aufwendung_inland_euermaessigt'];
+                  $tmperloes = $kategorie['steuer_aufwendung_inland_innergemeinschaftlich'];
                 }else{
                   if($umsatzsteuer === 'ermaessigt')
                   {
@@ -34972,7 +34972,7 @@ function Firmendaten($field,$projekt="")
               {
                 if(trim((String)$ustid) !== '')
                 {
-                  $tmperloes = $projectRow['steuer_aufwendung_inland_euermaessigt'];
+                  $tmperloes = $projectRow['steuer_aufwendung_inland_innergemeinschaftlich'];
                 }else{
                   if($umsatzsteuer === 'ermaessigt')
                   {
