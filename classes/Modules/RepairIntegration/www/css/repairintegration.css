@@ -159,3 +159,21 @@
 
 .repair-wg-badge { display: inline-block; padding: 3px 8px; border-radius: 3px; background: #eee; color: #444; }
 .repair-wg-recognized { background: #d9eddf; color: #215d32; }
+
+#repair-checklist h4 { margin: 14px 0 3px; }
+.repair-check-row { display: grid; grid-template-columns: 2fr 9em 3fr 1fr; gap: 8px; align-items: center; padding: 5px 0; border-top: 1px solid #ddd; }
+.repair-check-row select, .repair-check-row textarea { width: 100%; min-width: 0; box-sizing: border-box; }
+.repair-check-row textarea { resize: vertical; min-height: 30px; }
+.repair-check-error [role=status] { color: #a00018; }
+.repair-check-row [role=status] { overflow-wrap: anywhere; white-space: pre-line; }
+.repair-check-error [role=status] { grid-column: 1 / -1; }
+.repair-check-photos { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-bottom: 4px; }
+.repair-check-photos input[hidden] { display: none; }
+.repair-check-photos span { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+#repair-checklist dialog { max-width: 90vw; max-height: 90vh; padding: 10px; border: 0; }
+#repair-checklist dialog::backdrop { background: rgba(0,0,0,.7); }
+#repair-checklist dialog img { display: block; margin-top: 6px; max-width: 85vw; max-height: 80vh; }
+@media (max-width: 850px) {
+    .repair-check-row { grid-template-columns: 1fr 9em; }
+    .repair-check-row textarea, .repair-check-error [role=status] { grid-column: 1 / -1; }
+}

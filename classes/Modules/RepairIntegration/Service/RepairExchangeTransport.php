@@ -16,6 +16,31 @@ final class RepairExchangeTransport
         return $decoded;
     }
 
+    /** Private Werkstattfotos sind keine DMS-Anhaenge. */
+    public function checklistPhoto(string $number, int $id): string
+    {
+        // 3 MiB JPEG ergeben 4 MiB Base64, ggf. jedes "/" escaped, plus JSON.
+        $path = 'checklist/photo?' . http_build_query(['request_number'=>$number, 'photo_id'=>$id]);
+        $result = json_decode($this->request('GET', $path, null, 2 * 4194304 + 1024), true, 8, JSON_THROW_ON_ERROR);
+        $encoded = $result['jpeg_base64'] ?? null;
+        if (($result['success'] ?? false) !== true || !is_string($encoded) || strlen($encoded) > 4194304
+            || ($bytes = base64_decode($encoded, true)) === false) {
+            throw new \RuntimeException('INVALID_CHECKLIST_PHOTO');
+        }
+        return $bytes;
+    }
+
+    public function uploadChecklistPhoto(string $number, string $key, string $uuid, string $bytes): array
+    {
+        $data = ['request_number'=>$number, 'key'=>$key, 'client_request_id'=>$uuid,
+            'photo'=>new \CURLStringFile($bytes, 'checklist.jpg', 'image/jpeg')];
+        $result = json_decode($this->request('POST', 'checklist/photo', $data, 65536), true, 8, JSON_THROW_ON_ERROR);
+        if (($result['success'] ?? false) !== true || ($result['photo']['key'] ?? null) !== $key) {
+            throw new \RuntimeException('CHECKLIST_PHOTO_NOT_CONFIRMED');
+        }
+        return $result['photo'];
+    }
+
     public function download(string $number, array $image): string
     {
         $content = $this->request('GET','image?'.http_build_query(['request_number'=>$number,'origin_id'=>$image['origin_id']]),null,RepairImageExchangeService::MAX_BYTES);

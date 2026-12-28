@@ -293,7 +293,7 @@ class TicketCustom extends Ticket
         $tpl->Set('REPAIR_WERTGARANTIE', \Xentral\Modules\RepairIntegration\Service\RepairWertgarantie::render($details['wertgarantie'] ?? null));
         $tpl->Set('REPAIR_QUOTE_DECISION', \Xentral\Modules\RepairIntegration\Service\RepairStatusModel::render($details['quote_decision'] ?? null));
         $tpl->Set('REPAIR_SHIPPING_FEEDBACK', \Xentral\Modules\RepairIntegration\Service\RepairShippingFeedback::render($details['shipping_feedback'] ?? null));
-        $tpl->Set('REPAIR_CHECKLIST', (new \Xentral\Modules\RepairIntegration\Service\RepairChecklistService($this->app->Container->get('Database')))->renderForTicket($ticketId));
+        $tpl->Set('REPAIR_CHECKLIST', $this->repair_checklist($ticketId, $details));
         $tpl->Set('REPAIR_FORM_ROWS', $rows);
         $priceField = $type === 'wartung' ? 'wartung_paket_price_snapshot' : 'diagnosis_cost_snapshot';
         $price = $details[$priceField] ?? null;
@@ -314,6 +314,38 @@ class TicketCustom extends Ticket
         $tpl->Set('REPAIR_POSITION_TEMPLATE', htmlspecialchars($config->get('position_template_' . $type, $defaults[$type] ?? $defaults['reparatur'])));
         $tpl->Set('REPAIR_POSITION_VALUES', json_encode($values, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE));
         \Xentral\Components\Http\Session\SessionHandler::commitSession($this->app->Container->get('Session'));
+    }
+
+    private function repair_checklist(int $ticketId, array $details): string
+    {
+        if (!empty($details['anonymized_at']) || empty($details['wp_request_number'])
+            || !in_array($details['service_type'] ?? '', ['reparatur', 'wartung'], true)
+            || !$this->app->erp->RechteVorhanden('repairintegration', 'list')
+            || !$this->app->erp->RechteVorhanden('ticket', 'edit')) {
+            return '';
+        }
+        $container = $this->app->Container;
+        try {
+            $container->get('RepairImageExchangeService')->ticket($ticketId);
+        } catch (\Throwable $e) {
+            return '';
+        }
+        $service = new \Xentral\Modules\RepairIntegration\Service\RepairChecklistService($container->get('Database'));
+        $mirror = str_replace(['[', ']'], ['&#91;', '&#93;'], $service->renderForTicket($ticketId));
+        $config = $container->get('RepairConfigService');
+        if (!$config->isEnabled() || $config->getWpApiUrl() === '' || $config->getWpApiKey() === '') {
+            return '<p>Werkstatt-Checkliste (intern) &middot; Sync deaktiviert oder nicht eingerichtet. Nur Lesezugriff.</p>' . $mirror;
+        }
+        // Ein zweiter Tab desselben Tickets darf den ersten nicht abmelden.
+        $session = $container->get('Session');
+        $key = $service::tokenKey($ticketId, $details['wp_request_number']);
+        $token = $session->getValue('repair_checklist', $key);
+        if (!is_string($token) || !$session->isCsrfTokenValid($key, $token)) {
+            $token = $session->createCsrfToken($key);
+            $session->setValue('repair_checklist', $key, $token);
+        }
+        return '<div id="repair-checklist" data-ticket="' . $ticketId . '" data-csrf="' . htmlspecialchars($token, ENT_QUOTES, 'UTF-8')
+            . '"><p role="status">Interne Werkstatt-Checkliste wird geladen ...</p>' . $mirror . '</div>';
     }
 
     private function repair_adresse_block(int $ticketId, int $adresseId): string

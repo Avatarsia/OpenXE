@@ -112,8 +112,69 @@ class Repairintegration
         $this->app->erp->MenuEintrag('index.php?module=repairintegration&action=einstellungen', 'Einstellungen');
     }
 
+    private function checklistAjax(): never
+    {
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store');
+        try {
+            $type = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '')[0]));
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !in_array($type, ['application/json', 'multipart/form-data'], true)
+                || !$this->app->erp->RechteVorhanden('repairintegration', 'list')
+                || !$this->app->erp->RechteVorhanden('ticket', 'edit')) {
+                throw new \RuntimeException('FORBIDDEN');
+            }
+            $upload = null;
+            if ($type === 'multipart/form-data') {
+                $file = $_FILES['photo'] ?? [];
+                if (($file['error'] ?? null) !== UPLOAD_ERR_OK || !is_string($file['tmp_name'] ?? null)
+                    || !is_uploaded_file($file['tmp_name']) || !is_string($_POST['ticket'] ?? null)
+                    || !ctype_digit($_POST['ticket'])) {
+                    throw new \InvalidArgumentException('INVALID_ITEM');
+                }
+                $limit = \Xentral\Modules\RepairIntegration\Service\RepairChecklistService::MAX_PHOTO_BYTES;
+                $upload = file_get_contents($file['tmp_name'], false, null, 0, $limit + 1);
+                if (!$upload || strlen($upload) > $limit || strlen($upload) !== $file['size']) {
+                    throw new \InvalidArgumentException('INVALID_ITEM');
+                }
+                $data = ['ticket'=>(int)$_POST['ticket']] + $_POST;
+            } else {
+                $raw = file_get_contents('php://input', false, null, 0, 8193);
+                $data = strlen($raw) <= 8192 ? json_decode($raw, true, 8) : null;
+            }
+            if (!is_int($data['ticket'] ?? null) || $data['ticket'] < 1 || !is_string($data['csrf'] ?? null)
+                || (array_key_exists('item', $data) && !is_array($data['item']))) {
+                throw new \InvalidArgumentException('INVALID_ITEM');
+            }
+            $container = $this->app->Container;
+            $session = $container->get('Session');
+            \Xentral\Components\Http\Session\SessionHandler::commitSession($session);
+            $service = new \Xentral\Modules\RepairIntegration\Service\RepairChecklistService($container->get('Database'));
+            $config = $container->get('RepairConfigService');
+            $transport = $container->get('RepairExchangeTransport');
+            $authorize = static fn(string $key): bool => $session->isCsrfTokenValid($key, $data['csrf']);
+            $result = $upload !== null || isset($data['photo_id'])
+                ? $service->photo($data['ticket'], $config, $transport, $authorize, $data, $upload)
+                : ['checklist'=>$service->exchange($data['ticket'], $config, $transport, $authorize, $data['item'] ?? null)];
+            echo json_encode(['success' => true] + $result, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+        } catch (\Throwable $e) {
+            http_response_code(match ($e->getMessage()) {
+                'FORBIDDEN', 'TICKET_NOT_EXPORTABLE', 'AMBIGUOUS_TICKET', 'EXCHANGE_DISABLED' => 403,
+                'WP_EXCHANGE_HTTP_404' => 404,
+                'WP_EXCHANGE_HTTP_409' => 409,
+                'WP_EXCHANGE_HTTP_413' => 413,
+                'INVALID_ITEM', 'WP_EXCHANGE_HTTP_422' => 422,
+                default => 502,
+            });
+            echo '{"success":false}';
+        }
+        exit;
+    }
+
     function RepairList()
     {
+        if (($_SERVER['HTTP_X_REPAIR_CHECKLIST'] ?? '') === '1') {
+            $this->checklistAjax();
+        }
         if (!$this->app->erp->RechteVorhanden('repairintegration', 'list')) {
             $this->redirectNoRights();
             return;
@@ -222,6 +283,9 @@ class Repairintegration
 
         /** @var \Xentral\Modules\RepairIntegration\Service\RepairConfigService */
         $config = $this->app->Container->get('RepairConfigService');
+        $save = $this->app->Secure->GetPOST('submit') === 'save';
+        $valid = $save && $this->app->Container->get('Session')->isCsrfTokenValid(
+            'repair_settings', (string)$this->app->Secure->GetPOST('repair_settings_csrf'));
         $this->renderPositionSettings($config);
 
         // Meldung aus dem Redirect nach dem Generieren (siehe unten).
@@ -230,15 +294,20 @@ class Repairintegration
             $this->app->Tpl->Set('MESSAGE', $incomingMsg);
         }
 
-        if ($this->app->Secure->GetPOST('submit') === 'save') {
-            $config->set('enabled', $this->app->Secure->GetPOST('enabled') ? '1' : '0');
-            $config->set('wp_api_url', $this->app->Secure->GetPOST('wp_api_url'));
-            $config->set('wp_api_key', $this->app->Secure->GetPOST('wp_api_key'));
-            $config->set('inbound_shared_secret', $this->app->Secure->GetPOST('inbound_shared_secret'));
-            $config->set('max_retries', $this->app->Secure->GetPOST('max_retries'));
-            $config->set('retention_anonymize_years', $this->app->Secure->GetPOST('retention_anonymize_years'));
-            $config->set('notify_on_permanent_fail', $this->app->Secure->GetPOST('notify_on_permanent_fail'));
-            $this->app->Tpl->Set('MESSAGE', '<div class="info">Einstellungen gespeichert.</div>');
+        if ($save && !$valid) {
+            $this->app->Tpl->Set('MESSAGE', '<div class="error">Formular abgelaufen. Bitte erneut versuchen.</div>');
+        } elseif ($valid) {
+            try {
+                $config->setIntegration($this->app->Secure->GetPOST('enable_exchange') === '1',
+                    (string)$this->app->Secure->GetPOST('wp_api_url'), (string)$this->app->Secure->GetPOST('wp_api_key'),
+                    (string)$this->app->Secure->GetPOST('inbound_shared_secret'));
+                $config->set('max_retries', $this->app->Secure->GetPOST('max_retries'));
+                $config->set('retention_anonymize_years', $this->app->Secure->GetPOST('retention_anonymize_years'));
+                $config->set('notify_on_permanent_fail', $this->app->Secure->GetPOST('notify_on_permanent_fail'));
+                $this->app->Tpl->Set('MESSAGE', '<div class="info">Einstellungen gespeichert.</div>');
+            } catch (\InvalidArgumentException $e) {
+                $this->app->Tpl->Set('MESSAGE', '<div class="error">Aktivierung erfordert URL, API-Key und Inbound-Secret.</div>');
+            }
         }
 
         // Post/Redirect/Get: nach dem Generieren umleiten, damit ein Reload
@@ -464,7 +533,6 @@ class Repairintegration
     private function renderExchangeStatus(): string
     {
         $service = $this->app->Container->get('RepairReconcileService');
-        $config = $this->app->Container->get('RepairConfigService');
         $session = $this->app->Container->get('Session');
         $message = '';
         $job = (int)$this->app->Secure->GetPOST('exchange_job');
@@ -474,11 +542,7 @@ class Repairintegration
                 if (!$session->isCsrfTokenValid('repair_exchange', (string)$this->app->Secure->GetPOST('exchange_csrf'))) {
                     throw new \RuntimeException('Formular abgelaufen. Seite neu laden.');
                 }
-                if ($action === 'configure') {
-                    if (!$this->app->erp->RechteVorhanden('repairintegration', 'einstellungen')) throw new \RuntimeException('Keine Einstellungsberechtigung.');
-                    $config->set('sync_v2_enabled', $this->app->Secure->GetPOST('exchange_enabled') ? '1' : '0');
-                    $message = 'Status-/Bildsync-Einstellung gespeichert. Auch im WP-Plugin entsprechend einstellen.';
-                } elseif ($action === 'preview' || $action === 'apply') {
+                if ($action === 'preview' || $action === 'apply') {
                     $job = $service->start($action);
                     $service->tick($job, 3, 15);
                     $message = 'Abgleich gestartet. Der Bestand wird in fortsetzbaren Schritten geprueft.';
@@ -522,11 +586,7 @@ class Repairintegration
         if ($message !== '') $html .= '<div class="info repair-sync-message" role="status">' . $escape($message) . '</div>';
         $html .= '<div class="repair-sync-rules"><span>Letzte echte Statusänderung zählt</span>'
             . '<span>Fehlende Bilder ergänzen</span><span>Unklare Altfälle zur Entscheidung</span></div>';
-        $html .= '<details class="repair-sync-settings"' . (!$enabled ? ' open' : '') . '><summary>Sync-Einstellung</summary>'
-            . '<form method="post" class="repair-sync-form">' . $hidden . '<input type="hidden" name="exchange_action" value="configure">'
-            . '<label><input type="checkbox" name="exchange_enabled" value="1"' . ($config->get('sync_v2_enabled', '0') === '1' ? ' checked' : '')
-            . '> Status- und Bildsync aktivieren</label><button type="submit">Einstellung speichern</button></form>'
-            . '<p class="repair-sync-muted">Die Integration und der Status-/Bildsync müssen auch im WP-Plugin aktiviert sein.</p></details>';
+        $html .= '<p class="repair-sync-muted">Die WordPress-Integration muss in den Reparatur-Einstellungen und im WP-Plugin aktiviert sein.</p>';
         $html .= '<div class="repair-sync-actions"><div><h3>Bestand abgleichen</h3>'
             . '<p>Vorschau: Unterschiede prüfen. Abgleich: Status übernehmen und fehlende Bilder ergänzen.</p></div>'
             . '<form method="post" class="repair-sync-form">' . $hidden

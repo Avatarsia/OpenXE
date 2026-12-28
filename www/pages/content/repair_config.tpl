@@ -7,11 +7,12 @@
     <div id="tabs-1">
         [MESSAGE]
         <form method="post">
+            <input type="hidden" name="repair_settings_csrf" value="[REPAIR_SETTINGS_CSRF]">
             <table class="mkTableFormular">
                 <tr><td colspan="2"><h2>WordPress-Integration</h2></td></tr>
                 <tr>
                     <td width="200">Aktiviert:</td>
-                    <td><input type="checkbox" name="enabled" value="1"[ENABLED]></td>
+                    <td><label><input type="checkbox" name="enable_exchange" value="1"[ENABLED]> WordPress-Sync inkl. Status, Bilder und interner Checkliste</label></td>
                 </tr>
                 <tr>
                     <td>WP API-URL:</td>

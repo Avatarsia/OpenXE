@@ -34,7 +34,27 @@ final class RepairConfigService
 
     public function isEnabled(): bool
     {
-        return $this->get('enabled', '0') === '1';
+        // Historische V1-Installationen erst nach bewusstem Einschalten freigeben.
+        return $this->get('enabled', '0') === '1' && $this->get('sync_v2_enabled', '0') === '1';
+    }
+
+    public function setIntegration(bool $enabled, string $url, string $key, string $secret): void
+    {
+        if ($enabled && (trim($url) === '' || trim($key) === '' || trim($secret) === '')) {
+            throw new \InvalidArgumentException('INCOMPLETE_CONFIGURATION');
+        }
+        $this->db->beginTransaction();
+        try {
+            $this->set('wp_api_url', $url);
+            $this->set('wp_api_key', $key);
+            $this->set('inbound_shared_secret', $secret);
+            if ($enabled) $this->set('sync_v2_enabled', '1');
+            $this->set('enabled', $enabled ? '1' : '0');
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            throw $e;
+        }
     }
 
     public function getWpApiUrl(): string

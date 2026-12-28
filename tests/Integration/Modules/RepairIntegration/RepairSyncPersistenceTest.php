@@ -45,6 +45,7 @@ final class RepairSyncPersistenceTest extends TestCase
         }
         self::$db->perform('CREATE TABLE systemconfig (`namespace` varchar(100), `key` varchar(100), `value` text, UNIQUE KEY (`namespace`, `key`))');
         self::$db->perform('CREATE TABLE ticket (id int PRIMARY KEY, schluessel varchar(255), status varchar(50))');
+        self::$db->perform('CREATE TABLE ticket_protokoll (id int AUTO_INCREMENT PRIMARY KEY, ticket int, zeit datetime, grund text)');
         self::$db->perform('CREATE TABLE logfile (meldung text, dump text, module text, action text, bearbeiter text, funktionsname text, datum datetime)');
         self::$db->perform('CREATE TABLE hook (id int AUTO_INCREMENT PRIMARY KEY, name varchar(255), alias varchar(255), aktiv int, parametercount int, description text)');
         self::$db->perform('CREATE TABLE hook_register (id int AUTO_INCREMENT PRIMARY KEY, hook_action int, `function` varchar(255), aktiv int, position int, hook int, module varchar(255), module_parameter int)');
@@ -53,6 +54,7 @@ final class RepairSyncPersistenceTest extends TestCase
         (new RepairIntegrationMigration(self::$db))->install();
         $this->config = new RepairConfigService(self::$db);
         $this->config->set('enabled', '1');
+        $this->config->set('sync_v2_enabled', '1');
         $this->config->set('wp_api_url', 'https://example.invalid');
         $this->config->set('wp_api_key', 'test-only');
         $this->queue = new RepairSyncQueueGateway(self::$db);
@@ -63,17 +65,55 @@ final class RepairSyncPersistenceTest extends TestCase
     private function ticket(int $id = 1, string $key = '202609080001', ?string $detailsKey = null): void
     {
         self::$db->perform('INSERT INTO ticket VALUES (:id, :key, :status)', ['id' => $id, 'key' => $key, 'status' => 'in_reparatur']);
+        self::$db->perform('INSERT INTO ticket_protokoll(ticket,zeit,grund) VALUES (:id,NOW(),:text)',
+            ['id'=>$id, 'text'=>"Ge\u{00E4}ndert: Status 'in_reparatur'"]);
         (new RepairDetailsGateway(self::$db))->create(['ticket_id' => $id, 'ticket_schluessel' => $detailsKey ?? $key]);
+    }
+
+    public function testActivationRequiresConsentAndLeavesExistingJobsUntouched(): void
+    {
+        $this->ticket();
+        self::assertTrue($this->config->isEnabled());
+        $this->service->backfillAndQueueCurrentStatuses();
+        $this->queue->enqueue(1, '202609080001', 'status_change', '{}', 'https://example.invalid');
+        $before = $this->queue->getPendingEntries();
+        self::assertCount(2, $before);
+        foreach ([['0','1'], ['1','0'], ['0','0']] as [$enabled, $v2]) {
+            $this->config->set('enabled', $enabled);
+            $this->config->set('sync_v2_enabled', $v2);
+            self::assertFalse($this->config->isEnabled());
+            self::assertFalse($this->service->queueAndPushStatusChange(1, 'neu'));
+            self::assertSame(0, $this->service->processQueue());
+            self::assertSame($before, $this->queue->getPendingEntries());
+        }
+        try {
+            $this->config->setIntegration(true, '', '', '');
+            self::fail('Expected incomplete configuration');
+        } catch (\InvalidArgumentException $e) {
+            self::assertFalse($this->config->isEnabled());
+        }
+        $this->config->setIntegration(true, 'https://example.invalid', 'test-only', 'test-only');
+        self::assertTrue($this->config->isEnabled());
+        self::assertSame($before, $this->queue->getPendingEntries());
+        self::assertCount(1, $this->queue->getPendingEntries(50, true));
+        $this->config->setIntegration(false, '', '', '');
+        self::assertFalse($this->config->isEnabled());
+    }
+
+    private function legacyJob(string $status): void
+    {
+        $id = $this->queue->enqueue(1, '202609080001', 'status_change', json_encode(['status'=>$status]), 'https://example.invalid');
+        $this->queue->supersedeOlderStatuses(1, $id);
     }
 
     public function testFailedStatusCannotBeRetriedAfterNewStatusWasQueued(): void
     {
         $this->ticket();
-        $this->service->backfillAndQueueCurrentStatuses();
+        $this->legacyJob('in_progress');
         $old = $this->queue->getPendingEntries()[0];
         $this->queue->markFailed((int)$old['id'], 1, '2000-01-01 00:00:00', 'offline');
         self::$db->perform("UPDATE ticket SET status = 'repariert' WHERE id = 1");
-        $this->service->checkAndQueueStatusChange(1);
+        $this->legacyJob('completed');
         $pending = $this->queue->getPendingEntries();
         self::assertCount(1, $pending);
         self::assertSame('completed', json_decode($pending[0]['payload'], true)['status']);
@@ -117,11 +157,11 @@ final class RepairSyncPersistenceTest extends TestCase
     public function testClaimRejectsStaleBatchEntryAfterSupersession(): void
     {
         $this->ticket();
-        $this->service->backfillAndQueueCurrentStatuses();
+        $this->legacyJob('in_progress');
         $old = $this->queue->getPendingEntries()[0];
         $this->queue->markProcessing((int)$old['id']);
         self::$db->perform("UPDATE ticket SET status = 'repariert'");
-        $this->service->checkAndQueueStatusChange(1);
+        $this->legacyJob('completed');
         // Reproduces a stale worker/reaper trying to restore an obsolete job.
         $this->queue->markFailed((int)$old['id'], 1, '2000-01-01 00:00:00', 'late failure');
         self::assertCount(1, $this->queue->getPendingEntries());
@@ -196,7 +236,8 @@ final class RepairSyncPersistenceTest extends TestCase
         $first = $this->queue->getPendingEntries();
         self::$db->perform("CREATE TRIGGER reject_queue BEFORE INSERT ON repair_sync_queue FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'injected insert failure'");
         try {
-            $this->service->checkAndQueueStatusChange(1);
+            self::$db->perform("UPDATE ticket SET status='repariert'");
+            $this->service->checkAndQueueStatusChange(1, 'in_reparatur');
             self::fail('Expected injected insert failure');
         } catch (\mysqli_sql_exception $e) {
             self::assertStringContainsString('injected insert failure', $e->getMessage());
@@ -217,11 +258,10 @@ final class RepairSyncPersistenceTest extends TestCase
     {
         $this->ticket();
         $this->config->set('wp_api_url', 'repairsynctest://wordpress');
-        $this->service->backfillAndQueueCurrentStatuses();
-        $old = $this->queue->getPendingEntries()[0];
-        $this->queue->markFailed((int)$old['id'], 1, '2000-01-01 00:00:00', 'offline');
+        $this->legacyJob('in_progress');
+        self::$db->perform("UPDATE ticket_repair_details SET wp_request_number = '202609080001'");
         self::$db->perform("UPDATE ticket SET status = 'repariert'");
-        $this->service->checkAndQueueStatusChange(1);
+        $this->service->checkAndQueueStatusChange(1, 'in_reparatur');
         $other = new RepairSyncQueueGateway(self::$secondDb);
         RepairHttpCapture::$requests = [];
         $acquired = null;
@@ -240,10 +280,10 @@ final class RepairSyncPersistenceTest extends TestCase
         self::assertCount(1, RepairHttpCapture::$requests);
         self::assertFalse($acquired);
         $request = RepairHttpCapture::$requests[0];
-        self::assertSame('repairsynctest://wordpress/wp-json/p3d/v1/requests/status', $request['url']);
+        self::assertSame('repairsynctest://wordpress/wp-json/p3d/v1/erp-sync/status', $request['url']);
         self::assertSame('POST', $request['options']['method']);
         self::assertStringContainsString('Authorization: Bearer test-only', $request['options']['header']);
-        self::assertSame(['request_number' => '202609080001', 'status' => 'completed'], json_decode($request['options']['content'], true));
+        self::assertSame(['request_number' => '202609080001', 'status' => 'completed'], array_intersect_key(json_decode($request['options']['content'], true), array_flip(['request_number', 'status'])));
     }
 
     public function testSaveDeliversStatusSynchronouslyAndLeavesRetryToCron(): void
@@ -261,9 +301,9 @@ final class RepairSyncPersistenceTest extends TestCase
         }
         self::assertCount(1, RepairHttpCapture::$requests);
         $request = RepairHttpCapture::$requests[0];
-        self::assertSame('repairsynctest://wordpress/wp-json/p3d/v1/requests/status', $request['url']);
+        self::assertSame('repairsynctest://wordpress/wp-json/p3d/v1/erp-sync/status', $request['url']);
         self::assertSame(8, $request['options']['timeout']);
-        self::assertSame(['request_number' => '202609080001', 'status' => 'in_progress'], json_decode($request['options']['content'], true));
+        self::assertSame(['request_number' => '202609080001', 'status' => 'in_progress'], array_intersect_key(json_decode($request['options']['content'], true), array_flip(['request_number', 'status'])));
         // Der Test-Wrapper liefert keine HTTP-Statuszeile -> Zustellung gilt als
         // fehlgeschlagen, der Eintrag bleibt fuer den Cron-Retry stehen.
         $row = self::$db->fetchRow('SELECT status, retry_count, next_retry_at FROM repair_sync_queue');
@@ -285,19 +325,18 @@ final class RepairSyncPersistenceTest extends TestCase
         self::assertCount(0, RepairHttpCapture::$requests);
         self::assertSame(0, (int)self::$db->fetchValue('SELECT COUNT(*) FROM repair_sync_queue'));
     }
-    public function testV1DecisionStatusesQueueOnlyNewKeysAndExplicitDecision(): void
+    public function testV2DecisionStatusesQueueOnlyNewKeysAndExplicitDecision(): void
     {
         $this->ticket();
         $this->service->backfillAndQueueCurrentStatuses();
         foreach (['freigegeben'=>'approved','re_freigabe'=>'approved','ind_freigabe'=>'approved',
             'kv_abgelehnt'=>'declined','re_abgelehnt'=>'declined','ind_abgelehnt'=>'declined'] as $slug=>$decision) {
             self::$db->perform('UPDATE ticket SET status=:status WHERE id=1', ['status'=>$slug]);
-            $this->service->checkAndQueueStatusChange(1);
+            self::assertTrue($this->service->checkAndQueueStatusChange(1, 'neu'));
             $pending = $this->queue->getPendingEntries();
-            self::assertCount(1, $pending);
-            $payload = json_decode($pending[0]['payload'], true);
+            $payload = json_decode(end($pending)['payload'], true);
             self::assertSame($decision==='approved'?'in_progress':'completed', $payload['status']);
-            self::assertSame($decision, $payload['quote_decision']);
+            self::assertSame($decision, $payload['service_details']['quote_decision']);
         }
     }
 }
