@@ -280,7 +280,7 @@ async function repairChecklistEditor(root) {
         row.message = add(bar, 'span');
         row.message.setAttribute('aria-live', 'polite');
     }
-    function row(parent, item) {
+    function row(parent, item, progress) {
         const line = add(parent, 'div');
         line.className = 'repair-check-row';
         add(line, 'span', item.label);
@@ -338,6 +338,7 @@ async function repairChecklistEditor(root) {
             rowData.version++;
             if (note.value !== remote.note) note.value = remote.note;
             state.value = remote.state || '';
+            progress();
         }
         async function save() {
             if (!dirty || saving || blocked) return;
@@ -355,6 +356,7 @@ async function repairChecklistEditor(root) {
                 if (!dirty) {
                     if (note.value !== saved.note) note.value = saved.note;
                     state.value = saved.state || '';
+                    progress();
                     pending.delete(line);
                     status.textContent = 'Gespeichert';
                     line.classList.remove('repair-check-error');
@@ -377,6 +379,7 @@ async function repairChecklistEditor(root) {
             }
         }
         function schedule(delay) {
+            progress();
             rowData.version++;
             if (blocked || conflict) return;
             pending.add(line);
@@ -400,9 +403,23 @@ async function repairChecklistEditor(root) {
         info.setAttribute('aria-live', 'polite');
         dialog = add(panel, 'dialog');
         button(dialog, 'Schliessen', () => dialog.close());
+        // Beim Wechsel vom lokalen Spiegel zum Editor bereits geoeffnete Bereiche erhalten.
+        const opened = new Set(Array.from(root.querySelectorAll('details[data-section][open]'), el => el.dataset.section));
         for (const section of list.sections) {
-            add(panel, 'h4', section.label);
-            section.items.forEach(item => row(panel, item));
+            const details = add(panel, 'details');
+            details.className = 'repair-check-section';
+            details.dataset.section = section.key;
+            details.open = opened.has(section.key);
+            const summary = add(details, 'summary', section.label);
+            const count = add(summary, 'small');
+            count.setAttribute('aria-live', 'polite');
+            function progress() {
+                const done = Array.from(details.querySelectorAll('select')).filter(el => el.value !== '').length;
+                const text = done + ' von ' + section.items.length + ' erledigt';
+                if (count.textContent !== text) count.textContent = text;
+            }
+            section.items.forEach(item => row(details, item, progress));
+            progress();
         }
         if (Array.isArray(list.private_photos)) {
             for (const key of ['eingang_fotos', 'eingang_seriennummer']) {

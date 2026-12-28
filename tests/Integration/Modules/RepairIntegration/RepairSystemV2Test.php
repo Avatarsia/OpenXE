@@ -408,6 +408,20 @@ final class RepairSystemV2Test extends TestCase
         self::assertSame($payload, $this->db->fetchValue('SELECT payload FROM repair_checklist'));
     }
 
+    public function testChecklistMirrorStartsCollapsedAndCountsOnlyAnsweredItems(): void
+    {
+        $list = $this->checklist(1);
+        $list['sections'][0]['items'][] = ['state'=>'ok'];
+        $list['sections'][0]['items'][] = ['state'=>'na'];
+        $list['sections'][0]['items'][] = ['state'=>null];
+        $list['sections'][] = ['key'=>'endkontrolle', 'label'=>'Endkontrolle', 'items'=>[['state'=>null]]];
+        $html = RepairChecklistService::render(json_encode($list));
+        self::assertSame(2, substr_count($html, '<details '));
+        self::assertStringNotContainsString(' open', $html);
+        self::assertStringContainsString('<summary>Diagnose<small>3 von 5 erledigt</small></summary>', $html);
+        self::assertStringContainsString('<summary>Endkontrolle<small>0 von 1 erledigt</small></summary>', $html);
+    }
+
     public function testChecklistKeepsNewestRevisionAndEscapesOutput(): void
     {
         $this->push();

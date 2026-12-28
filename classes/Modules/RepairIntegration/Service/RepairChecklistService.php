@@ -167,12 +167,15 @@ final class RepairChecklistService
         $rows = '';
         foreach ($checklist['sections'] as $section) {
             $items = [];
+            $done = 0;
             foreach ($section['items'] ?? [] as $item) {
+                if (isset($states[$item['state'] ?? ''])) $done++;
                 $items[] = $escape($item['label'] ?? '') . ': ' . ($states[$item['state'] ?? ''] ?? '<em>offen</em>')
                     . (($item['note'] ?? '') !== '' ? ' (' . nl2br($escape($item['note'])) . ')' : '');
             }
-            $rows .= '<tr><td width="145" valign="top"><strong>' . $escape($section['label'] ?? '') . ':</strong></td><td>'
-                . implode('<br>', $items) . '</td></tr>';
+            $rows .= '<details class="repair-check-section" data-section="' . $escape($section['key'] ?? '') . '">'
+                . '<summary>' . $escape($section['label'] ?? '') . '<small>' . $done . ' von ' . count($items) . ' erledigt</small></summary>'
+                . '<div>' . implode('<br>', $items) . '</div></details>';
         }
         $updated = '';
         if (is_string($checklist['updated_at_utc'] ?? null)) {
@@ -180,7 +183,7 @@ final class RepairChecklistService
                 ->setTimezone(new \DateTimeZone('Europe/Berlin'))->format('d.m.Y H:i')
                 . (($checklist['updated_by'] ?? '') !== '' ? ', ' . $escape($checklist['updated_by']) : '');
         }
-        return '<fieldset><legend>Werkstatt-Checkliste' . $updated . '</legend><table width="100%" class="mkTableFormular">' . $rows . '</table></fieldset>';
+        return '<fieldset><legend>Werkstatt-Checkliste' . $updated . '</legend>' . $rows . '</fieldset>';
     }
 
     /** Uebernimmt nur bekannte Schluessel, damit kein fremder Inhalt gespeichert wird. */
