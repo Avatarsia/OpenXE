@@ -105,17 +105,29 @@ final class LexwareOfficeService
             throw new LexwareOfficeException('Die Rechnung enthält keine Positionen.');
         }
 
-        // PDF muss vor dem Voucher existieren: ein nachtraeglicher Upload ist
-        // nicht moeglich (Rechnung gilt danach als uebertragen).
-        $this->ensureArchivedPdf('rechnung', $invoiceId);
-
-        $contactId = $this->resolveContact($apiKey, $invoice);
+        // Vor jedem Kontakt-Lookup einmalig mappen und gegen das Original pruefen.
+        // Beim Kontaktwechsel bleibt der gepruefte Beleg unveraendert.
         $payload = $this->mapper->mapVoucherPayload(
             $invoice,
             $positions,
-            $contactId,
+            '',
             $this->config->getDefaultCategoryId()
         );
+        $type = $invoice['xmlrechnung'] ?? 0;
+        $xml = null;
+        $withPdf = true;
+        if ($this->erp !== null && $this->erp->GetXMLRechnungstypenDoctypeFromDBValueIsXML($type)) {
+            $xml = $this->readArchivedXml($invoiceId, $invoice, $payload);
+            $withPdf = $this->erp->GetXMLRechnungstypFromDBValueHasPDF($type);
+        } elseif ($this->erp === null && (int)$type > 0) {
+            throw new LexwareOfficeException('XML-Rechnung kann ohne erpAPI nicht gelesen werden.');
+        }
+        if ($withPdf) {
+            $this->ensureArchivedPdf('rechnung', $invoiceId);
+        }
+
+        $contactId = $this->resolveContact($apiKey, $invoice);
+        $payload['contactId'] = $contactId;
 
         // D1: Deterministischer Idempotency-Key aus OpenXE-Invoice-ID + Belegnr.
         // Falls persistInvoiceMapping() nach erfolgreichem createVoucher() fehlschlaegt
@@ -164,12 +176,7 @@ final class LexwareOfficeService
                 // Stufe 0 (persistierte ID) ueberspringt.
                 $invoice['adresse_lexware_contact_id'] = '';
                 $contactId = $this->resolveContact($apiKey, $invoice);
-                $payload = $this->mapper->mapVoucherPayload(
-                    $invoice,
-                    $positions,
-                    $contactId,
-                    $this->config->getDefaultCategoryId()
-                );
+                $payload['contactId'] = $contactId;
                 $invoiceResponse = $this->client->createVoucher($apiKey, $payload, $idempotencyKey);
             } else {
                 throw $e;
@@ -184,10 +191,27 @@ final class LexwareOfficeService
             $this->persistContactMapping((int)$invoice['adresse'], $contactId);
         }
 
-        // PDF an den Voucher anhaengen. Best-Effort: ein Fehler beim Upload
-        // soll die persistierte Invoice-ID NICHT verlieren — der Voucher
-        // existiert in Lexware bereits, das PDF kann nachgeholt werden.
-        $pdfUploadError = $this->tryUploadInvoicePdf($apiKey, $invoiceId, $lexwareInvoiceId, $invoice);
+        // Bei Teilfehlern bleibt die Beleg-ID erhalten. Auch beim Stapel-Upload
+        // darf ein fehlendes Original nicht als Erfolg gelten.
+        $errors = [];
+        if ($xml !== null) {
+            try {
+                $this->client->uploadXmlToVoucher($apiKey, $lexwareInvoiceId, $xml['filename'], $xml['contents']);
+            } catch (\Throwable $e) {
+                $errors[] = 'XML-Upload fehlgeschlagen: '.$e->getMessage();
+            }
+        }
+        $pdfUploadError = $withPdf ? $this->tryUploadInvoicePdf($apiKey, $invoiceId, $lexwareInvoiceId, $invoice) : null;
+        if ($xml !== null && $pdfUploadError !== null) {
+            $errors[] = $pdfUploadError;
+        }
+        if ($errors) {
+            throw new LexwareOfficeException(sprintf(
+                'Lexware-Beleg %s wurde angelegt. Bitte Anhaenge dort pruefen und ergaenzen. %s',
+                $lexwareInvoiceId,
+                implode(' ', $errors)
+            ));
+        }
 
         // B1/D5: notice enthaelt nur IDs, damit im Produktions-Logfile keine
         // Kunden-PII (Name, Adresse, Email, Telefon, Rechnungsposten) landen.
@@ -217,6 +241,109 @@ final class LexwareOfficeService
             'response' => $invoiceResponse,
             'pdfUploadError' => $pdfUploadError,
         ];
+    }
+
+    /** @return array{filename: string, contents: string} */
+    private function readArchivedXml(int $invoiceId, array $invoice, array $payload): array
+    {
+        if (empty($invoice['schreibschutz']) || !empty($invoice['zuarchivieren'])) {
+            throw new LexwareOfficeException('Bitte die aktuelle XML-Rechnung vor der Uebertragung archivieren.');
+        }
+        // RechnungArchiviereXML speichert die Originaldatei unter dieser DMS-Zuordnung.
+        $filename = str_replace('-', '', $invoice['datum']).'_RE'.$invoice['belegnr'].'.xml';
+        $rows = $this->db->fetchAll(
+            "SELECT DISTINCT v.id
+               FROM datei_stichwoerter s
+               JOIN datei d ON d.id = s.datei
+               JOIN datei_version v ON v.datei = d.id
+              WHERE s.subjekt = 'rechnung' AND s.objekt = 'rechnung' AND s.parameter = :invoice
+                AND d.geschuetzt = 1 AND COALESCE(d.geloescht, 0) = 0
+                AND v.dateiname = :filename
+                AND v.version = (SELECT MAX(n.version) FROM datei_version n WHERE n.datei = d.id)
+              LIMIT 2",
+            ['invoice' => (string)$invoiceId, 'filename' => $filename]
+        );
+        if (count($rows) !== 1 || preg_match('~[\x00-\x1f"/\\\\]~', $filename)) {
+            throw new LexwareOfficeException('Kein eindeutiges geschuetztes XML-Original zur Rechnung im Archiv.');
+        }
+        $version = (int)$rows[0]['id'];
+        $path = realpath($this->erp->GetDateiPfadVersion($version));
+        $root = realpath($this->resolveUserdataDir().'/dms/'.$this->resolveDbName());
+        if (!$path || !$root || !str_starts_with($path, $root.DIRECTORY_SEPARATOR) || basename($path) !== (string)$version) {
+            throw new LexwareOfficeException('XML-Original im DMS nicht gefunden.');
+        }
+        // Die geprueften Bytes hochladen, ohne erneutes Rendern oder Serialisieren.
+        $limit = LexwareOfficeApiClient::MAX_UPLOAD_FILE_BYTES;
+        $contents = @file_get_contents($path, false, null, 0, $limit + 1);
+        $dom = new \DOMDocument();
+        if (!$contents || strlen($contents) > $limit || !@$dom->loadXML($contents, LIBXML_NONET) || $dom->doctype) {
+            throw new LexwareOfficeException('XML-Original unlesbar, ungueltig oder groesser als 5 MB.');
+        }
+        $xpath = new \DOMXPath($dom);
+        $xpath->registerNodeNamespaces = false;
+        $xpath->registerNamespace('cac', 'urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2');
+        $xpath->registerNamespace('ubl', 'urn:oasis:names:specification:ubl:schema:xsd:Invoice-2');
+        $xpath->registerNamespace('cbc', 'urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2');
+        if ($xpath->evaluate('string(/ubl:Invoice/cbc:ID)') !== (string)$invoice['belegnr']
+            || $xpath->evaluate('string(/ubl:Invoice/cbc:IssueDate)') !== $invoice['datum']) {
+            throw new LexwareOfficeException('XML-Original passt nicht zu Belegnummer und Rechnungsdatum.');
+        }
+
+        $this->assertXmlAmounts($xpath, $payload);
+
+        return ['filename' => $filename, 'contents' => $contents];
+    }
+
+    private function assertXmlAmounts(\DOMXPath $xpath, array $payload): void
+    {
+        $currency = $xpath->query('/ubl:Invoice/cbc:DocumentCurrencyCode');
+        if ($currency->length !== 1 || trim($currency->item(0)->textContent) !== 'EUR') {
+            throw new LexwareOfficeException('Lexware Office erwartet eine XML-Rechnung in EUR.');
+        }
+
+        // Der Umsatz ist der Bruttobetrag vor Vorauszahlungen, nicht der offene Betrag.
+        $gross = $this->xmlCents($xpath, '/ubl:Invoice/cac:LegalMonetaryTotal/cbc:TaxInclusiveAmount');
+        $tax = $this->xmlCents($xpath, '/ubl:Invoice/cac:TaxTotal/cbc:TaxAmount');
+        if ($gross !== (int)round($payload['totalGrossAmount'] * 100)
+            || $tax !== (int)round($payload['totalTaxAmount'] * 100)) {
+            throw new LexwareOfficeException('Brutto oder Steuer im XML-Original weicht vom Lexware-Beleg ab.');
+        }
+
+        // Gleiche Summen koennen unterschiedliche Aufteilungen auf Steuersaetze verdecken.
+        $groups = [];
+        foreach ($xpath->query('/ubl:Invoice/cac:TaxTotal/cac:TaxSubtotal') as $subtotal) {
+            $rate = trim($xpath->evaluate('string(cac:TaxCategory/cbc:Percent)', $subtotal));
+            if (!preg_match('/^\d{1,3}(?:\.\d{1,2})?$/D', $rate)) {
+                throw new LexwareOfficeException('Steuersatz im XML-Original fehlt oder ist ungueltig.');
+            }
+            $key = (int)round((float)$rate * 100);
+            $net = $this->xmlCents($xpath, 'cbc:TaxableAmount', $subtotal);
+            $vat = $this->xmlCents($xpath, 'cbc:TaxAmount', $subtotal);
+            $groups[$key] ??= [0, 0];
+            $groups[$key][0] += $net + $vat;
+            $groups[$key][1] += $vat;
+        }
+        $items = [];
+        foreach ($payload['voucherItems'] as $item) {
+            $items[(int)round($item['taxRatePercent'] * 100)] = [
+                (int)round($item['amount'] * 100), (int)round($item['taxAmount'] * 100),
+            ];
+        }
+        ksort($groups);
+        ksort($items);
+        if ($groups !== $items) {
+            throw new LexwareOfficeException('Steueraufteilung im XML-Original weicht vom Lexware-Beleg ab.');
+        }
+    }
+
+    private function xmlCents(\DOMXPath $xpath, string $path, ?\DOMNode $context = null): int
+    {
+        $nodes = $xpath->query($path, $context);
+        if ($nodes->length !== 1 || $nodes->item(0)->getAttribute('currencyID') !== 'EUR'
+            || !preg_match('/^(-?)(\d{1,15})(?:\.(\d{1,2}))?$/D', trim($nodes->item(0)->textContent), $parts)) {
+            throw new LexwareOfficeException('Betrag im XML-Original fehlt oder ist kein eindeutiger EUR-Centbetrag.');
+        }
+        return (int)($parts[1].$parts[2].str_pad($parts[3] ?? '', 2, '0'));
     }
 
     /**

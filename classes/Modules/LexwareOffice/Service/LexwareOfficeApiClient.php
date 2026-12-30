@@ -24,7 +24,7 @@ final class LexwareOfficeApiClient
     // Worker fuer MAX_RETRIES * 24h blockieren.
     private const MAX_RETRY_AFTER_SECONDS = 60;
     // Lexware-Limit fuer Voucher-File-Uploads: 5 MB pro Datei (PDF/JPG/PNG/XML).
-    private const MAX_UPLOAD_FILE_BYTES = 5 * 1024 * 1024;
+    public const MAX_UPLOAD_FILE_BYTES = 5 * 1024 * 1024;
 
     public function __construct(private ?Client $client = null)
     {
@@ -131,6 +131,21 @@ final class LexwareOfficeApiClient
         }
 
         return $this->request('POST', 'vouchers', $apiKey, $options);
+    }
+
+    public function uploadXmlToVoucher(string $apiKey, string $voucherId, string $filename, string $xml): void
+    {
+        $response = $this->request('POST', sprintf('vouchers/%s/files', rawurlencode($voucherId)), $apiKey, [
+            'multipart' => [[
+                'name' => 'file',
+                'contents' => $xml,
+                'filename' => $filename,
+                'headers' => ['Content-Type' => 'application/xml'],
+            ]],
+        ]);
+        if (empty($response['id'])) {
+            throw new LexwareOfficeException('Lexware Office hat keine Datei-ID zur XML-Rechnung geliefert.');
+        }
     }
 
     /**
