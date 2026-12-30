@@ -2566,7 +2566,8 @@ class Rechnung extends GenRechnung
     }
 
     $sql = "SELECT id, rechnungstyp FROM gruppen WHERE aktiv and rechnungstyp >= 0";
-    $gruppen = $this->app->DB->SelectArr($sql);
+    $rechnungstyp = null;
+    $gruppen = $this->app->DB->SelectArr($sql) ?: [];
 
     foreach ($gruppen as $gruppe) {
         if ($this->app->erp->IsAdresseInGruppe($data['adresse'],$gruppe['id'])) {

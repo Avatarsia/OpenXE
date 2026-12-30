@@ -102,10 +102,14 @@ $makeDelivery = static function (int $id, int $order, float $quantity) use ($db)
     $db->Query("INSERT INTO lieferschein_position (lieferschein, artikel, menge) VALUES ($id, 1, $quantity)");
 };
 
+$db->Query('UPDATE rechnung SET ist = 20.00 WHERE id = 1');
 $erp->BelegFreigabe('rechnung', 1);
+expect('20.00', (string)$db->Select('SELECT angezahlt FROM rechnung WHERE id = 1'), 'Invoice release captures the advance payment');
 expect(18.0, $stock(), 'Invoice release debits both stock positions by default');
 expect(0, (int)$db->Select('SELECT COUNT(*) FROM lager_bewegung WHERE artikel = 2'), 'Services stay unbooked');
+$db->Query('UPDATE rechnung SET ist = 226.00 WHERE id = 1');
 $erp->BelegFreigabe('rechnung', 1);
+expect('20.00', (string)$db->Select('SELECT angezahlt FROM rechnung WHERE id = 1'), 'Later payments do not change the issued invoice');
 expect(18.0, $stock(), 'Release retry is idempotent');
 
 $makeDelivery(1, 1, 1);
