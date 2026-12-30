@@ -14,6 +14,7 @@
 ?>
 <?php
 
+use Xentral\Modules\DhlBilling\BillingPage;
 use Xentral\Modules\LexwareOffice\Exception\LexwareOfficeException;
 use Xentral\Modules\LexwareOffice\Service\LexwareOfficeService;
 
@@ -33,6 +34,7 @@ class Lexwareoffice
 
     $this->app->ActionHandlerInit($this);
     $this->app->ActionHandler('edit','LexwareOfficeEdit');
+    $this->app->ActionHandler('dhl','LexwareOfficeDhl');
     $this->app->ActionHandler('upload','LexwareOfficeUpload');
     $this->app->ActionHandler('upload_creditnote','LexwareOfficeUploadCreditNote');
     $this->app->ActionHandler('upload_and_mark_paid','LexwareOfficeUploadAndMarkPaid');
@@ -45,10 +47,28 @@ class Lexwareoffice
     $this->app->ActionHandlerListen($app);
   }
 
-  public function LexwareOfficeEdit()
+  private function menu(): void
   {
     $this->app->erp->MenuEintrag('index.php?module=einstellungen&action=list','Zur&uuml;ck');
     $this->app->erp->MenuEintrag('index.php?module=lexwareoffice&action=edit','Lexware Office');
+    if($this->CheckRights()) {
+      $this->app->erp->MenuEintrag('index.php?module=lexwareoffice&action=dhl','DHL-Rechnungen');
+    }
+  }
+
+  public function LexwareOfficeDhl(): void
+  {
+    if(!$this->CheckRights()) {
+      $this->app->Tpl->Set('PAGE','Keine Berechtigung.');
+      return;
+    }
+    $this->menu();
+    (new BillingPage())->render($this->app);
+  }
+
+  public function LexwareOfficeEdit()
+  {
+    $this->menu();
 
     $service = $this->getService();
     $message = '';

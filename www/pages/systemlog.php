@@ -957,7 +957,7 @@ class Systemlog {
     }
 
     ob_start();
-    phpinfo();
+    phpinfo(INFO_ALL & ~INFO_ENVIRONMENT & ~INFO_VARIABLES);
     $phpinfo = ob_get_clean();
     
     $phpinfo = explode('<body>',$phpinfo,2);

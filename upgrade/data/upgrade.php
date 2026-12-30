@@ -617,6 +617,12 @@ function upgrade_main(string $directory,bool $verbose, bool $check_git, bool $do
                 SELECT 'DHL REST Sendungsverfolgung', '', 'periodisch', '2020-01-01 00:00:00',
                        '2020-01-01 00:00:00', 1, 1, 'cronjob', 'dhl_tracking', 1, 0, 0, 1, '', ''
                 WHERE NOT EXISTS (SELECT 1 FROM prozessstarter WHERE parameter = 'dhl_tracking')";
+            $upgrade_sql[] = "INSERT INTO prozessstarter
+                (bezeichnung, bedingung, art, startzeit, letzteausfuerhung, periode, recommended_period,
+                 typ, parameter, aktiv, mutex, mutexcounter, firma, art_filter, status)
+                SELECT 'DHL Abrechnungsimport', '', 'periodisch', '2020-01-01 00:00:00',
+                       '2020-01-01 00:00:00', 15, 15, 'cronjob', 'dhl_billing', 0, 0, 0, 1, '', ''
+                WHERE NOT EXISTS (SELECT 1 FROM prozessstarter WHERE parameter = 'dhl_billing')";
         }
         echo_out(count($upgrade_sql)." upgrade statements\n");
 
