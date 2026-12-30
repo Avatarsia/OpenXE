@@ -166,6 +166,7 @@
 .repair-check-section > summary small { float: right; margin-left: 8px; color: #435b69; font-size: 12px; font-weight: 400; }
 .repair-check-section > summary::after { display: block; content: ""; clear: both; }
 .repair-check-section > div { margin: 4px 10px; }
+.repair-check-issue { color: #b00020; }
 .repair-check-section:has(.repair-check-error) > summary small { color: #a00018; }
 .repair-check-section:has(.repair-check-error) > summary small::before { content: "Nicht gespeichert \00b7 "; }
 .repair-check-row { display: grid; grid-template-columns: 2fr 9em 3fr 1fr; gap: 8px; align-items: center; padding: 5px 0; border-top: 1px solid #ddd; }
@@ -183,4 +184,21 @@
 @media (max-width: 850px) {
     .repair-check-row { grid-template-columns: 1fr 9em; }
     .repair-check-row textarea, .repair-check-error [role=status] { grid-column: 1 / -1; }
+}
+
+/* Ticket-Details im dunklen OpenXE-Theme */
+html.openXeDarkMode .repair-product-preview,
+html.openXeDarkMode .repair-wg-badge,
+html.openXeDarkMode .repair-check-section > summary { background: var(--surface-alt); color: var(--text-strong); }
+html.openXeDarkMode .repair-wg-recognized { background: var(--success-soft); color: var(--success); }
+html.openXeDarkMode .repair-position-warning { color: var(--warning-accent); }
+html.openXeDarkMode .repair-check-section,
+html.openXeDarkMode .repair-check-row { border-color: var(--border); }
+html.openXeDarkMode .repair-check-section > summary:hover { background: var(--surface-muted); }
+html.openXeDarkMode .repair-check-section > summary small { color: var(--text-muted); }
+html.openXeDarkMode .repair-check-section:has(.repair-check-error) > summary small,
+html.openXeDarkMode .repair-check-error [role=status],
+html.openXeDarkMode .repair-check-issue {
+    color: var(--error);
+    color: color-mix(in srgb, var(--error) 70%, var(--text-strong));
 }

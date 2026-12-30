@@ -163,7 +163,7 @@ final class RepairChecklistService
         $checklist = json_decode($json ?? '', true);
         if (!is_array($checklist) || !is_array($checklist['sections'] ?? null)) return '';
         $escape = static fn(mixed $value): string => htmlspecialchars(is_scalar($value) ? (string)$value : '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        $states = ['ok' => 'ok', 'issue' => '<strong style="color:#b00020">Mangel</strong>', 'na' => 'entf&auml;llt'];
+        $states = ['ok' => 'ok', 'issue' => '<strong class="repair-check-issue">Mangel</strong>', 'na' => 'entf&auml;llt'];
         $rows = '';
         foreach ($checklist['sections'] as $section) {
             $items = [];
