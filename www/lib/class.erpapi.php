@@ -29486,11 +29486,22 @@ function Firmendaten($field,$projekt="")
         }
       }
 
-      // BT-113 vor der ersten Nummernvergabe festhalten, auch bei 0. Vor belegnr und status setzen.
+      // BT-113 bei Erstfreigabe festhalten, auch bei 0 oder reservierter Nummer. Vor status setzen.
       const RECHNUNG_ANZAHLUNG_SQL = "angezahlt = CASE
-        WHEN angezahlt IS NULL AND status = 'angelegt' AND belegnr IN ('', '0')
+        WHEN angezahlt IS NULL AND status = 'angelegt'
           THEN CASE WHEN ist > 0 THEN ist ELSE 0 END
         ELSE angezahlt END, ";
+
+      private function BelegZurArchivierungVormerken(string $beleg, int $id): void
+      {
+        // Nur diese Belegtabellen haben eine Spalte zuarchivieren.
+        if (in_array($beleg, [
+          'anfrage', 'angebot', 'auftrag', 'bestellung', 'gutschrift', 'lieferschein',
+          'preisanfrage', 'proformarechnung', 'rechnung', 'retoure'
+        ], true)) {
+          $this->app->DB->Update("UPDATE $beleg SET zuarchivieren = 1 WHERE id='$id' LIMIT 1");
+        }
+      }
 
       function SchnellFreigabe($beleg,$id)
       {
@@ -29541,7 +29552,7 @@ function Firmendaten($field,$projekt="")
             )
           );
         }
-        $this->app->DB->Update("UPDATE $beleg SET zuarchivieren = 1 WHERE id='$id' LIMIT 1");
+        $this->BelegZurArchivierungVormerken($beleg, (int)$id);
       }
 
       function SetXMLRechnung($id)
@@ -30017,7 +30028,7 @@ function Firmendaten($field,$projekt="")
             )
           );
         }
-        $this->app->DB->Update("UPDATE $beleg SET zuarchivieren = 1 WHERE id='$id' LIMIT 1");
+        $this->BelegZurArchivierungVormerken($beleg, (int)$id);
       }
 
       function CreateWiedervorlage($adresse,$bezeichnung,$beschreibung,$intagen=30,$adresse_mitarbeiter=0,$bearbeiter=0,$typ="",$typid=0)

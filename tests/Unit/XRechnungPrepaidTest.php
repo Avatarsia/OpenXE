@@ -20,6 +20,7 @@ $cases = [
     // status, belegnr, ist, angezahlt, expected snapshot, expected BT-115
     ['angelegt', '', '20.00', null, '20.00', 206.00],
     ['angelegt', '0', '20.75', null, '20.75', 205.25],
+    ['angelegt', 'RESERVED7', '20.75', null, '20.75', 205.25],
     ['angelegt', '', '0.00', null, '0.00', 226.00],
     ['angelegt', '', '-1.00', null, '0.00', 226.00],
     ['angelegt', '', '226.00', null, '226.00', 0.00],

@@ -456,6 +456,7 @@ class DocumentDataServiceTest
             'faelligkeitsdatum' => '2026-10-09',
             'leitwegid' => '04011000-12345-67',
             'ihrebestellnummer' => 'PO-9988',
+            'unterabteilung' => 'Einkauf',
             'bearbeiter' => 'Max Mustermann',
             'name' => 'Kunden AG',
             'strasse' => 'Kundenweg 2',
@@ -571,6 +572,7 @@ class DocumentDataServiceTest
         $this->assertEquals('BYLADEM1001', $xpath->evaluate("string($account/cac:FinancialInstitutionBranch/cbc:ID)"), 'Payee account contains BIC');
         $this->assert(strpos($xml, 'rechnung@openxe-tech.de') !== false, 'Contains dynamic central supplier email');
         $this->assert(strpos($xml, '04011000-12345-67') !== false, 'Contains Leitweg-ID');
+        $this->assertEquals('Einkauf', $xpath->evaluate('string(//cac:AccountingCustomerParty//cbc:AdditionalStreetName)'), 'Department without leading space');
         $this->assert(strpos($xml, 'PO-9988') !== false, 'Contains customer purchase order reference in OrderReference');
         $this->assert(strpos($xml, '4012345678901') !== false, 'Contains line item EAN');
 
