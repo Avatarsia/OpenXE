@@ -171,13 +171,27 @@ final class PaymentMethodService
         return $ret;
     }
 
-    public function getFromShortname(string $shortname): array
+    /**
+     * A null project preserves the unscoped lookup for legacy callers.
+     * Project 0 selects only the global payment method.
+     *
+     * @throws PaymentMethodNotFoundException
+     */
+    public function getFromShortname(string $shortname, ?int $projectId = null): array
     {
-        $ret = $this->db->fetchValue('SELECT id FROM `zahlungsweisen` WHERE `type` = :shortname', ['shortname' => $shortname]);
-        if (empty($ret)) {
-            throw new PaymentMethodNotFoundException(sprintf('Payment method with shortname %s not found', $shortname));
+        $sql = 'SELECT * FROM `zahlungsweisen` WHERE `type` = :shortname';
+        $params = ['shortname' => $shortname];
+        if ($projectId !== null) {
+            $sql .= ' AND `projekt` IN (0, :project_id) ORDER BY `projekt` DESC';
+            $params['project_id'] = $projectId;
         }
-        return ($this->get($ret));
+        $ret = $this->db->fetchRow($sql . ' LIMIT 1', $params);
+        if (empty($ret)) {
+            $scope = $projectId === null ? '' : sprintf(' for project %d', $projectId);
+            throw new PaymentMethodNotFoundException(sprintf('Payment method with shortname %s not found%s', $shortname, $scope));
+        }
+        $ret['einstellungen'] = json_decode($ret['einstellungen_json'], true);
+        return $ret;
     }
 
 }

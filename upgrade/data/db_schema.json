@@ -83518,6 +83518,17 @@
                     "Comment": ""
                 },
                 {
+                    "Field": "angezahlt",
+                    "Type": "decimal(18,2)",
+                    "Collation": null,
+                    "Null": "YES",
+                    "Key": "",
+                    "Default": null,
+                    "Extra": "",
+                    "Privileges": "select,insert,update,references",
+                    "Comment": ""
+                },
+                {
                     "Field": "soll",
                     "Type": "decimal(18,2)",
                     "Collation": null,

@@ -5769,7 +5769,7 @@ Die Gesamtsumme stimmt nicht mehr mit urspr&uuml;nglich festgelegten Betrag '.
             }
             $this->app->DB->Update(
               sprintf(
-                "UPDATE rechnung SET belegnr = '%s' WHERE id = %d AND (belegnr = '' OR belegnr = '0')",
+                "UPDATE rechnung SET ".erpAPI::RECHNUNG_ANZAHLUNG_SQL."belegnr = '%s' WHERE id = %d AND (belegnr = '' OR belegnr = '0')",
                 $re_belegnr, $rechnung
               )
             );
