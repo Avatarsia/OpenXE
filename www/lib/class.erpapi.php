@@ -23,6 +23,7 @@
 <?php
 use Xentral\Components\MailClient\Client\MimeMessageFormatterInterface;
 use Xentral\Core\LegacyConfig\ConfigLoader;
+use Xentral\Components\WooCommerce\PpcpPayment;
 use Xentral\Modules\Onlineshop\Data\ArticleExportResult;
 use Xentral\Modules\SystemMailClient\MailClientConfigProvider;
 use Xentral\Modules\SystemMailClient\MailClientProvider;
@@ -2188,6 +2189,20 @@ public function NavigationHooks(&$menu)
 
   private function PDFDateienArchivieren($type, $id, $force)
   {
+    // Beide Varianten teilen einen DMS-Namen. Das Original mit Briefpapier muss zuletzt stehen.
+    $previous = $this->BriefpapierHintergrunddisable;
+    try {
+      if ($type === 'rechnung' || $type === 'gutschrift') {
+        $this->BriefpapierHintergrunddisable = true;
+      }
+      return $this->PDFVariantenArchivieren($type, $id, $force);
+    } finally {
+      $this->BriefpapierHintergrunddisable = $previous;
+    }
+  }
+
+  private function PDFVariantenArchivieren($type, $id, $force)
+  {
     $id = (int)$id;
     if($id <= 0){
       return false;
@@ -4075,6 +4090,12 @@ title: 'Abschicken',
   {
     $doctypeRow = $this->app->DB->SelectRow(sprintf("SELECT * FROM `%s` WHERE id=%d LIMIT 1", $doctype, (int)$doctypeid));
     $zahlungsweise = !empty($doctypeRow['zahlungsweise'])?$doctypeRow['zahlungsweise']:'';
+    if ($doctype === 'rechnung' && $zahlungsweise === 'ppcp-gateway' && isset($doctypeRow['angezahlt'])) {
+      if ($doctypeRow['soll'] !== $doctypeRow['angezahlt'] || $doctypeRow['soll'] <= 0) {
+        return '';
+      }
+      $zahlungsweise = 'paypal';
+    }
     $zahlungsstatus = !empty($doctypeRow['zahlungsstatus'])?$doctypeRow['zahlungsstatus']:'';
     $zahlungszieltage = !empty($doctypeRow['zahlungszieltage'])?$doctypeRow['zahlungszieltage']:'';
     $zahlungszieltageskonto = !empty($doctypeRow['zahlungszieltageskonto'])?$doctypeRow['zahlungszieltageskonto']:'';
@@ -12645,7 +12666,7 @@ function SendPaypalFromAuftrag($auftrag, $test = false)
     }  
 
     // Decide condition
-    if ($auftrag_ist_vorkasse && !$saldo_ok && !$vorabbezahltmarkieren) {
+    if (($auftrag_ist_vorkasse || $zahlungsweise === 'ppcp-gateway') && empty($saldo_ok) && !$vorabbezahltmarkieren) {
         $vorkasse_ok = '0';
     } else {
         $vorkasse_ok = '1';
@@ -17473,7 +17494,20 @@ function CheckShopTabelle($artikel)
     }
 
     $warenkorb['zahlungsweise'] = str_replace(array('&uuml;','&Uuml;','&auml;','&Auml;','&ouml;','&Ouml;','&szlig;'),array('ü','Ü','ä','Ä','ö','Ö','ß'), $warenkorb['zahlungsweise']);
-    if($zahlungsweisenmapping)
+    $ppcp = ($shopexportArr['modulename'] ?? '') === 'shopimporter_woocommerce'
+      && ($warenkorb['zahlungsweise'] === 'ppcp-gateway' || ($warenkorb['order']['payment_method'] ?? '') === 'ppcp-gateway');
+    if ($ppcp) {
+      // Only a matching PayPal receipt may reuse the existing paid/dispatch rule.
+      $rules = $zahlungsweisenmapping ? $this->app->DB->SelectArr(
+        "SELECT vorabbezahltmarkieren, autoversand FROM shopexport_zahlweisen WHERE shop=".(int)$shop."
+         AND aktiv=1 AND zahlweise_shop='paypal' AND zahlweise_wawision='paypal' LIMIT 2"
+      ) : [];
+      PpcpPayment::applyShopRule($warenkorb, $rules ?: []);
+      if (isset($warenkorb['autoversand']) && !$warenkorb['autoversand']) {
+        $fastlane = 0;
+      }
+    }
+    elseif($zahlungsweisenmapping)
     {
       $extrasel = "";
       $zahlungsweise1 = $this->app->DB->real_escape_string($warenkorb['zahlungsweise']);
@@ -17696,7 +17730,7 @@ function CheckShopTabelle($artikel)
       bank_blz='{$warenkorb['blz']}',
       bank_konto='{$warenkorb['kontonummer']}',
       ".($doctype !== 'angebot'?"vorabbezahltmarkieren='{$warenkorb['vorabbezahltmarkieren']}',":'')."
-      autoversand='1',
+      autoversand='".($ppcp && isset($warenkorb['autoversand']) && !$warenkorb['autoversand'] ? 0 : 1)."',
       abweichendelieferadresse='{$warenkorb['abweichendelieferadresse']}',
       ansprechpartner='{$warenkorb['ansprechpartner']}',
       liefername='{$warenkorb['lieferadresse_name']}',
@@ -18991,6 +19025,12 @@ function CheckShopTabelle($artikel)
           $auftrag
         )
       );
+    }
+    if ($ppcp && !empty($warenkorb['vorabbezahltmarkieren'])
+        && !PpcpPayment::coversOrder($this->app->DB, (int)$auftrag, $warenkorb)) {
+      // The final order can differ from the shop total after taxes, discounts and shipping.
+      $this->app->DB->Update("UPDATE auftrag SET vorabbezahltmarkieren=0, vorkasse_ok=0, autoversand=0, fastlane=0
+        WHERE id=".(int)$auftrag." LIMIT 1");
     }
     if(!empty($warenkorb['gesamtsumme'])) {
       $gesamtsumme = $this->app->DB->Select(
@@ -29452,16 +29492,20 @@ function Firmendaten($field,$projekt="")
       }
 
       private $deferInvoiceAutoPayment = false;
+      private bool $deferInvoiceRelease = false;
 
       // Composite creators set the final payment method after CreateRechnung returns.
-      public function createInvoiceForInitialization($address)
+      public function createInvoiceForInitialization($address, bool $delayRelease = false)
       {
+        $previousRelease = $this->deferInvoiceRelease;
+        $this->deferInvoiceRelease = $delayRelease;
         $previous = $this->deferInvoiceAutoPayment;
         $this->deferInvoiceAutoPayment = true;
         try {
           return $this->CreateRechnung($address);
         } finally {
           $this->deferInvoiceAutoPayment = $previous;
+          $this->deferInvoiceRelease = $previousRelease;
         }
       }
 
@@ -29474,6 +29518,7 @@ function Firmendaten($field,$projekt="")
                mahnwesen_internebemerkung = CONCAT_WS('\r\n', NULLIF(r.mahnwesen_internebemerkung, ''), '$message')
            WHERE r.id = $invoiceId AND r.status = 'freigegeben' AND r.belegnr NOT IN ('','0')
              AND COALESCE(r.zahlungsstatus, '') IN ('', 'offen') AND r.zahlungsweise <> ''
+             AND (r.zahlungsweise <> 'ppcp-gateway' OR (r.soll > 0 AND r.angezahlt = r.soll))
              AND 1 = (
                SELECT z.automatischbezahlt FROM zahlungsweisen z
                WHERE z.type = r.zahlungsweise AND z.aktiv = 1 AND z.geloescht = 0
@@ -29492,6 +29537,21 @@ function Firmendaten($field,$projekt="")
           THEN CASE WHEN ist > 0 THEN ist ELSE 0 END
         ELSE angezahlt END, ";
 
+      public function invoicePrepaymentSql(array $doc): string
+      {
+        if (($doc['zahlungsweise'] ?? '') !== 'ppcp-gateway' || !PpcpPayment::coversInvoice($this->app->DB, $doc)) {
+          return self::RECHNUNG_ANZAHLUNG_SQL;
+        }
+        // coversInvoice checked the DECIMAL amount. Recheck the draft on the write path as well.
+        $order = (int)$doc['auftragid'];
+        $total = $doc['soll'];
+        $currency = $doc['waehrung'];
+        return "angezahlt = CASE WHEN angezahlt IS NULL AND status = 'angelegt' THEN
+          CASE WHEN ist = 0 AND auftragid = $order AND soll = $total AND waehrung = '$currency'
+               AND zahlungsweise = 'ppcp-gateway' THEN soll WHEN ist > 0 THEN ist ELSE 0 END
+          ELSE angezahlt END, ";
+      }
+
       private function BelegZurArchivierungVormerken(string $beleg, int $id): void
       {
         // Nur diese Belegtabellen haben eine Spalte zuarchivieren.
@@ -29505,10 +29565,13 @@ function Firmendaten($field,$projekt="")
 
       function SchnellFreigabe($beleg,$id)
       {
-        if($id <= 0 || empty($beleg) || $this->app->erp->Firmendaten('schnellanlegen_ohnefreigabe')!='1') {
+        if (($beleg === 'rechnung' && $this->deferInvoiceRelease)
+          || $id <= 0 || empty($beleg) || $this->app->erp->Firmendaten('schnellanlegen_ohnefreigabe')!='1') {
           return;
         }
-        $doc = $this->app->DB->SelectRow(sprintf('SELECT `projekt`, `status`, `belegnr` FROM `%s` WHERE `id` = %d', $beleg, $id));
+        $doc = $beleg === 'rechnung'
+          ? $this->app->DB->SelectRow("SELECT * FROM rechnung WHERE id = ".(int)$id." LIMIT 1")
+          : $this->app->DB->SelectRow(sprintf('SELECT `projekt`, `status`, `belegnr` FROM `%s` WHERE `id` = %d', $beleg, $id));
         if(
             empty($doc)
           || ($doc['status'] === 'freigegeben' && (string)$doc['belegnr'] !== '0' && (string)$doc['belegnr'] !=='')
@@ -29529,7 +29592,7 @@ function Firmendaten($field,$projekt="")
         if($belegnr === '' || $belegnr === '0') {
           $belegnr = $this->app->erp->GetNextNummer($beleg,$projekt,$id);
         }
-        $anzahlung = $beleg === 'rechnung' ? self::RECHNUNG_ANZAHLUNG_SQL : '';
+        $anzahlung = $beleg === 'rechnung' ? $this->invoicePrepaymentSql($doc) : '';
         $this->app->DB->Update("UPDATE $beleg SET {$anzahlung}datum=NOW(),belegnr='$belegnr', status='freigegeben' WHERE id='$id' LIMIT 1");
         if ($beleg === 'rechnung' && !$this->deferInvoiceAutoPayment && ($status === 'angelegt' || empty($doc['belegnr']))) {
           $this->markInvoicePaidOnRelease((int)$id);
@@ -29962,7 +30025,7 @@ function Firmendaten($field,$projekt="")
           $belegnr = $this->app->erp->GetNextNummer($beleg, $projekt, $id, $nummernsperre);
         }
 
-        $anzahlung = $beleg === 'rechnung' ? self::RECHNUNG_ANZAHLUNG_SQL : '';
+        $anzahlung = $beleg === 'rechnung' ? $this->invoicePrepaymentSql($doc) : '';
         if(!empty($this->app->User) && method_exists($this->app->User, 'GetParameter')
           &&  $this->app->User->GetParameter($beleg."_create_entwurfsdatumuebernehmen")=='1'){
           $this->app->DB->Update("UPDATE $beleg SET {$anzahlung}belegnr='$belegnr', `status`='freigegeben' WHERE id='$id' LIMIT 1");
@@ -33032,8 +33095,11 @@ function Firmendaten($field,$projekt="")
 
       function WeiterfuehrenLieferscheinZuRechnung($id)
       {
-        $adresse = $this->app->DB->Select("SELECT adresse FROM lieferschein WHERE id='$id' LIMIT 1");
-        $newid = $this->createInvoiceForInitialization($adresse);
+        $source = $this->app->DB->SelectRow("SELECT l.adresse, a.zahlungsweise FROM lieferschein l
+          LEFT JOIN auftrag a ON a.id=l.auftragid WHERE l.id=".(int)$id." LIMIT 1");
+        $adresse = $source['adresse'];
+        $ppcp = $source['zahlungsweise'] === 'ppcp-gateway';
+        $newid = $this->createInvoiceForInitialization($adresse, $ppcp);
 
         if($this->Firmendaten('dateienweiterfuehren')){
           $this->WeiterfuehrenDateianhang("Lieferschein", $id, "Rechnung", $newid);
@@ -33206,6 +33272,10 @@ function Firmendaten($field,$projekt="")
 
         $this->app->DB->Update("UPDATE lieferschein SET schreibschutz='1' WHERE id='$id' LIMIT 1");
 
+        if ($ppcp && !$this->RechnungLagerentnahmeAktiv((int)$arr[0]['projekt'])) {
+          $this->RechnungNeuberechnen($newid);
+          $this->SchnellFreigabe('rechnung', $newid);
+        }
         $this->markInvoicePaidOnRelease((int)$newid);
         $this->SetXMLRechnung($newid);
         $this->ANABREGSNeuberechnen($newid,"rechnung");
@@ -33429,7 +33499,7 @@ function Firmendaten($field,$projekt="")
         // wenn anfrage vorhanden diese markieren als abgerechnet status='abgerechnet'
         $orderArr = $this->app->DB->SelectRow(
           sprintf(
-            'SELECT anfrageid, adresse, status,projekt, belegnr 
+            'SELECT anfrageid, adresse, status,projekt, belegnr, zahlungsweise
             FROM auftrag 
             WHERE id = %d 
             LIMIT 1',
@@ -33464,7 +33534,7 @@ function Firmendaten($field,$projekt="")
           sprintf("SELECT id FROM rechnung WHERE id=%d AND status='angelegt'", $newid)
         );
         if($newid <= 0) {
-          $newid = $this->createInvoiceForInitialization($adresseid);
+          $newid = $this->createInvoiceForInitialization($adresseid, $orderArr['zahlungsweise'] === 'ppcp-gateway');
         }
 
         if($this->Firmendaten('dateienweiterfuehren')){

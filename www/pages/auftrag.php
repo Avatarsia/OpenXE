@@ -5762,20 +5762,21 @@ Die Gesamtsumme stimmt nicht mehr mit urspr&uuml;nglich festgelegten Betrag '.
           } else {
             $this->app->DB->Update("UPDATE rechnung SET lieferschein='$lieferschein' WHERE id='$rechnung' LIMIT 1");
 
-            $invoiceState = $this->app->DB->SelectRow("SELECT belegnr, status FROM rechnung WHERE id='$rechnung' LIMIT 1");
+            $invoiceState = $this->app->DB->SelectRow("SELECT * FROM rechnung WHERE id='$rechnung' LIMIT 1");
             $re_belegnr = (string)$invoiceState['belegnr'];
             if ($re_belegnr === '' || $re_belegnr === '0') {
               $re_belegnr = $this->app->erp->GetNextNummer('rechnung', $projekt, $rechnung);
             }
             $this->app->DB->Update(
               sprintf(
-                "UPDATE rechnung SET ".erpAPI::RECHNUNG_ANZAHLUNG_SQL."belegnr = '%s' WHERE id = %d AND (belegnr = '' OR belegnr = '0')",
+                "UPDATE rechnung SET belegnr = '%s' WHERE id = %d AND (belegnr = '' OR belegnr = '0')",
                 $re_belegnr, $rechnung
               )
             );
             $this->app->DB->Update(
               sprintf(
-                "UPDATE rechnung SET status = 'freigegeben' WHERE status <> 'storniert' AND status <> 'versendet' AND id = %d",
+                "UPDATE rechnung SET ".$this->app->erp->invoicePrepaymentSql($invoiceState).
+                "status = 'freigegeben' WHERE status <> 'storniert' AND status <> 'versendet' AND id = %d",
                 $rechnung
               )
             );
