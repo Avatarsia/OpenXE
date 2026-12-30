@@ -100,6 +100,7 @@ namespace {
         public function GetSteuerPosition($type, $id, &$rate, &$text, &$account) { $rate = 7; }
         public function GetXMLRechnungstypenDoctypeFromDBValueIsXML($type) { return in_array($type, [1, 2]); }
         public function GetXMLRechnungstypFromDBValueHasPDF($type) { return $type == 2; }
+        public function Dateinamen($name) { return $name; }
         public function GetDateiPfadVersion($id) { return $this->app->Conf->WFuserdata.'/dms/test/'.$id; }
     }
 
@@ -220,6 +221,50 @@ namespace {
             $http->calls = [];
             $service->$method(7);
             check(count($http->calls) === 2 && $http->calls[1][2]['contents'] === '%PDF-'.$table, "$table PDF only");
+        }
+        $http->failXml = false;
+        $db->exec("INSERT INTO datei VALUES (6,1,0),(7,1,0),(8,1,0),(9,1,0);
+            INSERT INTO datei_stichwoerter VALUES (6,'rechnung','rechnung','7'),(7,'rechnung','rechnung','7'),
+                (8,'gutschrift','gutschrift','7'),(9,'gutschrift','gutschrift','7');
+            INSERT INTO datei_version VALUES (20,6,1,'20261230_RE42.pdf'),(21,6,2,'20261230_RE42.pdf'),
+                (22,7,1,'20261230_RE_INFO_42.pdf'),(23,8,1,'20261230_GS42.pdf'),(24,9,1,'20261230_STORNO_42.pdf'),
+                (25,2,2,'20261230_RE42.pdf'),(26,3,2,'20261230_RE42.pdf'),(27,4,2,'20261230_RE42.pdf'),
+                (28,5,2,'20261230_RE42.pdf');");
+        foreach ([21,22,23,24] as $version) {
+            file_put_contents($erp->GetDateiPfadVersion($version), '%PDF-'.$version);
+        }
+        foreach ([
+            ['pushInvoice', 0, 0, 21, '20261230_RE42.pdf'],
+            ['pushInvoice', 2, 0, 22, '20261230_RE_INFO_42.pdf'],
+            ['pushCreditNote', 0, 0, 23, '20261230_GS42.pdf'],
+            ['pushCreditNote', 0, 1, 24, '20261230_STORNO_42.pdf'],
+        ] as [$method, $type, $cancel, $version, $name]) {
+            $db->invoice['xmlrechnung'] = $type;
+            $db->invoice['stornorechnung'] = $cancel;
+            $http->calls = [];
+            $service->$method(7);
+            $file = end($http->calls)[2];
+            check($file['contents'] === '%PDF-'.$version && $file['filename'] === $name
+                && count($http->calls) === ($type === 2 ? 3 : 2), "DMS invoice or credit note $name before legacy PDF");
+        }
+        $http->calls = $db->writes = [];
+        foreach (['broken', 'missing', 'ambiguous'] as $case) {
+            if ($case === 'broken') {
+                file_put_contents($erp->GetDateiPfadVersion(21), 'not a pdf');
+            } elseif ($case === 'missing') {
+                unlink($erp->GetDateiPfadVersion(21));
+            } else {
+                file_put_contents($erp->GetDateiPfadVersion(21), '%PDF-21');
+                $db->exec("INSERT INTO datei VALUES (10,1,0);
+                    INSERT INTO datei_stichwoerter VALUES (10,'rechnung','rechnung','7');
+                    INSERT INTO datei_version VALUES (29,10,1,'20261230_RE42.pdf');");
+            }
+            try {
+                $service->pushInvoice(7);
+                throw new RuntimeException('Unexpected fallback to legacy PDF');
+            } catch (LexwareOfficeException $e) {
+                check(!$http->calls && !$db->writes, "$case DMS PDF stops before voucher creation");
+            }
         }
     } finally {
         foreach ($dirs as $subdir) {

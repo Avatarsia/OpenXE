@@ -165,7 +165,7 @@ final class LexwareOfficeApiClient
      *
      * @return array Geparste Lexware-Response (mind. 'id').
      */
-    public function uploadFileToVoucher(string $apiKey, string $voucherId, string $filePath): array
+    public function uploadFileToVoucher(string $apiKey, string $voucherId, string $filePath, ?string $filename = null): array
     {
         if ($voucherId === '') {
             throw new LexwareOfficeException('Voucher-ID fuer File-Upload ist leer.');
@@ -210,7 +210,7 @@ final class LexwareOfficeApiClient
                         [
                             'name' => 'file',
                             'contents' => $stream,
-                            'filename' => basename($filePath),
+                            'filename' => $filename ?? basename($filePath),
                         ],
                     ],
                 ]

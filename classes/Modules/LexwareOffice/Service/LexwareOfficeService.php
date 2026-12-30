@@ -138,9 +138,7 @@ final class LexwareOfficeService
         } elseif ($this->erp === null && (int)$type > 0) {
             throw new LexwareOfficeException('XML-Rechnung kann ohne erpAPI nicht gelesen werden.');
         }
-        if ($withPdf) {
-            $this->ensureArchivedPdf('rechnung', $invoiceId);
-        }
+        $pdf = $withPdf ? $this->ensureArchivedPdf('rechnung', $invoiceId, $invoice) : null;
 
         $contactId = $this->resolveContact($apiKey, $invoice);
         $payload['contactId'] = $contactId;
@@ -217,7 +215,7 @@ final class LexwareOfficeService
                 $errors[] = 'XML-Upload fehlgeschlagen: '.$e->getMessage();
             }
         }
-        $pdfUploadError = $withPdf ? $this->tryUploadInvoicePdf($apiKey, $invoiceId, $lexwareInvoiceId, $invoice) : null;
+        $pdfUploadError = $pdf ? $this->tryUploadInvoicePdf($apiKey, $invoiceId, $lexwareInvoiceId, $pdf) : null;
         if ($xml !== null && $pdfUploadError !== null) {
             $errors[] = $pdfUploadError;
         }
@@ -259,6 +257,36 @@ final class LexwareOfficeService
         ];
     }
 
+    private function protectedDocumentPath(string $table, int $id, string $filename): ?string
+    {
+        $rows = $this->db->fetchAll(
+            "SELECT DISTINCT v.id
+               FROM datei_stichwoerter s
+               JOIN datei d ON d.id = s.datei
+               JOIN datei_version v ON v.datei = d.id
+              WHERE s.subjekt = :subject AND s.objekt = :object AND s.parameter = :document
+                AND d.geschuetzt = 1 AND COALESCE(d.geloescht, 0) = 0
+                AND v.dateiname = :filename
+                AND v.version = (SELECT MAX(n.version) FROM datei_version n WHERE n.datei = d.id)
+              LIMIT 2",
+            ['subject' => $table, 'object' => $table, 'document' => (string)$id, 'filename' => $filename]
+        );
+        if (!$rows) {
+            return null;
+        }
+        if (count($rows) !== 1 || preg_match('~[\x00-\x1f"/\\\\]~', $filename)) {
+            throw new LexwareOfficeException('Kein eindeutiges geschuetztes Original im Dokumentenarchiv.');
+        }
+        $version = (int)$rows[0]['id'];
+        $path = realpath($this->erp->GetDateiPfadVersion($version));
+        $root = realpath($this->resolveUserdataDir().'/dms/'.$this->resolveDbName());
+        if (!$path || !$root || !str_starts_with($path, $root.DIRECTORY_SEPARATOR)
+            || !is_file($path) || basename($path) !== (string)$version) {
+            throw new LexwareOfficeException('Original im DMS nicht gefunden.');
+        }
+        return $path;
+    }
+
     /** @return array{filename: string, contents: string, dueDate: ?string} */
     private function readArchivedXml(int $invoiceId, array $invoice, array $payload): array
     {
@@ -267,26 +295,9 @@ final class LexwareOfficeService
         }
         // RechnungArchiviereXML speichert die Originaldatei unter dieser DMS-Zuordnung.
         $filename = str_replace('-', '', $invoice['datum']).'_RE'.$invoice['belegnr'].'.xml';
-        $rows = $this->db->fetchAll(
-            "SELECT DISTINCT v.id
-               FROM datei_stichwoerter s
-               JOIN datei d ON d.id = s.datei
-               JOIN datei_version v ON v.datei = d.id
-              WHERE s.subjekt = 'rechnung' AND s.objekt = 'rechnung' AND s.parameter = :invoice
-                AND d.geschuetzt = 1 AND COALESCE(d.geloescht, 0) = 0
-                AND v.dateiname = :filename
-                AND v.version = (SELECT MAX(n.version) FROM datei_version n WHERE n.datei = d.id)
-              LIMIT 2",
-            ['invoice' => (string)$invoiceId, 'filename' => $filename]
-        );
-        if (count($rows) !== 1 || preg_match('~[\x00-\x1f"/\\\\]~', $filename)) {
-            throw new LexwareOfficeException('Kein eindeutiges geschuetztes XML-Original zur Rechnung im Archiv.');
-        }
-        $version = (int)$rows[0]['id'];
-        $path = realpath($this->erp->GetDateiPfadVersion($version));
-        $root = realpath($this->resolveUserdataDir().'/dms/'.$this->resolveDbName());
-        if (!$path || !$root || !str_starts_with($path, $root.DIRECTORY_SEPARATOR) || basename($path) !== (string)$version) {
-            throw new LexwareOfficeException('XML-Original im DMS nicht gefunden.');
+        $path = $this->protectedDocumentPath('rechnung', $invoiceId, $filename);
+        if ($path === null) {
+            throw new LexwareOfficeException('Kein geschuetztes XML-Original zur Rechnung im Archiv.');
         }
         // Die geprueften Bytes hochladen, ohne erneutes Rendern oder Serialisieren.
         $limit = LexwareOfficeApiClient::MAX_UPLOAD_FILE_BYTES;
@@ -378,8 +389,7 @@ final class LexwareOfficeService
     }
 
     /**
-     * Sucht das aktuellste, schreibgeschuetzte PDF zu einer OpenXE-Rechnung
-     * im pdfarchiv und laedt es als File an den Lexware-Voucher.
+     * Haengt das vor Belegerstellung gepruefte PDF an den Lexware-Voucher.
      *
      * Liefert NULL bei Erfolg und ansonsten eine Fehlermeldung als String,
      * damit der Caller den Status in das UI-Echo aufnehmen kann ohne den
@@ -389,24 +399,10 @@ final class LexwareOfficeService
         string $apiKey,
         int $invoiceId,
         string $lexwareInvoiceId,
-        array $invoice
+        array $pdf
     ): ?string {
         try {
-            $pdfPath = $this->resolveArchivedPdfPath('rechnung', $invoiceId);
-            if ($pdfPath === null) {
-                $this->logger->warning(
-                    'Lexware Office: Keine archivierte PDF zur Rechnung gefunden, Upload uebersprungen',
-                    [
-                        'invoice_id' => $invoiceId,
-                        'lexware_invoice_id' => $lexwareInvoiceId,
-                    ]
-                );
-
-                return 'Es wurde keine archivierte PDF-Datei zur Rechnung gefunden. '
-                    .'Bitte die Rechnung einmal in OpenXE archivieren und den Upload erneut ausloesen.';
-            }
-
-            $this->client->uploadFileToVoucher($apiKey, $lexwareInvoiceId, $pdfPath);
+            $this->client->uploadFileToVoucher($apiKey, $lexwareInvoiceId, $pdf['path'], $pdf['filename']);
             $this->persistInvoicePdfUploadedAt($invoiceId);
             $this->logger->notice(
                 'Lexware Office: PDF erfolgreich an Voucher angehaengt',
@@ -449,16 +445,31 @@ final class LexwareOfficeService
      * + Schreibschutz), wenn keine PDF-Datei vorhanden ist oder der Beleg als
      * zu archivieren markiert ist. Bricht ab, bevor ein Voucher angelegt wird,
      * wenn danach weiterhin keine PDF vorliegt.
+     *
+     * @return array{path:string, filename:string}
      */
-    private function ensureArchivedPdf(string $tableName, int $tableId): void
+    private function ensureArchivedPdf(string $tableName, int $tableId, array $document): array
     {
         $label = $tableName === 'gutschrift' ? 'Gutschrift' : 'Rechnung';
         $zuArchivieren = (int)$this->db->fetchValue(
             sprintf('SELECT `zuarchivieren` FROM `%s` WHERE `id` = :id', $tableName),
             ['id' => $tableId]
         );
-        if ($zuArchivieren === 0 && $this->resolveArchivedPdfPath($tableName, $tableId) !== null) {
-            return;
+        // Ab 1.14 liegen die geschuetzten Originale im DMS, aeltere Belege noch im pdfarchiv.
+        // Nur den vom PDF-Generator vergebenen Namen zulassen, keine Mahnungen oder Fremdanhaenge.
+        $kind = $tableName === 'gutschrift'
+            ? (!empty($document['stornorechnung']) ? '_STORNO_' : '_GS')
+            : ($this->erp && $this->erp->GetXMLRechnungstypenDoctypeFromDBValueIsXML($document['xmlrechnung'] ?? 0)
+                ? '_RE_INFO_' : '_RE');
+        $filename = str_replace('-', '', $document['datum']).$kind.$document['belegnr'].'.pdf';
+        if ($this->erp !== null) {
+            $filename = $this->erp->Dateinamen($filename);
+        }
+        if ($zuArchivieren === 0) {
+            $pdf = $this->findArchivedPdf($tableName, $tableId, $filename, true);
+            if ($pdf !== null) {
+                return $pdf;
+            }
         }
 
         if ($this->erp === null) {
@@ -477,7 +488,8 @@ final class LexwareOfficeService
             );
         }
 
-        if (!$archived || $this->resolveArchivedPdfPath($tableName, $tableId) === null) {
+        $pdf = $archived ? $this->findArchivedPdf($tableName, $tableId, $filename, false) : null;
+        if ($pdf === null) {
             $this->logger->error(
                 'Lexware Office: Automatische Archivierung fehlgeschlagen, Upload abgebrochen',
                 ['table' => $tableName, 'id' => $tableId]
@@ -492,6 +504,29 @@ final class LexwareOfficeService
             'Lexware Office: Beleg vor Upload automatisch archiviert',
             ['table' => $tableName, 'id' => $tableId]
         );
+        return $pdf;
+    }
+
+    /** @return array{path:string, filename:string}|null */
+    private function findArchivedPdf(string $table, int $id, string $filename, bool $allowLegacy): ?array
+    {
+        $path = $this->erp ? $this->protectedDocumentPath($table, $id, $filename) : null;
+        if ($path === null && $allowLegacy) {
+            $path = $this->resolveArchivedPdfPath($table, $id);
+            if ($path !== null) {
+                $filename = basename($path);
+            }
+        }
+        if ($path === null) {
+            return null;
+        }
+        $size = @filesize($path);
+        if (!$size || $size > LexwareOfficeApiClient::MAX_UPLOAD_FILE_BYTES
+            || @file_get_contents($path, false, null, 0, 5) !== '%PDF-') {
+            throw new LexwareOfficeException('Archiviertes PDF unlesbar, ungueltig oder groesser als 5 MB.');
+        }
+
+        return ['path' => $path, 'filename' => $filename];
     }
 
     /**
@@ -512,7 +547,7 @@ final class LexwareOfficeService
                   AND `schreibschutz` = 1
                   AND `dateiname` IS NOT NULL
                   AND `dateiname` <> ""
-              ORDER BY `zeitstempel` DESC
+              ORDER BY zeitstempel DESC, keinhintergrund ASC, id DESC
               LIMIT 1',
             ['tn' => $tableName, 'tid' => $tableId]
         );
@@ -525,7 +560,7 @@ final class LexwareOfficeService
                       AND `table_id`   = :tid
                       AND `dateiname` IS NOT NULL
                       AND `dateiname` <> ""
-                  ORDER BY `zeitstempel` DESC
+                  ORDER BY zeitstempel DESC, keinhintergrund ASC, id DESC
                   LIMIT 1',
                 ['tn' => $tableName, 'tid' => $tableId]
             );
@@ -648,7 +683,7 @@ final class LexwareOfficeService
             throw new LexwareOfficeException('Die Gutschrift enthält keine Positionen.');
         }
 
-        $this->ensureArchivedPdf('gutschrift', $creditNoteId);
+        $pdf = $this->ensureArchivedPdf('gutschrift', $creditNoteId, $creditNote);
 
         // resolveContact() arbeitet ausschliesslich mit gemeinsamen Feldnamen
         // (adresse, kundennummer, name, email, lookupCustomerNumber,
@@ -721,7 +756,7 @@ final class LexwareOfficeService
 
         // PDF-Upload an den selben Voucher (Lexware fuehrt Gutschriften und
         // Rechnungen unter einer gemeinsamen voucher-Resource).
-        $pdfUploadError = $this->tryUploadCreditNotePdf($apiKey, $creditNoteId, $lexwareCreditNoteId);
+        $pdfUploadError = $this->tryUploadCreditNotePdf($apiKey, $creditNoteId, $lexwareCreditNoteId, $pdf);
 
         $this->logger->notice(
             'Gutschrift an Lexware Office gesendet',
@@ -816,24 +851,10 @@ final class LexwareOfficeService
         }
     }
 
-    private function tryUploadCreditNotePdf(string $apiKey, int $creditNoteId, string $lexwareCreditNoteId): ?string
+    private function tryUploadCreditNotePdf(string $apiKey, int $creditNoteId, string $lexwareCreditNoteId, array $pdf): ?string
     {
         try {
-            $pdfPath = $this->resolveArchivedPdfPath('gutschrift', $creditNoteId);
-            if ($pdfPath === null) {
-                $this->logger->warning(
-                    'Lexware Office: Keine archivierte PDF zur Gutschrift gefunden, Upload uebersprungen',
-                    [
-                        'creditnote_id' => $creditNoteId,
-                        'lexware_creditnote_id' => $lexwareCreditNoteId,
-                    ]
-                );
-
-                return 'Es wurde keine archivierte PDF-Datei zur Gutschrift gefunden. '
-                    .'Bitte die Gutschrift einmal in OpenXE archivieren und den Upload erneut ausloesen.';
-            }
-
-            $this->client->uploadFileToVoucher($apiKey, $lexwareCreditNoteId, $pdfPath);
+            $this->client->uploadFileToVoucher($apiKey, $lexwareCreditNoteId, $pdf['path'], $pdf['filename']);
             $this->persistCreditNotePdfUploadedAt($creditNoteId);
             $this->logger->notice(
                 'Lexware Office: PDF erfolgreich an Gutschrift-Voucher angehaengt',
