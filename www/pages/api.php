@@ -9029,6 +9029,11 @@ XML;
     }
     $this->app->DB->Update("UPDATE $doctype SET status='freigegeben' WHERE id='".$id."' AND (status = 'angelegt' OR status = '') LIMIT 1");
     $this->ApiBelegEdit(true,$id, $doctype, $xmldata);
+    // ApiBelegCreate issues directly. The initial payment is available only after ApiBelegEdit.
+    if ($doctype === 'rechnung' && isset($xmldata['ist'])) {
+      $this->app->DB->Update("UPDATE rechnung SET angezahlt = CASE WHEN ist > 0 THEN ist ELSE 0 END
+        WHERE id = ".(int)$id." AND status = 'freigegeben' AND belegnr NOT IN ('', '0') LIMIT 1");
+    }
     if($intern){
       return $id;
     }
@@ -9841,6 +9846,10 @@ XML;
         'SELECT * FROM `%s` WHERE id = %d LIMIT 1',$doctype,$id
       )
     );
+    if ($doctype === 'rechnung') {
+      // The issued amount is maintained by OpenXE, never overwritten by an edit.
+      unset($doctypeArr['angezahlt']);
+    }
     $doctypeKeys = array_keys($doctypeArr);
     foreach($xmldata as $key=>$value)
     {

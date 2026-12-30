@@ -29247,6 +29247,12 @@ function Firmendaten($field,$projekt="")
         return $id;
       }
 
+      // BT-113 vor der ersten Nummernvergabe festhalten, auch bei 0. Vor belegnr und status setzen.
+      const RECHNUNG_ANZAHLUNG_SQL = "angezahlt = CASE
+        WHEN angezahlt IS NULL AND status = 'angelegt' AND belegnr IN ('', '0')
+          THEN CASE WHEN ist > 0 THEN ist ELSE 0 END
+        ELSE angezahlt END, ";
+
       function SchnellFreigabe($beleg,$id)
       {
         if($id <= 0 || empty($beleg) || $this->app->erp->Firmendaten('schnellanlegen_ohnefreigabe')!='1') {
@@ -29266,7 +29272,8 @@ function Firmendaten($field,$projekt="")
         if($belegnr === '' || $belegnr === '0') {
           $belegnr = $this->app->erp->GetNextNummer($beleg,$projekt,$id);
         }
-        $this->app->DB->Update("UPDATE $beleg SET datum=NOW(),belegnr='$belegnr', status='freigegeben' WHERE id='$id' LIMIT 1");
+        $anzahlung = $beleg === 'rechnung' ? self::RECHNUNG_ANZAHLUNG_SQL : '';
+        $this->app->DB->Update("UPDATE $beleg SET {$anzahlung}datum=NOW(),belegnr='$belegnr', status='freigegeben' WHERE id='$id' LIMIT 1");
         $methodname = ucfirst($beleg).'Protokoll';
         if(method_exists($this,$methodname) && $status != 'freigegeben') {
           $this->app->erp->$methodname($id,ucfirst($beleg).' freigegeben');
@@ -29369,12 +29376,13 @@ function Firmendaten($field,$projekt="")
           $belegnr = $this->app->erp->GetNextNummer($beleg,$projekt,$id);
         }
 
+        $anzahlung = $beleg === 'rechnung' ? self::RECHNUNG_ANZAHLUNG_SQL : '';
         if(!empty($this->app->User) && method_exists($this->app->User, 'GetParameter')
           &&  $this->app->User->GetParameter($beleg."_create_entwurfsdatumuebernehmen")=='1'){
-          $this->app->DB->Update("UPDATE $beleg SET belegnr='$belegnr', `status`='freigegeben' WHERE id='$id' LIMIT 1");
+          $this->app->DB->Update("UPDATE $beleg SET {$anzahlung}belegnr='$belegnr', `status`='freigegeben' WHERE id='$id' LIMIT 1");
         }
         else{
-          $this->app->DB->Update("UPDATE $beleg SET datum=NOW(),belegnr='$belegnr', `status`='freigegeben' WHERE id='$id' LIMIT 1");
+          $this->app->DB->Update("UPDATE $beleg SET {$anzahlung}datum=NOW(),belegnr='$belegnr', `status`='freigegeben' WHERE id='$id' LIMIT 1");
         }
 
         // schutzt fals kein Datum gefunden
