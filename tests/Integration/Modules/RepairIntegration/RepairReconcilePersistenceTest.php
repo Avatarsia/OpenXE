@@ -5,6 +5,7 @@ use PHPUnit\Framework\TestCase;
 use Xentral\Components\Database\{Database,DatabaseConfig};
 use Xentral\Components\Database\Adapter\MysqliAdapter;
 use Xentral\Components\Database\SqlQuery\QueryFactory;
+use Xentral\Modules\RepairIntegration\Exception\WpRequestMissingException;
 use Xentral\Modules\RepairIntegration\Service\{RepairConfigService,RepairImageExchangeService,RepairStatusExchangeService,RepairExchangeTransport,RepairReconcileService};
 use Xentral\Modules\RepairIntegration\Gateway\{RepairDetailsGateway,RepairStatusConfigGateway};
 use Xentral\Modules\RepairIntegration\Migration\RepairIntegrationMigration;
@@ -18,6 +19,7 @@ final class RepairReconcilePersistenceTest extends TestCase
     private array $calls=[];
     private int $badImages=0;
     private bool $listEmpty=false;
+    private ?\Throwable $manifestError=null;
     private bool $enqueueDuringRead=false;
     private const PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jK1kAAAAASUVORK5CYII=';
     protected function setUp():void
@@ -50,6 +52,7 @@ final class RepairReconcilePersistenceTest extends TestCase
             $this->calls[]=[$method,$path];
             if($this->enqueueDuringRead){$this->enqueueDuringRead=false;$this->service->queueTicket(1);}
             if(str_starts_with($path,'requests?')) return json_encode(['success'=>true,'requests'=>$this->listEmpty?[]:[$this->remote],'next_cursor'=>1,'has_more'=>false]);
+            if(str_starts_with($path,'manifest?') && $this->manifestError!==null) throw $this->manifestError;
             if(str_starts_with($path,'manifest?')) return json_encode(['success'=>true,'request'=>$this->remote]);
             if($path==='enqueue-initial') return json_encode(['success'=>true,'queued'=>true]);
             if($path==='status'){$event=json_decode($body,true);$this->remote['status_event']=$event;$this->remote['status']=$event['status'];return json_encode(['success'=>true,'applied'=>true,'event'=>$event]);}
@@ -103,6 +106,32 @@ final class RepairReconcilePersistenceTest extends TestCase
         for($i=0;$i<8;$i++)$this->service->tick($job,1);
         self::assertSame('complete',$this->db->fetchValue('SELECT state FROM repair_exchange_jobs WHERE id=:id',['id'=>$job]));
         self::assertSame(27,(int)$this->db->fetchValue('SELECT COUNT(*) FROM datei'));
+    }
+    public function testRequestDeletedInWordPressIsReportedWithoutCountingAsIssue():void
+    {
+        $this->listEmpty=true;$this->manifestError=new WpRequestMissingException();
+        $job=$this->service->start('apply');$this->service->tick($job,5);
+        self::assertSame('wp_deleted',$this->db->fetchValue('SELECT state FROM repair_exchange_results WHERE job_id=:id',['id'=>$job]));
+        self::assertSame(1,(int)$this->db->fetchValue('SELECT ticket_id FROM repair_exchange_results WHERE job_id=:id',['id'=>$job]));
+        self::assertSame('complete',$this->db->fetchValue('SELECT state FROM repair_exchange_jobs WHERE id=:id',['id'=>$job]));
+        self::assertSame(0,(int)$this->service->jobs()[0]['issues']);
+        self::assertSame('in_reparatur',$this->db->fetchValue('SELECT status FROM ticket WHERE id=1'));
+        self::assertSame('202610200001',$this->db->fetchValue('SELECT wp_request_number FROM ticket_repair_details WHERE ticket_id=1'));
+    }
+    public function testUnspecificNotFoundStaysAnIssue():void
+    {
+        $this->listEmpty=true;$this->manifestError=new \RuntimeException('WP_EXCHANGE_HTTP_404');
+        $job=$this->service->start('apply');$this->service->tick($job,5);
+        self::assertSame('error',$this->db->fetchValue('SELECT state FROM repair_exchange_results WHERE job_id=:id',['id'=>$job]));
+        self::assertSame('attention',$this->db->fetchValue('SELECT state FROM repair_exchange_jobs WHERE id=:id',['id'=>$job]));
+        $this->service->queueTicket(1);$this->service->processPending(1);
+        self::assertSame(1,(int)$this->db->fetchValue('SELECT attempts FROM repair_exchange_pending'));
+    }
+    public function testPendingEntryOfDeletedRequestIsDropped():void
+    {
+        $this->manifestError=new WpRequestMissingException();
+        $this->service->queueTicket(1);$this->service->processPending(1);
+        self::assertSame(0,(int)$this->db->fetchValue('SELECT COUNT(*) FROM repair_exchange_pending'));
     }
     public function testUnlinkedNativeTicketKeyIsNotReusedForInitialImport():void
     {

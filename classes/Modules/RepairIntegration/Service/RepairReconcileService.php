@@ -3,6 +3,7 @@ declare(strict_types=1);
 namespace Xentral\Modules\RepairIntegration\Service;
 
 use Xentral\Components\Database\Database;
+use Xentral\Modules\RepairIntegration\Exception\WpRequestMissingException;
 
 /** Resumable full scans plus targeted upload recovery. Preview never changes business data. */
 final class RepairReconcileService
@@ -94,6 +95,9 @@ final class RepairReconcileService
                     try {
                         $remote=$this->transport->json('GET','manifest?'.http_build_query(['request_number'=>$number]))['request'] ?? [];
                         $result=$this->safeReconcile($remote,$job['mode']==='apply',null,$deadline);
+                    } catch (WpRequestMissingException) {
+                        // Ticket und Verknuepfung bleiben; ein wiederhergestellter Vorgang laeuft beim naechsten Scan normal weiter.
+                        $result=['state'=>'wp_deleted','ticket_id'=>(int)$row['ticket_id']];
                     } catch (\Throwable $e) { $result=['state'=>'error','ticket_id'=>(int)$row['ticket_id'],'error'=>$e->getMessage()]; }
                     $this->record($jobId,$number,$result);
                     if ($result['state']==='pending_images') $job['local_cursor']=(int)$row['ticket_id']-1;
@@ -135,6 +139,8 @@ final class RepairReconcileService
                 $remote=$this->transport->json('GET','manifest?'.http_build_query(['request_number'=>$ticket['wp_request_number']]))['request'] ?? [];
                 $result=$this->reconcileOne($remote,true,null,microtime(true)+20);
                 if (in_array($result['state'],['error','pending_images'],true)) throw new \RuntimeException(implode('; ',$result['errors'] ?? [$result['state']]));
+                $this->db->perform('DELETE FROM repair_exchange_pending WHERE ticket_id=:t AND generation=:g',['t'=>$row['ticket_id'],'g'=>$row['generation']]);
+            } catch (WpRequestMissingException) {
                 $this->db->perform('DELETE FROM repair_exchange_pending WHERE ticket_id=:t AND generation=:g',['t'=>$row['ticket_id'],'g'=>$row['generation']]);
             } catch (\Throwable $e) {
                 $delay=min(3600,120*(2**min(5,(int)$row['attempts'])));

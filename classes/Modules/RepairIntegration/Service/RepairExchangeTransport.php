@@ -2,6 +2,8 @@
 declare(strict_types=1);
 namespace Xentral\Modules\RepairIntegration\Service;
 
+use Xentral\Modules\RepairIntegration\Exception\WpRequestMissingException;
+
 /** Authenticated WP exchange; redirects and unbounded responses are forbidden. */
 final class RepairExchangeTransport
 {
@@ -89,6 +91,7 @@ final class RepairExchangeTransport
         $ok = curl_exec($handle);
         $code = (int)curl_getinfo($handle,CURLINFO_HTTP_CODE);
         curl_close($handle);
+        if ($ok !== false && WpRequestMissingException::matches($code,$received)) throw new WpRequestMissingException();
         if ($ok === false || $code<200 || $code>=300) throw new \RuntimeException('WP_EXCHANGE_HTTP_'.$code);
         return $received;
     }

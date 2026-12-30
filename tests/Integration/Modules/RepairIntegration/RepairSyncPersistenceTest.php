@@ -14,6 +14,8 @@ use Xentral\Modules\RepairIntegration\Gateway\RepairSyncQueueGateway;
 use Xentral\Modules\RepairIntegration\Migration\RepairIntegrationMigration;
 use Xentral\Modules\RepairIntegration\Service\RepairConfigService;
 use Xentral\Modules\RepairIntegration\Service\RepairSyncService;
+use Xentral\Modules\RepairIntegration\Service\RepairExchangeTransport;
+use Xentral\Modules\RepairIntegration\Exception\WpRequestMissingException;
 
 final class RepairSyncPersistenceTest extends TestCase
 {
@@ -313,6 +315,52 @@ final class RepairSyncPersistenceTest extends TestCase
         self::assertSame(1, (int)self::$db->fetchValue("SELECT COUNT(*) FROM repair_sync_log WHERE direction = 'outbound' AND success = 0"));
         self::assertTrue($this->queue->lockTicket(1, 0));
         $this->queue->unlockTicket(1);
+    }
+
+    /** @return array<string, array{int, string, string}> */
+    public static function missingRequestAnswers(): array
+    {
+        return [
+            'deleted in WordPress' => [404, '{"code":"erp_request_missing","message":"Request not found","data":{"status":404}}', 'completed'],
+            'route missing' => [404, '{"code":"rest_no_route","message":"No route","data":{"status":404}}', 'permanently_failed'],
+            'html error page' => [404, '<html>erp_request_missing</html>', 'permanently_failed'],
+            'code without 404' => [500, '{"code":"erp_request_missing"}', 'permanently_failed'],
+        ];
+    }
+
+    /** @dataProvider missingRequestAnswers */
+    public function testOnlyConfirmedMissingRequestEndsDelivery(int $code, string $body, string $expected): void
+    {
+        $this->ticket();
+        self::$db->perform("UPDATE ticket_repair_details SET wp_request_number = '202609080001'");
+        $router = tempnam(sys_get_temp_dir(), 'repair-wp-');
+        file_put_contents($router, '<?php http_response_code(' . $code . '); echo ' . var_export($body, true) . ';');
+        $port = random_int(20000, 40000);
+        $server = proc_open([PHP_BINARY, '-S', '127.0.0.1:' . $port, $router], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+        try {
+            for ($i = 0; $i < 50 && !($socket = @fsockopen('127.0.0.1', $port)); $i++) { usleep(100000); }
+            fclose($socket);
+            $this->config->set('wp_api_url', 'http://127.0.0.1:' . $port);
+            $this->service->checkAndQueueStatusChange(1, 'neu');
+            self::$db->perform('UPDATE repair_sync_queue SET max_retries = 1');
+            $this->service->processQueue();
+            putenv('REPAIR_EXCHANGE_ALLOW_LOCAL_HTTP=1');
+            try {
+                (new RepairExchangeTransport($this->config))->json('GET', 'manifest?request_number=202609080001');
+                self::fail('Expected transport failure');
+            } catch (\RuntimeException $error) {
+                self::assertSame($expected === 'completed' ? 'WP_REQUEST_MISSING' : 'WP_EXCHANGE_HTTP_' . $code, $error->getMessage());
+                self::assertSame($expected === 'completed', $error instanceof WpRequestMissingException);
+            } finally {
+                putenv('REPAIR_EXCHANGE_ALLOW_LOCAL_HTTP');
+            }
+        } finally {
+            proc_terminate($server);
+            proc_close($server);
+            unlink($router);
+        }
+        self::assertSame($expected, self::$db->fetchValue('SELECT status FROM repair_sync_queue'));
+        self::assertSame($code, (int)self::$db->fetchValue("SELECT http_code FROM repair_sync_log WHERE direction = 'outbound' AND success = 0"));
     }
 
     public function testSaveWithoutMappingQueuesNothingAndSendsNothing(): void
