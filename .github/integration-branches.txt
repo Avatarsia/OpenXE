@@ -1,4 +1,4 @@
-# OpenXE 1.13 integration order. One entry per topic.
+# OpenXE 1.14.beta integration order. One entry per topic.
 # The control branch owns this list. Keep the update target last.
 feature/ci-workflow
 
@@ -22,6 +22,7 @@ themen/api
 feature/repair-integration-clean
 feature/prozessstarter-runtime-chart
 feature/netto-brutto-preis
+fix/1.14-beta-xrechnung-359-362
 feature/rechnung-lagerentnahme
 feature/dhl-rest-tracking
 # Logo upload, sizing and stationery layout

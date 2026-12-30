@@ -16,7 +16,7 @@ BATCH = "feature/woocommerce-batch-stock-sync"
 SDK = "refactor/woocommerce-composer-sdk"
 PARITY = "feature/woocommerce-functional-parity"
 OVERRIDE = "config/production-remote-override"
-UPSTREAM_BASE = "1.13"
+UPSTREAM_BASE = "1.14.beta"
 UPSTREAM_REF = "refs/remotes/upstream/" + UPSTREAM_BASE
 
 
