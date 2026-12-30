@@ -1,8 +1,10 @@
 <?php
 
 require_once __DIR__ . '/../../classes/Components/Document/DocumentDataService.php';
+require_once __DIR__ . '/../../classes/Modules/PaymentMethod/Data/PaymentMethodData.php';
 
 use Xentral\Components\Document\DocumentDataService;
+use Xentral\Modules\PaymentMethod\Data\PaymentMethodData;
 
 /**
  * Standalone Unit Tests for DocumentDataService EN 16931 Calculation Rules.
@@ -17,7 +19,26 @@ class DocumentDataServiceTest
     {
         // Mock application core
         $app = new stdClass();
+        $app->erp = new class {
+            public function getZahlungsweisenUNTDID4461codes(): array
+            {
+                return ['58' => ['type' => PaymentMethodData::PaymentMethodClassCreditTransfer]];
+            }
+        };
         $this->service = new DocumentDataService($app);
+    }
+
+    private function sepaPaymentMethod(): array
+    {
+        return [
+            'name' => 'rechnung',
+            'code' => '58',
+            'konto' => [
+                'id' => 'DE89370400440532013000',
+                'name' => 'OpenXE Tech GmbH',
+                'institut' => 'BYLADEM1001',
+            ],
+        ];
     }
 
     public function run()
@@ -430,9 +451,8 @@ class DocumentDataServiceTest
             'belegnr' => '400001',
             'datum' => '2026-09-25',
             'waehrung' => 'EUR',
-            'zahlungsweise' => 'rechnung',
+            'zahlungsweise' => $this->sepaPaymentMethod(),
             'zahlungszieltage' => 14,
-            'payment_means_code' => '58',
             'faelligkeitsdatum' => '2026-10-09',
             'leitwegid' => '04011000-12345-67',
             'ihrebestellnummer' => 'PO-9988',
@@ -452,9 +472,7 @@ class DocumentDataServiceTest
             'land' => 'DE',
             'steuernummer' => '143/123/45678',
             'ustid' => 'DE987654321',
-            'iban' => 'DE89370400440532013000',
-            'bic' => 'BYLADEM1001',
-            'email' => 'rechnung@openxe-tech.de',
+            'emailadresseempfang' => 'rechnung@openxe-tech.de',
             'telefon' => '+49 89 1234567',
             'handelsregister' => 'HRB 123456',
             'amtsgericht' => 'Amtsgericht Muenchen',
@@ -545,8 +563,12 @@ class DocumentDataServiceTest
         $this->assert(!$foundDummy, 'No hardcoded dummy placeholders in rendered XRechnung');
 
         // Verify dynamic values in XML
-        $this->assert(strpos($xml, 'DE89370400440532013000') !== false, 'Contains dynamic IBAN');
-        $this->assert(strpos($xml, 'BYLADEM1001') !== false, 'Contains dynamic BIC');
+        $xpath = new DOMXPath($dom);
+        $account = '/ubl:Invoice/cac:PaymentMeans/cac:PayeeFinancialAccount';
+        $this->assert($xpath->evaluate('string(/ubl:Invoice/cac:PaymentMeans/cbc:PaymentMeansCode)') === '58', 'Payment means code is SEPA credit transfer');
+        $this->assertEquals('DE89370400440532013000', $xpath->evaluate("string($account/cbc:ID)"), 'Payee account contains IBAN');
+        $this->assertEquals('OpenXE Tech GmbH', $xpath->evaluate("string($account/cbc:Name)"), 'Payee account contains account name');
+        $this->assertEquals('BYLADEM1001', $xpath->evaluate("string($account/cac:FinancialInstitutionBranch/cbc:ID)"), 'Payee account contains BIC');
         $this->assert(strpos($xml, 'rechnung@openxe-tech.de') !== false, 'Contains dynamic central supplier email');
         $this->assert(strpos($xml, '04011000-12345-67') !== false, 'Contains Leitweg-ID');
         $this->assert(strpos($xml, 'PO-9988') !== false, 'Contains customer purchase order reference in OrderReference');
@@ -563,6 +585,25 @@ class DocumentDataServiceTest
         $payableAmounts = $dom->getElementsByTagName('PayableAmount');
         $this->assertEquals('145.75', $payableAmounts->item(0)->nodeValue, 'PayableAmount is 145.75');
 
+        // The preflight must accept the same buyer endpoints as the UBL template.
+        unset($data['kopf']['leitwegid'], $data['adresse']['leitwegid']);
+        foreach (['leitwegid' => ['0204', '04011000-12345-67'], 'gln' => ['0088', '4012345678901'],
+                  'email' => ['EM', 'buyer@example.org']] as $field => [$scheme, $value]) {
+            foreach (['kopf', 'adresse'] as $source) {
+                $candidate = $data;
+                $candidate[$source][$field] = $value;
+                $errors = $this->service->validateElectronicInvoiceData($candidate);
+                $smarty->assign('rechnung', $candidate);
+                $dom->loadXML($smarty->fetch('string:' . $template));
+                $xpath = new DOMXPath($dom);
+                $endpoint = $xpath->query('/ubl:Invoice/cac:AccountingCustomerParty/cac:Party/cbc:EndpointID')->item(0);
+                $this->assert(!$errors && $endpoint && $endpoint->getAttribute('schemeID') === $scheme
+                    && $endpoint->textContent === $value, "Accepts and renders $source.$field");
+            }
+        }
+        $errors = $this->service->validateElectronicInvoiceData($data);
+        $this->assert(count($errors) === 1 && strpos($errors[0], 'Leitweg-ID') !== false, 'Rejects missing buyer endpoint');
+
         // Clean up temp dir
         $files = glob($tmpDir . '/*');
         foreach ($files as $f) {
@@ -578,27 +619,6 @@ class DocumentDataServiceTest
     {
         echo "\nTest 15: Electronic Invoice Validation (EN 16931 Mandatory Fields)\n";
 
-        // Incomplete data: missing customer country and supplier email
-        $incompleteData = [
-            'kopf' => [
-                'name' => 'Kunde ohne Land',
-                'strasse' => 'Musterweg 1',
-                'plz' => '12345',
-                'ort' => 'Musterstadt',
-                'land' => '', // Missing!
-            ],
-            'rechnungssteller' => [
-                'name' => 'Firma GmbH',
-                'land' => 'DE',
-                'email' => '', // Missing!
-            ]
-        ];
-
-        $errors = $this->service->validateElectronicInvoiceData($incompleteData);
-        $this->assert(count($errors) === 2, 'Detects 2 missing mandatory fields without silent fallback');
-        $this->assert(strpos(implode(' ', $errors), 'Land des Rechnungsempfaengers') !== false, 'Detects missing customer country');
-        $this->assert(strpos(implode(' ', $errors), 'PEPPOL-EN16931-R020') !== false, 'Detects missing supplier email');
-
         // Complete data
         $completeData = [
             'kopf' => [
@@ -607,19 +627,37 @@ class DocumentDataServiceTest
                 'plz' => '12345',
                 'ort' => 'Musterstadt',
                 'land' => 'DE',
+                'email' => 'kunde@example.org',
+                'zahlungsweise' => $this->sepaPaymentMethod(),
+            ],
+            'positionen' => [
+                ['bezeichnung' => 'Artikel', 'menge' => 2, 'preis' => 50.00, 'umsatz_netto_gesamt' => 100.00],
             ],
             'rechnungssteller' => [
-                'name' => 'Firma GmbH',
+                'name' => 'OpenXE Tech GmbH',
                 'strasse' => 'Firmenstr. 1',
                 'plz' => '80331',
                 'ort' => 'Muenchen',
                 'land' => 'DE',
-                'email' => 'buchhaltung@firma.de',
+                'emailadresseempfang' => 'buchhaltung@firma.de',
             ]
         ];
 
         $errorsComplete = $this->service->validateElectronicInvoiceData($completeData);
         $this->assert(empty($errorsComplete), 'Passes validation when all mandatory fields are present');
+
+        $incompleteData = $completeData;
+        $incompleteData['kopf']['land'] = '';
+        $incompleteData['rechnungssteller']['emailadresseempfang'] = '';
+        $errors = $this->service->validateElectronicInvoiceData($incompleteData);
+        $this->assert(count($errors) === 2, 'Detects 2 missing mandatory fields without silent fallback');
+        $this->assert(strpos(implode(' ', $errors), 'Land des Rechnungsempfaengers') !== false, 'Detects missing customer country');
+        $this->assert(strpos(implode(' ', $errors), 'PEPPOL-EN16931-R020') !== false, 'Detects missing supplier email');
+
+        $missingAccount = $completeData;
+        unset($missingAccount['kopf']['zahlungsweise']['konto']);
+        $errors = $this->service->validateElectronicInvoiceData($missingAccount);
+        $this->assert(count($errors) === 1 && strpos($errors[0], 'BR-61') !== false, 'Detects missing SEPA account');
     }
 }
 

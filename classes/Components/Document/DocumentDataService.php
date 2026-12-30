@@ -226,7 +226,10 @@ class DocumentDataService
         // Map payment means code according to UNCL4461
         $zahlungsweise = strtolower(trim($kopf['zahlungsweise'] ?? ''));
         $paymentMethodService = $this->app->Container->get('PaymentMethodService');
-        $zahlungsweiseData = $paymentMethodService->getFromShortname($kopf['zahlungsweise']);
+        $zahlungsweiseData = $paymentMethodService->getFromShortname(
+            (string)($kopf['zahlungsweise'] ?? ''),
+            (int)($kopf['projekt'] ?? 0)
+        );
         $kopf['zahlungsweise'] = array('name' => $kopf['zahlungsweise']);
         $kopf['zahlungsweise']['code'] = $zahlungsweiseData['UNTDID4461'];
 
@@ -783,7 +786,10 @@ class DocumentDataService
         if (empty($rechnungssteller['emailadresseempfang'])) {
             $errors[] = 'Zentrale E-Mail des Rechnungsstellers fehlt (PEPPOL-EN16931-R020).';
         }
-        if (empty($kopf['email']) && empty($adresse['email']) && empty($adresse['leitwegid']) && empty($kopf['gln'])) {
+        $adresse = $belegData['adresse'] ?? [];
+        if (empty($kopf['leitwegid']) && empty($adresse['leitwegid'])
+            && empty($kopf['gln']) && empty($adresse['gln'])
+            && empty($kopf['email']) && empty($adresse['email'])) {
             $errors[] = 'E-Mailadresse, GLN oder Leitweg-ID des Rechnungsempfaengers fehlt.';
         }
         if (empty($kopf['name'])) {
