@@ -570,6 +570,7 @@ class Repairintegration
             'unclear' => ['warning', 'Statusentscheidung nötig'], 'unmapped' => ['warning', 'Statuszuordnung fehlt'],
             'unlinked' => ['warning', 'Verknüpfung fehlt'], 'waiting_creation' => ['info', 'Ticketanlage ausstehend'],
             'pending_images' => ['info', 'Bilder werden ergänzt'], 'error' => ['error', 'Fehler'],
+            'wp_deleted' => ['neutral', 'In WordPress gelöscht'],
         ];
         $badge = static function ($state) use ($stateLabels, $escape): string {
             [$tone, $label] = $stateLabels[$state] ?? ['neutral', $state];

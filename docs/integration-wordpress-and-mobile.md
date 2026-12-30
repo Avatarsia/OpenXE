@@ -236,6 +236,11 @@ Jeder Request (Erfolg und Fehler) wird in `repair_sync_log` mit `direction = 'in
 
 ## (B) Outbound nach WP (Status-Echo) — `Phase 2, implementiert`
 
+Meldet WordPress (ab 3.47.4) HTTP 404 mit `code: erp_request_missing`, gibt es den Vorgang dort nicht mehr.
+Der Bestandsabgleich fuehrt ihn dann als `wp_deleted` ("In WordPress gelöscht"), nicht als offenen Punkt.
+Wartende Statusmeldungen und Bildabgleiche dazu enden ohne Wiederholung und ohne Fehlermail, der Versuch steht in `repair_sync_log`.
+Ticket und Verknuepfung bleiben erhalten. Jede andere 404-Antwort bleibt ein Fehler.
+
 Wenn ein OpenXE-Mitarbeiter den Ticket-Status aendert (z.B. "In Reparatur" → "Repariert"), pusht OpenXE den Status-Change zurueck ins WP-Plugin, damit der Kunde im `frontend-status-lookup.php` aktuelle Daten sieht.
 
 **Quelle:**

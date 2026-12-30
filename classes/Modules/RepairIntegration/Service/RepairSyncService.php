@@ -5,6 +5,7 @@ namespace Xentral\Modules\RepairIntegration\Service;
 
 use Xentral\Components\Database\Database;
 use Xentral\Modules\RepairIntegration\Exception\SyncFailedException;
+use Xentral\Modules\RepairIntegration\Exception\WpRequestMissingException;
 use Xentral\Modules\RepairIntegration\Gateway\RepairDetailsGateway;
 use Xentral\Modules\RepairIntegration\Gateway\RepairStatusConfigGateway;
 use Xentral\Modules\RepairIntegration\Gateway\RepairSyncQueueGateway;
@@ -284,7 +285,10 @@ final class RepairSyncService
             $retryCount = (int)$entry['retry_count'] + 1;
             $maxRetries = (int)$entry['max_retries'];
 
-            if ($retryCount >= $maxRetries) {
+            if (WpRequestMissingException::matches($httpCode, $responseBody)) {
+                // Vorgang in WP geloescht: Wiederholung und Fehlermail sind sinnlos.
+                $this->syncQueueGateway->markCompleted((int)$entry['id']);
+            } elseif ($retryCount >= $maxRetries) {
                 $this->syncQueueGateway->markPermanentlyFailed(
                     (int)$entry['id'],
                     $e->getMessage(),
