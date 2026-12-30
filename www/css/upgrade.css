@@ -1,661 +1,409 @@
-/*
- * Upgrader UI styles (Avatarsia fork)
- *
- * Kompaktes Ein-Seiten-Cockpit:
- * - App-Farben als CSS-Variablen (--upg-* Praefix, keine Kollision
- *   mit Theme-Variablen aus themes/new/css/style.css)
- * - 8px-Spacing-Skala (--upg-s1 … --upg-s6)
- * - Container max-width 1240px, 2-Spalten-Arbeitsflaeche (1.75fr / 1fr),
- *   einspaltig < 900px
- */
+/* Upgrader - die Schrift des OpenXE-Themes bleibt ausserhalb des Formulars unveraendert. */
+#upgrade-form {
+    --upg-text: #192738;
+    --upg-muted: #526379;
+    --upg-surface: #fff;
+    --upg-alt: #f0f4f9;
+    --upg-border: #d7dfea;
+    --upg-control: #acbbcd;
+    --upg-accent: #155aab;
+    --upg-primary: #155caa;
+    --upg-success: #176637;
+    --upg-success-bg: #e4f5ea;
+    --upg-warning: #894a05;
+    --upg-warning-bg: #fff2d9;
+    --upg-error: #ac2727;
+    --upg-error-bg: #ffebeb;
+    --upg-gap: 1.1em;
+    --upg-pad: 1.3em;
+    --upg-mono: Consolas, "Liberation Mono", monospace;
 
-:root {
-    --upg-success: #1b6e30;
-    --upg-error:   #b52b27;
-    --upg-warning: #d89216;
-    --upg-info:    #0b3c68;
-
-    --upg-success-bg: #e6f4ea;
-    --upg-error-bg:   #fdecea;
-    --upg-warning-bg: #fff4e5;
-    --upg-info-bg:    #e8f1ff;
-    /* dunkleres Orange fuer Text auf hellem Warning-BG (Kontrast) */
-    --upg-warning-text: #8a4b0f;
-
-    --upg-text:       #1a2433;
-    --upg-text-muted: #5b6675;
-    --upg-border:     #dbe3ef;
-    --upg-surface:    #ffffff;
-    --upg-surface-alt:#f6f8fb;
-    --upg-dark:       #0f1720;
-
-    /* abgeleitete Farben (Light), im Dark-Block ueberschrieben */
-    --upg-divider:       #eef1f6;
-    --upg-border-strong: #c4cfde;
-    --upg-text-soft:     #3a4655;
-    --upg-text-faint:    #7a8696;
-    --upg-code-bg:       #e9eef6;
-    --upg-rollback-bg:   #fffaf2;
-    --upg-log-text:      #e5e7eb;
-    /* Akzente als Textfarbe auf Surface (im Dark-Block aufgehellt) */
-    --upg-success-text:  var(--upg-success);
-    --upg-error-text:    var(--upg-error);
-    --upg-info-text:     var(--upg-info);
-
-    /* Diagnose & Log-Syntax */
-    --upg-table-head-bg: #eef2f8;
-    --upg-log-section:   #7dd3fc;
-    --upg-log-error:     #fca5a5;
-    --upg-log-error-bg:  rgba(239, 68, 68, .18);
-    --upg-log-warn:      #fcd34d;
-    --upg-log-success:   #6ee7b7;
-
-    --upg-s1: 8px; --upg-s2: 14px; --upg-s3: 20px; --upg-s4: 28px;
-
-    --upg-radius: 8px;
-    --upg-shadow: 0 1px 3px rgba(15, 23, 32, .07);
-    --upg-mono: Consolas, "Courier New", monospace;
+    display: grid;
+    grid-template-columns: minmax(0, 2.2fr) minmax(20em, 1fr);
+    gap: var(--upg-gap);
+    align-items: start;
+    width: calc(100% - clamp(0px, 5vw - 56px, 120px));
+    max-width: 118em;
+    margin: .75em auto 0;
+    font: 400 clamp(15px, 8px + .45vw, 25px)/1.45 "Segoe UI", "Inter", Arial, sans-serif;
+    color: var(--upg-text);
+    overflow-wrap: anywhere;
 }
 
-/* Dark Theme (Klasse openXeDarkMode auf <html>, siehe themes/new/css/color3.css). */
-html.openXeDarkMode {
-    --upg-success-bg: #1F3A26;
-    --upg-error-bg:   #4A2323;
-    --upg-warning-bg: #4A3A14;
-    --upg-info-bg:    #1F3450;
-    --upg-warning-text: #F0C46A;
-
-    --upg-text:       #E6E8EE;
-    --upg-text-muted: #A9B1C2;
-    --upg-border:     #3A4152;
-    --upg-surface:    #1E2230;
-    --upg-surface-alt:#262B3A;
-    --upg-dark:       #0f1720;
-    --upg-shadow: 0 1px 3px rgba(0, 0, 0, .4);
-
-    --upg-divider:       #2E3444;
-    --upg-border-strong: #4B5468;
-    --upg-text-soft:     #C5CBD8;
-    --upg-text-faint:    #8B94A7;
-    --upg-code-bg:       #2E3444;
-    --upg-rollback-bg:   #26221A;
-    --upg-log-text:      #D5D9E2;
-
-    --upg-success-text:  #2DCA73;
-    --upg-error-text:    #F28B8B;
-    --upg-info-text:     #7FB3E6;
-    --upg-table-head-bg: #2A3042;
+html.openXeDarkMode #upgrade-form {
+    --upg-text: #edf1f8;
+    --upg-muted: #b7c1d3;
+    --upg-surface: #1e2230;
+    --upg-alt: #292f40;
+    --upg-border: #383f52;
+    --upg-control: #535f78;
+    --upg-accent: #95c7ff;
+    --upg-primary: #2065b1;
+    --upg-success: #70dea2;
+    --upg-success-bg: #183a32;
+    --upg-warning: #f6c56a;
+    --upg-warning-bg: #42351f;
+    --upg-error: #ff9a9a;
+    --upg-error-bg: #4b262e;
 }
 
-/*
- * Das hidden-Attribut muss gegen die display-Regeln der Grids/Flex-Boxen
- * gewinnen — gilt global fuer ROLLBACK_VISIBLE, UPGRADE_FORCE_VISIBLE,
- * LOCAL_BRANCH_VISIBLE, DIAGNOSTICS_VISIBLE, BRANCH_SWITCH_VISIBLE.
- */
-[hidden] {display:none !important;}
-
-/* Barrierefreiheit: sichtbarer Fokus-Ring fuer interaktive Elemente
-   der Upgrader-Seite (gescoped auf #tabs-1). */
-#tabs-1 :focus-visible {
-    outline: 3px solid var(--upg-info);
-    outline-offset: 2px;
-    border-radius: 4px;
+#upgrade-form,
+#upgrade-form * {box-sizing: border-box;}
+#upgrade-form [hidden],
+#upgrade-form p:empty {display: none !important;}
+#upgrade-form :focus-visible {
+    outline: 3px solid var(--upg-accent);
+    outline-offset: 3px;
 }
 
-/* ---------- Seitengeruest ---------- */
-#tabs-1 > form {
-    max-width: 1240px;
-    margin: 0 auto;
+#upgrade-form .cockpit-main,
+#upgrade-form .cockpit-side,
+#upgrade-form .card {
+    min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: var(--upg-s2);
+    gap: var(--upg-gap);
 }
 
-/* ---------- Karten ---------- */
-.card {
+#upgrade-form .card,
+#upgrade-form .help-card {
+    border: 1px solid var(--upg-border);
+    border-radius: .65em;
+    padding: var(--upg-pad);
     background: var(--upg-surface);
-    border: 1px solid var(--upg-border);
-    border-radius: var(--upg-radius);
-    box-shadow: var(--upg-shadow);
-    padding: 14px 16px;
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
+    color: var(--upg-text);
+    gap: .9em;
 }
-.card-title {
-    margin: 0 0 10px;
-    padding-bottom: 8px;
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--upg-info-text);
-    border-bottom: 1px solid var(--upg-divider);
-    letter-spacing: .04em;
-    text-transform: uppercase;
-}
-.card-title-inline {
+
+#upgrade-form h2,
+#upgrade-form h3,
+#upgrade-form p,
+#upgrade-form dl,
+#upgrade-form dd {
     margin: 0;
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--upg-info-text);
-    letter-spacing: .04em;
-    text-transform: uppercase;
+    padding: 0;
+    font: inherit;
+    color: inherit;
 }
-.card-body {flex:1 1 auto;min-width:0;}
-
-/* ---------- 1. Kompaktes Cockpit (Status + Version + Aktionen) ---------- */
-.cockpit-card {
-    border-left: 4px solid var(--upg-info);
-    gap: 10px;
-}
-.cockpit-success {border-left-color:var(--upg-success);}
-.cockpit-warning {border-left-color:var(--upg-warning);}
-.cockpit-error   {border-left-color:var(--upg-error);}
-.cockpit-info    {border-left-color:var(--upg-info);}
-
-.cockpit-top {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 12px;
-    flex-wrap: wrap;
-}
-.cockpit-status {
-    flex: 1 1 320px;
-    min-width: 0;
-}
-.cockpit-headline {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-    font-size: 17px;
-    font-weight: 700;
+#upgrade-form h2,
+#upgrade-form h3 {
+    font-size: 1.18em;
+    font-weight: 650;
     line-height: 1.25;
-    color: var(--upg-text);
 }
-.cockpit-success .cockpit-headline > span:first-child {color:var(--upg-success-text);}
-.cockpit-warning .cockpit-headline > span:first-child {color:var(--upg-warning-text);}
-.cockpit-error   .cockpit-headline > span:first-child {color:var(--upg-error-text);}
-.cockpit-info    .cockpit-headline > span:first-child {color:var(--upg-info-text);}
+#upgrade-form h2 {font-size: 1.52em;}
+#upgrade-form code {
+    padding: 0;
+    background: none;
+    color: inherit;
+    font: 1em/1.4 var(--upg-mono);
+    white-space: normal;
+}
 
-.cockpit-sub {
-    margin-top: 3px;
-    font-size: 13px;
+/* Formular und Werkzeugleisten */
+#upgrade-form button,
+#upgrade-form a.log-download,
+#upgrade-form select,
+#upgrade-form #log-search {
+    min-width: 0;
+    max-width: 100%;
+    min-height: 2.45em;
+    height: auto;
+    margin: 0;
+    padding: .5em .9em;
+    border-radius: .4em;
+    border: 1px solid var(--upg-control);
+    background: var(--upg-surface);
     color: var(--upg-text);
-    line-height: 1.4;
+    font: inherit;
+    line-height: 1.3;
 }
-.cockpit-guidance {
-    margin-top: 3px;
-    font-size: 12.5px;
-    color: var(--upg-text-muted);
-    line-height: 1.4;
-}
-.cockpit-guidance strong {color:var(--upg-text-soft);}
-
-.cockpit-meta {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-}
-.ver-strip {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    flex-wrap: wrap;
-    padding: 5px 10px;
-    border-radius: 6px;
-    background: var(--upg-surface-alt);
-    border: 1px solid var(--upg-border);
-    font-size: 12px;
-    color: var(--upg-text);
-}
-.ver-muted {color:var(--upg-text-muted);font-weight:600;}
-.ver-arrow {color:var(--upg-text-faint);}
-
-.cockpit-icon-btn {
-    width: 32px;
-    height: 32px;
-    border-radius: 6px;
+#upgrade-form button,
+#upgrade-form a.log-download {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 16px;
-    padding: 0;
+    gap: .45em;
+    font-size: .94em;
+    font-weight: 600;
+    text-decoration: none;
+    white-space: normal;
     cursor: pointer;
-    background: var(--upg-surface-alt);
-    color: var(--upg-text);
-    border: 1px solid var(--upg-border-strong);
+}
+#upgrade-form svg {
+    width: 1.2em;
+    height: 1.2em;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    flex: none;
+}
+#upgrade-form button:hover,
+#upgrade-form .log-download:hover {
+    color: var(--upg-accent);
+    border-color: var(--upg-accent);
+    background: var(--upg-alt);
+}
+#upgrade-form .step-btn {
+    font-size: 1em;
+    padding: .7em 1.15em;
+}
+#upgrade-form .btn-upgrade-primary {
+    background: var(--upg-primary);
+    color: #fff;
+    border-color: transparent;
+}
+#upgrade-form .btn-upgrade-primary:hover {background: #134e92;}
+#upgrade-form button:disabled {opacity: .68; cursor: wait;}
+#upgrade-form .is-loading svg {display: none;}
+#upgrade-form #refresh-btn {
+    flex: none;
+    padding: .48em;
+    font-size: 1em;
+    min-height: 0;
+    color: var(--upg-accent);
 }
 
-.cockpit-actions {
+#upgrade-form .cockpit-top,
+#upgrade-form .cockpit-status,
+#upgrade-form .cockpit-actions,
+#upgrade-form .log-head-row,
+#upgrade-form .log-head-left,
+#upgrade-form .log-head-actions,
+#upgrade-form .log-toolbar,
+#upgrade-form .log-filters {
     display: flex;
     align-items: center;
-    gap: 10px;
     flex-wrap: wrap;
-    padding-top: 10px;
-    border-top: 1px solid var(--upg-divider);
+    gap: .7em;
 }
-.db-status-inline {
+#upgrade-form .cockpit-top,
+#upgrade-form .log-head-row,
+#upgrade-form .log-toolbar {justify-content: space-between;}
+#upgrade-form .cockpit-top {flex-wrap: nowrap;}
+#upgrade-form .cockpit-status {gap: .6em;}
+#upgrade-form .cockpit-status h2 {margin-right: .4em;}
+#upgrade-form .cockpit-error h2,
+#upgrade-form .diag-section-error h3 {color: var(--upg-error);}
+#upgrade-form .cockpit-warning h2,
+#upgrade-form .diag-section-warning h3,
+#upgrade-form .branch-warning {color: var(--upg-warning);}
+#upgrade-form .cockpit-success h2 {color: var(--upg-success);}
+#upgrade-form .cockpit-sub {max-width: 80ch;}
+#upgrade-form .pill {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    font-size: 12px;
+    gap: .48em;
+    padding: .35em .72em;
+    border-radius: .45em;
+    font-size: .92em;
     font-weight: 600;
-    color: var(--upg-text-muted);
+    color: var(--upg-muted);
+    background: var(--upg-alt);
 }
-.details-toggle {
-    margin-left: auto;
+#upgrade-form .pill > span {
+    padding-right: .55em;
+    border-right: 1px solid currentColor;
+    font-weight: 400;
+}
+#upgrade-form .pill-success {background: var(--upg-success-bg); color: var(--upg-success);}
+#upgrade-form .pill-warning {background: var(--upg-warning-bg); color: var(--upg-warning);}
+#upgrade-form .pill-error {background: var(--upg-error-bg); color: var(--upg-error);}
+#upgrade-form .cockpit-actions label {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    font-size: 12.5px;
-    font-weight: 600;
-    color: var(--upg-text-muted);
+    gap: .5em;
     cursor: pointer;
-    user-select: none;
+    margin: 0 0 0 .45em;
+    font: inherit;
+    font-size: .94em;
 }
-.details-toggle input {margin:0;}
-
-/* ---------- 2. Ein-Seiten-Arbeitsflaeche (Links Hauptbereich, Rechts Seitenleiste) ---------- */
-.cockpit-grid {
-    display: grid;
-    grid-template-columns: minmax(0, 1.75fr) minmax(260px, 1fr);
-    gap: var(--upg-s2);
-    align-items: start;
+#upgrade-form input[type="checkbox"],
+#upgrade-form input[type="radio"] {
+    width: 1.1em;
+    height: 1.1em;
+    margin: 0;
+    font-size: inherit;
+    accent-color: var(--upg-primary);
 }
-.cockpit-main,
-.cockpit-side {
-    display: flex;
-    flex-direction: column;
-    gap: var(--upg-s2);
-    min-width: 0;
-}
-
-/* ---------- Pills ---------- */
-.pill {display:inline-block;padding:3px 9px;border-radius:999px;font-size:11.5px;font-weight:700;white-space:nowrap;line-height:1.25;}
-.pill-success {background:var(--upg-success-bg);color:var(--upg-success-text);}
-.pill-error   {background:var(--upg-error-bg);color:var(--upg-error-text);}
-.pill-warning {background:var(--upg-warning-bg);color:var(--upg-warning-text);}
-.pill-info    {background:var(--upg-info-bg);color:var(--upg-info-text);}
-
-/* ---------- Force-Checkbox ---------- */
-.force-wrap {font-size:12.5px;color:var(--upg-info-text);border-radius:6px;}
-.force-wrap label {display:inline-flex;align-items:center;gap:6px;cursor:pointer;padding:3px 6px;}
-.force-wrap.force-highlight {
-    border: 2px solid var(--upg-error);
+#upgrade-form .force-highlight {
+    padding: .4em .6em;
     background: var(--upg-warning-bg);
-    padding: 2px 6px;
+    color: var(--upg-warning);
+    border: 1px solid currentColor;
+    border-radius: .35em;
 }
-.force-wrap.force-highlight label {font-weight:700;color:var(--upg-text);}
 
-/* ---------- Diagnose & Details ---------- */
-.diagnostics-card {
-    border-left: 4px solid var(--upg-warning);
+/* Schema, SQL-Fehler und lokale Dateien */
+#upgrade-form .diag-section {min-width: 0;}
+#upgrade-form .diag-section h3 {margin-bottom: .75em;}
+#upgrade-form .diag-table-wrap,
+#upgrade-form .branch-list {
+    overflow: auto;
+    max-height: 38vh;
 }
-.diag-section {
-    padding: 10px 12px;
-    border-radius: 6px;
-    border: 1px solid var(--upg-border);
-    border-left: 4px solid var(--upg-info);
-    background: var(--upg-surface-alt);
-    margin-bottom: 10px;
-}
-.diag-section:last-child {margin-bottom:0;}
-.diag-section h4 {
-    margin: 0 0 8px;
-    font-size: 12.5px;
-    font-weight: 700;
-    color: var(--upg-info-text);
-}
-.diag-section-error {border-left-color:var(--upg-error);background:var(--upg-error-bg);}
-.diag-section-error h4 {color:var(--upg-error-text);}
-.diag-section-warning {border-left-color:var(--upg-warning);background:var(--upg-warning-bg);}
-.diag-section-warning h4 {color:var(--upg-warning-text);}
-.diag-section-info {border-left-color:var(--upg-info);background:var(--upg-info-bg);}
-.diag-section-info h4 {color:var(--upg-info-text);}
-
-.diag-table-wrap {
-    overflow-x: auto;
-    border: 1px solid var(--upg-border);
-    border-radius: 6px;
-    background: var(--upg-surface);
-}
-.diag-table {
+#upgrade-form table {
     width: 100%;
-    border-collapse: collapse;
-    font-size: 12px;
+    margin: 0;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 1em;
     line-height: 1.4;
+    color: inherit;
 }
-.diag-table th,
-.diag-table td {
+#upgrade-form th,
+#upgrade-form td {
+    padding: .59em .8em;
+    border: 0;
+    border-bottom: 1px solid var(--upg-border);
     text-align: left;
-    padding: 6px 8px;
-    border-bottom: 1px solid var(--upg-divider);
     vertical-align: top;
-    word-break: break-word;
-    color: var(--upg-text);
+    font: inherit;
+    color: inherit;
+    overflow-wrap: anywhere;
 }
-.diag-table thead th {
-    background: var(--upg-table-head-bg);
-    color: var(--upg-text-soft);
-    font-weight: 700;
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: .03em;
+#upgrade-form th {
+    position: sticky;
+    top: 0;
+    background: var(--upg-alt);
+    color: var(--upg-muted);
+    font-weight: 600;
+    font-size: .93em;
     white-space: nowrap;
 }
-.diag-table tbody tr:last-child td {border-bottom:none;}
-.diag-table code {
-    font-family: var(--upg-mono);
-    font-size: 11.5px;
-    background: var(--upg-code-bg);
-    color: var(--upg-text);
-    padding: 1px 5px;
-    border-radius: 3px;
-    word-break: break-word;
+#upgrade-form .diag-table {min-width: 43em;}
+#upgrade-form .diag-table td:first-child {font-weight: 600;}
+#upgrade-form .diag-table tr:hover td {background: var(--upg-alt);}
+#upgrade-form .diag-file-list {margin: .5em 0 0; padding-left: 1.3em;}
+#upgrade-form .diag-note,
+#upgrade-form .side-note,
+#upgrade-form .log-meta,
+#upgrade-form #rollback-subject {
+    font-size: .94em;
+    color: var(--upg-muted);
 }
-.diag-file-list {
-    margin: 0;
-    padding-left: 18px;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    font-size: 12px;
-    color: var(--upg-text);
-}
-.diag-file-list code {
-    font-family: var(--upg-mono);
-    font-size: 11.5px;
-    background: var(--upg-code-bg);
-    color: var(--upg-text);
-    padding: 1px 5px;
-    border-radius: 3px;
-    word-break: break-all;
-}
-.diag-note {
-    margin: 8px 0 0;
-    font-size: 12px;
-    color: var(--upg-text-muted);
-    line-height: 1.45;
-}
-.diag-stale-note {
-    margin: 0 0 10px;
-    padding: 6px 10px;
-    border-radius: 6px;
-    border: 1px solid var(--upg-border-strong);
-    background: var(--upg-surface-alt);
-    color: var(--upg-text-soft);
-    font-style: italic;
-}
+#upgrade-form .diag-stale-note {color: var(--upg-warning);}
 
-/* ---------- Seitenleiste: Quelle, Rollback, Hilfe ---------- */
-.side-card {gap:10px;}
-.side-card-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding-bottom: 8px;
-    border-bottom: 1px solid var(--upg-divider);
-}
-.kv-grid {
+/* Quelle, Rollback und Hilfe */
+#upgrade-form .kv-grid {
     display: grid;
     grid-template-columns: max-content minmax(0, 1fr);
-    column-gap: 12px;
-    row-gap: 6px;
-    font-size: 12.5px;
     align-items: baseline;
-    margin: 0;
+    gap: .68em 1.25em;
+    padding-top: .9em;
+    border-top: 1px solid var(--upg-border);
 }
-.kv-grid dt {color:var(--upg-text-muted);font-weight:600;white-space:nowrap;}
-.kv-grid dd {margin:0;color:var(--upg-text);overflow-wrap:anywhere;min-width:0;}
-.kv-muted {color:var(--upg-text-muted);font-size:12px;}
-.mono {font-family:var(--upg-mono);font-size:12px;color:var(--upg-text);}
-.side-note {margin:0;font-size:11.5px;color:var(--upg-text-muted);line-height:1.4;}
-
-.branch-switch-wrap {
-    padding-top: 8px;
-    border-top: 1px solid var(--upg-divider);
-}
-.branch-switch-warn {
-    margin: 0 0 6px;
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--upg-error-text);
-}
-.branch-table {width:100%;border-collapse:collapse;font-size:12px;}
-.branch-table th, .branch-table td {text-align:left;padding:5px 6px;border-bottom:1px solid var(--upg-border);vertical-align:top;}
-.branch-table th {font-weight:600;font-size:11px;color:var(--upg-text-muted);}
-
-.rollback-card {
-    border-left: 4px solid var(--upg-warning);
-    background: var(--upg-rollback-bg);
-}
-.tag-select-wrap select {
+#upgrade-form dt {color: var(--upg-muted); font-weight: 400;}
+#upgrade-form dd {font-variant-numeric: tabular-nums;}
+#upgrade-form dd code {color: var(--upg-accent); margin-right: .4em;}
+#upgrade-form .branch-list {margin-top: .6em;}
+#upgrade-form .branch-table {font-size: .92em;}
+#upgrade-form .branch-table :is(th,td) {padding: .5em .35em;}
+#upgrade-form .branch-table th {white-space: normal;}
+#upgrade-form #rollback-tag {
     width: 100%;
-    padding: 7px 9px;
-    border: 1px solid var(--upg-border-strong);
-    border-radius: 6px;
+    background-color: var(--upg-alt);
     font-family: var(--upg-mono);
-    font-size: 12px;
-    background: var(--upg-surface);
-    color: var(--upg-text);
-    box-sizing: border-box;
+    padding: .6em;
 }
-.rollback-tag-select {margin:0;}
-
-.help-card {
-    background: var(--upg-surface-alt);
-    border: 1px dashed var(--upg-border-strong);
-    padding: 10px 14px;
+#upgrade-form #rollback-subject {margin-top: .45em;}
+#upgrade-form .btn-rollback {
+    width: 100%;
+    color: var(--upg-warning);
+    border-color: currentColor;
+    padding: .68em 1em;
+    font-size: 1em;
 }
-.help-card details {font-size:12.5px;}
-.help-card summary {
+#upgrade-form .btn-rollback:hover {background: var(--upg-warning-bg);}
+#upgrade-form .help-card {padding-block: 1em;}
+#upgrade-form summary {
     cursor: pointer;
-    font-weight: 700;
-    color: var(--upg-info-text);
-    font-size: 12px;
-    letter-spacing: .03em;
-    text-transform: uppercase;
-    list-style: none;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-}
-.help-card summary::-webkit-details-marker {display:none;}
-.help-card summary::before {
-    content: "\203A";
-    display: inline-block;
-    font-size: 16px;
-    line-height: 1;
-    transition: transform .15s ease;
-}
-.help-card details[open] summary::before {transform:rotate(90deg);}
-.help-body {margin-top:8px;color:var(--upg-text-soft);line-height:1.5;}
-.help-body code {background:var(--upg-code-bg);padding:1px 5px;border-radius:3px;font-family:var(--upg-mono);font-size:11.5px;}
-
-/* ---------- Buttons ---------- */
-.step-btn {
-    padding: 8px 16px;
-    font: inherit;
-    font-weight: 700;
-    font-size: 13px;
-    border-radius: 6px;
-    cursor: pointer;
-    border: 1px solid transparent;
-    line-height: 1.25;
-}
-.action-btn {
-    padding: 8px 14px;
-    font: inherit;
-    font-weight: 700;
-    font-size: 12.5px;
-    border-radius: 6px;
-    cursor: pointer;
-    border: 1px solid transparent;
-    line-height: 1.25;
-}
-.btn-full {width:100%;}
-
-/* ---------- Log ---------- */
-.log-card {gap:8px;}
-.log-head-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    flex-wrap: wrap;
-}
-.log-head-left {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-    min-width: 0;
-    flex-wrap: wrap;
-}
-.log-meta {
-    font-size: 12px;
-    color: var(--upg-text-faint);
-}
-.log-head-actions {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-}
-.log-toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-}
-.log-filters {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 5px;
-}
-.log-filter-btn {
-    padding: 4px 10px;
-    border-radius: 999px;
-    border: 1px solid var(--upg-border-strong);
-    background: var(--upg-surface-alt);
-    color: var(--upg-text-soft);
-    font: inherit;
-    font-size: 11.5px;
     font-weight: 600;
-    cursor: pointer;
-    line-height: 1.25;
+    color: var(--upg-accent);
 }
-.log-search {
-    flex: 1 1 150px;
-    min-width: 120px;
-    max-width: 240px;
-    margin-left: auto;
-    padding: 4px 10px;
-    border: 1px solid var(--upg-border-strong);
-    border-radius: 6px;
-    font: inherit;
-    font-size: 12px;
-    background: var(--upg-surface);
-    color: var(--upg-text);
-    box-sizing: border-box;
+#upgrade-form .help-body p {margin-top: .7em;}
+#upgrade-form .help-body code {color: var(--upg-accent);}
+
+/* Protokoll */
+#upgrade-form .log-head-left {align-items: baseline;}
+#upgrade-form .log-meta span {white-space: nowrap; margin-left: .4em;}
+#upgrade-form .log-head-actions,
+#upgrade-form .log-filters {gap: .4em;}
+#upgrade-form .log-filter-btn {
+    background: transparent;
+    border-color: transparent;
+    color: var(--upg-muted);
 }
-.log-tool-btn {
-    padding: 4px 10px;
-    border-radius: 6px;
-    border: 1px solid var(--upg-border-strong);
-    background: var(--upg-surface-alt);
-    color: var(--upg-text);
-    font: inherit;
-    font-size: 11.5px;
-    font-weight: 600;
-    cursor: pointer;
-    line-height: 1.25;
+#upgrade-form .log-filter-btn:hover {color: var(--upg-text);}
+#upgrade-form .log-filter-btn.is-active {
+    background: var(--upg-alt);
+    color: var(--upg-accent);
+    border-color: var(--upg-control);
 }
-.log-download {
-    border-radius: 6px;
-    padding: 4px 10px;
-    font-size: 11.5px;
-    font-weight: 700;
-    text-decoration: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    cursor: pointer;
-    line-height: 1.25;
+#upgrade-form #log-search {
+    flex: 1 1 13em;
+    max-width: 21em;
+    font-size: .94em;
+    background: var(--upg-alt);
 }
-.log-box {
-    background: var(--upg-dark);
-    color: var(--upg-log-text);
-    border-radius: 6px;
-    padding: 10px 12px;
-    max-height: 230px;
+#upgrade-form #log-search::placeholder {color: var(--upg-muted); opacity: 1;}
+#upgrade-form .log-box {
+    background: #101622;
+    color: #dce5f2;
+    border-radius: .45em;
+    padding: .9em 1.1em;
+    max-height: clamp(14em, 34vh, 30em);
     overflow: auto;
-    font-family: var(--upg-mono);
-    font-size: 12px;
-    line-height: 1.5;
+    font: 1em/1.5 var(--upg-mono);
     white-space: pre-wrap;
-    word-break: break-word;
+    tab-size: 4;
 }
-.log-box.log-box-expanded {max-height:75vh;}
-.log-line {display:inline;}
-.log-line-section {color:var(--upg-log-section);font-weight:700;}
-.log-line-error {color:var(--upg-log-error);background:var(--upg-log-error-bg);font-weight:700;border-radius:3px;}
-.log-line-warn {color:var(--upg-log-warn);}
-.log-line-success {color:var(--upg-log-success);font-weight:700;}
+#upgrade-form .log-box-expanded {max-height: 75vh;}
+#upgrade-form .log-line-section {color: #87d6ff; font-weight: 700;}
+#upgrade-form .log-line-error {color: #ffacac; background: #49232c; font-weight: 700;}
+#upgrade-form .log-line-warn {color: #ffcf73;}
+#upgrade-form .log-line-success {color: #78e2ae;}
 
-/* ---------- Loading-State & Spinner ---------- */
 @keyframes upg-spin {
-    to {transform:rotate(360deg);}
+    to {transform: rotate(360deg);}
 }
-.step-btn.is-loading,
-.action-btn.is-loading {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-}
-.step-btn.is-loading::before,
-.action-btn.is-loading::before {
-    content: "";
-    width: 13px;
-    height: 13px;
-    border-radius: 50%;
-    border: 2px solid currentColor;
-    border-right-color: transparent;
-    display: inline-block;
-    flex-shrink: 0;
-    animation: upg-spin .75s linear infinite;
+@media (prefers-reduced-motion: no-preference) {
+    #upgrade-form .is-loading::before {
+        content: "";
+        width: 1em;
+        height: 1em;
+        border: 2px solid currentColor;
+        border-right-color: transparent;
+        border-radius: 50%;
+        animation: upg-spin .75s linear infinite;
+    }
 }
 
-/*
- * !important-Overrides gegen das globale OpenXE-Theme (themes/new/css/style.css),
- * das generische `button`- und `a`-Regeln mit hoher Spezifitaet setzt.
- */
-button.step-btn.btn-upgrade-primary {background:var(--upg-info) !important;background-image:none !important;color:#fff !important;border:1px solid #0a325a !important;}
-button.step-btn.btn-upgrade-primary:hover {background:#0a325a !important;}
-button.step-btn.btn-upgrade-secondary {background:var(--upg-surface-alt) !important;background-image:none !important;color:var(--upg-text) !important;border:1px solid var(--upg-border-strong) !important;}
-button.step-btn.btn-upgrade-secondary:hover {border-color:var(--upg-info) !important;color:var(--upg-info-text) !important;}
-button.action-btn.btn-rollback {background:var(--upg-warning) !important;background-image:none !important;color:#2b1d00 !important;border:1px solid var(--upg-warning-text) !important;}
-button.action-btn.btn-rollback:hover {background:#b87810 !important;color:#fff !important;}
-button.cockpit-icon-btn {background:var(--upg-surface-alt) !important;background-image:none !important;color:var(--upg-text) !important;border:1px solid var(--upg-border-strong) !important;}
-button.cockpit-icon-btn:hover {border-color:var(--upg-info) !important;color:var(--upg-info-text) !important;}
-button.log-filter-btn {background:var(--upg-surface-alt) !important;background-image:none !important;color:var(--upg-text-soft) !important;border:1px solid var(--upg-border-strong) !important;}
-button.log-filter-btn:hover {border-color:var(--upg-info) !important;color:var(--upg-info-text) !important;}
-button.log-filter-btn.is-active {background:var(--upg-info) !important;background-image:none !important;color:#fff !important;border:1px solid #0a325a !important;}
-button.log-tool-btn {background:var(--upg-surface-alt) !important;background-image:none !important;color:var(--upg-text) !important;border:1px solid var(--upg-border-strong) !important;}
-button.log-tool-btn:hover {border-color:var(--upg-info) !important;color:var(--upg-info-text) !important;}
-button.step-btn:disabled,
-button.action-btn:disabled,
-button.cockpit-icon-btn:disabled {opacity:.65 !important;cursor:not-allowed !important;pointer-events:none !important;}
-.log-head-actions a.log-download {background:var(--upg-info) !important;background-image:none !important;color:#fff !important;border:1px solid #0a325a !important;}
-.log-head-actions a.log-download:hover {background:#0a325a !important;}
-
-/* ---------- Responsive: einspaltig < 900px ---------- */
-@media (max-width: 900px) {
-    .cockpit-grid {grid-template-columns:1fr;}
-    .details-toggle {margin-left:0;}
-    .log-search {margin-left:0;max-width:none;width:100%;}
+@media (min-width: 1101px) and (max-height: 1300px) {
+    #upgrade-form {--upg-pad: 1em; --upg-gap: .85em;}
+    #upgrade-form .card {gap: .75em;}
+    #upgrade-form .diag-table :is(th,td) {padding-block: .45em;}
+    #upgrade-form .log-box {max-height: 29vh;}
+    #upgrade-form .log-box-expanded {max-height: 75vh;}
+}
+@media (max-width: 1100px) {
+    #upgrade-form {
+        grid-template-columns: minmax(0, 1fr);
+        --upg-pad: 1em;
+        --upg-gap: .85em;
+    }
+}
+@media (max-width: 760px) {
+    #upgrade-form {margin-top: 0;}
+    #upgrade-form .cockpit-top {align-items: flex-start;}
+    #upgrade-form .cockpit-status h2 {width: 100%;}
+    #upgrade-form .step-btn,
+    #upgrade-form #log-search {width: 100%; max-width: none;}
+    #upgrade-form .cockpit-actions label {margin-left: 0;}
+    #upgrade-form .log-filters {gap: .25em;}
+    #upgrade-form .log-meta span {display: block; margin: .25em 0 0;}
+    #upgrade-form .log-filter-btn {padding-inline: .5em;}
+    #upgrade-form .kv-grid {column-gap: .7em;}
 }

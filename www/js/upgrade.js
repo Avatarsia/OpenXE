@@ -1,16 +1,14 @@
 /*
  * Upgrader UI scripts (Avatarsia fork)
  *
- * Extracted from www/pages/content/upgrade.tpl. The script is loaded
- * via <script src="./js/upgrade.js"> from the page template; there are
- * no Smarty variables baked in, the DOM-Lookup is enough.
+ * Automatisch als Modulskript ueber [JSSCRIPTS] nach [PAGE] geladen.
  * Die Hilfe-Karte laeuft ueber <details>/<summary> ganz ohne JS.
  */
 (function() {
     'use strict';
 
     var refreshBtn = document.getElementById('refresh-btn');
-    var form = document.querySelector('#tabs-1 > form') || (refreshBtn && refreshBtn.form);
+    var form = document.getElementById('upgrade-form');
     var isSubmitting = false;
     var lastClickedSubmitBtn = null;
 
@@ -21,6 +19,10 @@
         do_db_upgrade: 'Datenbank-Upgrade l\u00e4uft \u2013 bitte warten\u2026',
         rollback_to_tag: 'Rollback l\u00e4uft\u2026'
     };
+
+    function actionLabel(button) {
+        return button.querySelector('span') || button;
+    }
 
     function disableActionControls() {
         if (!form) {
@@ -63,7 +65,8 @@
             isSubmitting = true;
             appendHiddenSubmit('refresh');
             disableActionControls();
-            form.submit();
+            // Die Aktionsbuttons heissen "submit" und verdecken form.submit.
+            HTMLFormElement.prototype.submit.call(form);
         });
     }
 
@@ -79,7 +82,7 @@
             submitBtns[i].classList.remove('is-loading');
             var origLabel = submitBtns[i].getAttribute('data-original-label');
             if (origLabel !== null) {
-                submitBtns[i].textContent = origLabel;
+                actionLabel(submitBtns[i]).textContent = origLabel;
             }
         }
         if (refreshBtn) {
@@ -102,7 +105,7 @@
     if (form) {
         var actionButtons = form.querySelectorAll('button[name="submit"]');
         for (var b = 0; b < actionButtons.length; b++) {
-            actionButtons[b].setAttribute('data-original-label', actionButtons[b].textContent);
+            actionButtons[b].setAttribute('data-original-label', actionLabel(actionButtons[b]).textContent);
             actionButtons[b].addEventListener('click', function() {
                 lastClickedSubmitBtn = this;
             });
@@ -157,7 +160,7 @@
             if (clickedBtn) {
                 clickedBtn.classList.add('is-loading');
                 if (Object.prototype.hasOwnProperty.call(loadingLabels, action)) {
-                    clickedBtn.textContent = loadingLabels[action];
+                    actionLabel(clickedBtn).textContent = loadingLabels[action];
                 }
             }
         });
@@ -178,10 +181,21 @@
         }
     }
 
+    var rollbackTag = document.getElementById('rollback-tag');
+    var rollbackSubject = document.getElementById('rollback-subject');
+    if (rollbackTag && rollbackSubject) {
+        function showRollbackSubject() {
+            var option = rollbackTag.options[rollbackTag.selectedIndex];
+            rollbackSubject.textContent = option.getAttribute('data-subject') || '';
+        }
+        rollbackTag.addEventListener('change', showRollbackSubject);
+        showRollbackSubject();
+    }
+
     // ---------- Erweiterter Log-Viewer (strictly XSS-safe: kein innerHTML) ----------
     var logBox = document.getElementById('log-box');
     var logSearch = document.getElementById('log-search');
-    if (!logBox) {
+    if (!logBox || logBox.hidden) {
         return;
     }
 
@@ -247,13 +261,9 @@
     for (var f = 0; f < filterButtons.length; f++) {
         var btn = filterButtons[f];
         var filterKey = btn.getAttribute('data-log-filter');
-        var baseLabel = btn.textContent.trim();
-        btn.setAttribute('data-base-label', baseLabel);
-
-        if (filterKey === 'errors' && errorCount > 0) {
-            btn.textContent = baseLabel + ' (' + errorCount + ')';
-        } else if (filterKey === 'diffs' && diffCount > 0) {
-            btn.textContent = baseLabel + ' (' + diffCount + ')';
+        var count = filterKey === 'errors' ? errorCount : (filterKey === 'diffs' ? diffCount : 0);
+        if (count > 0) {
+            btn.textContent += ' (' + count + (count === 1 ? ' Zeile)' : ' Zeilen)');
         }
 
         btn.addEventListener('click', function() {
@@ -261,6 +271,7 @@
             activeFilter = nextFilter;
             for (var k = 0; k < filterButtons.length; k++) {
                 filterButtons[k].classList.toggle('is-active', filterButtons[k] === this);
+                filterButtons[k].setAttribute('aria-pressed', filterButtons[k] === this ? 'true' : 'false');
             }
             renderLog();
         });
@@ -360,6 +371,7 @@
         var expandOriginalLabel = expandBtn.textContent.trim() || 'Erweitern';
         expandBtn.addEventListener('click', function() {
             var expanded = logBox.classList.toggle('log-box-expanded');
+            expandBtn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
             expandBtn.textContent = expanded ? 'Verkleinern' : expandOriginalLabel;
         });
     }

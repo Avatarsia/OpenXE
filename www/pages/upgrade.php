@@ -161,7 +161,7 @@ class upgrade {
             }
             $name_escaped = $this->esc((string)$remote['name']);
             $branch_rows .= '<tr>'
-                .'<td><input type="radio" name="branch" value="'.$name_escaped.'"'
+                .'<td><input type="radio" name="branch" aria-label="'.$name_escaped.'" value="'.$name_escaped.'"'
                 .($is_active ? ' checked' : '').(!$is_enabled ? ' disabled' : '').'></td>'
                 .'<td>'.$name_escaped.'</td>'
                 .'<td>'.$this->esc($branch_status).'</td>'
@@ -459,30 +459,40 @@ class upgrade {
                 $col_or_key = '–';
             }
 
-            $property = isset($d['property']) && $d['property'] !== '' ? (string)$d['property'] : '–';
-            $soll = $in_json !== null ? $in_json : '–';
+            $property = (string)($d['property'] ?? '');
+            $change = match ($type) {
+                'Column definition' => $property === 'Type' ? 'Spaltentyp' : 'Spalte '.$property,
+                'Key definition' => 'Index '.$property,
+                'Column existence' => 'Spalte',
+                'Key existence' => 'Index',
+                'Table existence' => 'Tabelle',
+                'View existence' => 'View',
+                'View definition' => 'View-Definition',
+                default => trim($type.' '.$property),
+            };
+            $soll = $in_json ?? '–';
             if ($in_db !== null) {
                 $ist = $in_db;
             } elseif (preg_match('/existence$/i', $type) === 1) {
                 $ist = 'fehlt';
+                $soll = 'vorhanden';
             } else {
                 $ist = '–';
             }
 
             $rows .= '<tr>'
-                .'<td>'.$this->esc($type).'</td>'
                 .'<td>'.$this->esc($table).'</td>'
                 .'<td>'.$this->esc($col_or_key).'</td>'
-                .'<td>'.$this->esc($property).'</td>'
-                .'<td>'.$this->esc($soll).'</td>'
-                .'<td>'.$this->esc($ist).'</td>'
+                .'<td>'.$this->esc($change).'</td>'
+                .'<td><code>'.$this->esc($ist).'</code></td>'
+                .'<td><code>'.$this->esc($soll).'</code></td>'
                 .'</tr>';
         }
 
         return '<div class="diag-section '.$this->esc($sectionClass).'">'
-            .'<h4>'.$this->esc($title).' ('.count($diffs).')</h4>'
+            .'<h3>'.$this->esc($title).'</h3>'
             .'<div class="diag-table-wrap"><table class="diag-table">'
-            .'<thead><tr><th>Typ</th><th>Tabelle</th><th>Spalte / Index</th><th>Eigenschaft</th><th>Soll (JSON)</th><th>Ist (DB)</th></tr></thead>'
+            .'<thead><tr><th>Tabelle</th><th>Spalte / Index</th><th>Abweichung</th><th>Ist (DB)</th><th>Soll (JSON)</th></tr></thead>'
             .'<tbody>'.$rows.'</tbody>'
             .'</table></div></div>';
     }
@@ -514,7 +524,7 @@ class upgrade {
                     .'</tr>';
             }
             $sections .= '<div class="diag-section diag-section-error">'
-                .'<h4>Fehlgeschlagene DB-Statements ('.count($failed_sqls).')</h4>'
+                .'<h3>Fehlgeschlagene DB-Statements</h3>'
                 .'<div class="diag-table-wrap"><table class="diag-table">'
                 .'<thead><tr><th>Schritt</th><th>Fehlermeldung</th><th>SQL-Statement</th></tr></thead>'
                 .'<tbody>'.$rows.'</tbody>'
@@ -528,14 +538,14 @@ class upgrade {
                 }
             } else {
                 if (!empty($precheck_diffs)) {
-                    $sections .= $this->renderDiffTableHtml($precheck_diffs, 'Erkannte DB-Differenzen', 'diag-section-info');
+                    $sections .= $this->renderDiffTableHtml($precheck_diffs, 'Datenbankschema', 'diag-section-info');
                 }
             }
         } else {
             if (!empty($remaining_diffs)) {
                 $sections .= $this->renderDiffTableHtml($remaining_diffs, 'Restdifferenzen nach dem Upgrade', 'diag-section-warning');
             } elseif (!empty($precheck_diffs) && $this->logNumber(self::RESULT_DIFF_REMAINING, $log) === null) {
-                $sections .= $this->renderDiffTableHtml($precheck_diffs, 'Erkannte DB-Differenzen', 'diag-section-info');
+                $sections .= $this->renderDiffTableHtml($precheck_diffs, 'Datenbankschema', 'diag-section-info');
             }
         }
 
@@ -545,15 +555,17 @@ class upgrade {
                 $items .= '<li><code>'.$this->esc($file).'</code></li>';
             }
             $sections .= '<div class="diag-section diag-section-warning">'
-                .'<h4>Geänderte lokale Dateien ('.count($modified_files).')</h4>'
-                .'<p class="diag-note">Diese Dateien enthalten lokale Änderungen und werden bei aktivem „Erzwingen (-f)“ zurückgesetzt:</p>'
+                .'<h3>Lokale Änderungen ('.count($modified_files).')</h3>'
+                .'<p class="diag-note">„Erzwingen (-f)“ verwirft die Änderungen an diesen Dateien.</p>'
                 .'<ul class="diag-file-list">'.$items.'</ul>'
                 .'</div>';
         }
 
         $is_check_run = $engine_ran && ($submit === 'check_upgrade' || $submit === 'check_db');
         if ($obsolete_count !== null && $obsolete_count > 0 && ($sections !== '' || $is_check_run)) {
-            $sections .= '<p class="diag-note">Hinweis: '.(int)$obsolete_count.' zusätzliche Einträge existieren nur in der Datenbank (nicht in db_schema.json, z. B. eigene Module) und blockieren kein Upgrade.</p>';
+            $sections .= '<p class="diag-note">'.$obsolete_count.($obsolete_count === 1
+                ? ' zusätzlicher Eintrag existiert nur in der Datenbank und blockiert das Upgrade nicht.'
+                : ' zusätzliche Einträge existieren nur in der Datenbank und blockieren das Upgrade nicht.').'</p>';
         }
 
         if ($sections === '') {
@@ -561,30 +573,13 @@ class upgrade {
         }
 
         if (!$engine_ran && $submit !== 'rollback_to_tag') {
-            $stale_when = ($last_run !== '' && $last_run !== 'Noch kein Durchlauf')
+            $stale_when = $last_run !== ''
                 ? ' (vom '.$this->esc($last_run).')'
                 : '';
-            $sections = '<p class="diag-note diag-stale-note">Auswertung aus dem letzten gespeicherten Protokoll'.$stale_when.':</p>'.$sections;
+            $sections = '<p class="diag-note diag-stale-note">Befunde aus dem letzten Protokoll'.$stale_when.'</p>'.$sections;
         }
 
         return $sections;
-    }
-
-    /**
-     * Kuerzt einen String Zeichen-sicher auf maximal $maxLen Zeichen.
-     */
-    private function truncateLabel(string $text, int $maxLen = 50): string
-    {
-        if (function_exists('mb_strlen') && function_exists('mb_substr')) {
-            if (mb_strlen($text, 'UTF-8') > $maxLen) {
-                return rtrim(mb_substr($text, 0, $maxLen - 1, 'UTF-8')).'…';
-            }
-            return $text;
-        }
-        if (strlen($text) > $maxLen) {
-            return rtrim(substr($text, 0, $maxLen - 1)).'…';
-        }
-        return $text;
     }
 
     /**
@@ -731,12 +726,10 @@ class upgrade {
         $upgrade_available = false;
         $upgrade_db_available = false;
 
-        $status_headline = "Bereit";
+        $status_headline = "Bereit zur Prüfung";
         $status_level = "info";
-        $status_message = "Wähle eine Aktion, um den Upgrader zu starten.";
-        $guidance_title = "Nächste Schritte";
-        $guidance_message = "Aktion auswählen und starten.";
-        $last_action = "Noch keine Aktion ausgeführt";
+        $status_message = "";
+        $last_action = "Letzter gespeicherter Lauf";
         $last_run = "";
 
         $remote_host = "";
@@ -798,9 +791,6 @@ class upgrade {
                 $status_headline = "Keine Berechtigung";
                 $status_level = "error";
                 $status_message = "Nur Administratoren dürfen Upgrade- und Rollback-Aktionen ausführen.";
-                $guidance_title = "Zugriff verweigert";
-                $guidance_message = "Bitte mit einem Administratorkonto anmelden.";
-                $last_action = "Abgebrochen (Keine Berechtigung)";
                 $submit = '';
             } else {
                 $posted_token = $this->app->Secure->GetPOST('csrf_token');
@@ -808,9 +798,6 @@ class upgrade {
                     $status_headline = "Ungültiges Sicherheits-Token";
                     $status_level = "warning";
                     $status_message = "Bitte Seite neu laden und Aktion erneut starten.";
-                    $guidance_title = "Hinweis";
-                    $guidance_message = "Das Formular-Token war ungültig oder abgelaufen. Seite neu laden und erneut versuchen.";
-                    $last_action = "Abgebrochen (Ungültiges Sicherheits-Token)";
                     $submit = '';
                 }
             }
@@ -836,7 +823,6 @@ class upgrade {
                 $status_headline = "Lock-Datei nicht schreibbar";
                 $status_level = "error";
                 $status_message = "Die Lock-Datei konnte nicht angelegt werden. Bitte Schreibrechte auf dem upgrade/data-Verzeichnis prüfen.";
-                $last_action = "Abgebrochen (Lock-Datei nicht schreibbar)";
                 $submit = ''; // verhindert Submit-Dispatch unten
             } elseif (!flock($lock_handle, LOCK_EX | LOCK_NB)) {
                 fclose($lock_handle);
@@ -844,7 +830,6 @@ class upgrade {
                 $status_headline = "Anderer Vorgang aktiv";
                 $status_level = "warning";
                 $status_message = "Anderer Upgrade-Vorgang läuft gerade. Bitte warten und Seite neu laden.";
-                $last_action = "Abgebrochen (Lock belegt)";
                 $submit = ''; // verhindert Submit-Dispatch unten
             }
         }
@@ -1027,10 +1012,7 @@ class upgrade {
                     $step_files_pill_text = $cmp['step_files_pill_text'];
                 }
             }
-        } elseif ($submit === 'refresh') {
-            $last_action = "Anzeige aktualisiert";
         } elseif ($submit === 'rollback_to_tag') {
-            $last_action = "Rollback durchgeführt";
             $rollback_tag = $this->app->Secure->GetPOST('rollback_tag');
             // rollback_tag[]=x waere ein Array und liesse preg_match() unten
             // mit einem TypeError abbrechen.
@@ -1056,13 +1038,12 @@ class upgrade {
                     file_put_contents($logfile, "=== Rollback to tag: $rollback_tag ===\n");
                     file_put_contents($logfile, implode("\n", $checkout_output)."\n", FILE_APPEND);
                     file_put_contents($logfile, "exit code: $checkout_exit_code\n", FILE_APPEND);
+                    $last_action = "Rollback";
 
                     if ($checkout_exit_code === 0) {
                         $status_headline = "Rollback durchgeführt";
                         $status_level = "success";
-                        $status_message = "System auf Stand von Tag $rollback_tag zurückgesetzt.";
-                        $guidance_title = "Wichtig";
-                        $guidance_message = "Code wurde zurückgesetzt. DB-Änderungen wurden NICHT rückgängig gemacht!";
+                        $status_message = "Code auf $rollback_tag zurückgesetzt. Die Datenbank blieb unverändert.";
 
                         // Git-Infos wurden VOR dem Checkout gelesen und wären
                         // jetzt stale (Hash/Branch/Datum). Neu einlesen; der
@@ -1083,10 +1064,7 @@ class upgrade {
                     } else {
                         $status_headline = "Rollback fehlgeschlagen";
                         $status_level = "error";
-                        $status_message = "Rollback fehlgeschlagen (Exit-Code $checkout_exit_code). Working-Tree wurde NICHT zurückgesetzt. Siehe Protokoll.";
-                        $guidance_title = "Fehlerbehebung";
-                        $guidance_message = "Protokoll prüfen, lokale Änderungen oder Konflikte beheben und Rollback erneut versuchen.";
-                        $last_action = "Rollback fehlgeschlagen";
+                        $status_message = "Code nicht zurückgesetzt (Exit-Code $checkout_exit_code). Protokoll auf lokale Änderungen oder Konflikte prüfen.";
                     }
                 } else {
                     $status_headline = "Ungültiger Tag";
@@ -1156,109 +1134,49 @@ class upgrade {
                 // Erfolg nachweisbar — nicht grün melden.
                 $status_headline = "Kein Protokoll erzeugt";
                 $status_level = "warning";
-                $status_message = "Die Aktion meldet Erfolg, hat aber kein Protokoll geschrieben. Bitte manuell prüfen.";
-                $guidance_title = "Hinweis";
-                $guidance_message = "Log-Datei und Schreibrechte prüfen, Aktion ggf. erneut starten.";
+                $status_message = "Log-Datei und Schreibrechte prüfen, dann die Aktion erneut starten.";
             } elseif ($result_code === 0) {
-                $status_headline = "Aktion erfolgreich";
                 $status_level = "success";
-                if ($up_to_date && !$has_db_diffs && ($remaining_count === null || $remaining_count === 0)) {
-                    $status_message = "Keine neuen Updates verfügbar. System ist aktuell.";
+                if ($submit === 'check_upgrade' || $submit === 'check_db') {
+                    $code_differs = $local_hash !== "" && $remote_hash !== "" && $local_hash !== $remote_hash;
+                    if ($diff_count === null) {
+                        $status_headline = "Prüfung unvollständig";
+                        $status_level = "warning";
+                        $status_message = "Protokoll prüfen und die Prüfung wiederholen.";
+                    } elseif ($has_db_diffs || ($submit === 'check_upgrade' && $has_code_updates && $code_differs)) {
+                        $status_headline = $submit === 'check_db' ? "DB-Upgrade empfohlen" : "Upgrade empfohlen";
+                        $status_level = "info";
+                    } else {
+                        $status_headline = $up_to_date && $submit === 'check_upgrade' && !$do_migrate
+                            ? "Kein Upgrade nötig" : "Prüfung abgeschlossen";
+                    }
+                    if ($has_modified_files) {
+                        $status_level = "warning";
+                        $status_message = "Lokale Änderungen vor dem Upgrade sichern.";
+                    }
                 } else {
-                    $status_message = "Der Durchlauf wurde ohne Fehler abgeschlossen.";
+                    $status_headline = $submit === 'do_upgrade' ? "Upgrade abgeschlossen" : "DB-Upgrade abgeschlossen";
+                    if (!$up_to_date || ($remaining_count ?? $diff_count) !== 0) {
+                        $status_message = "Protokoll prüfen und die betroffenen Funktionen testen.";
+                    }
                 }
-
-                switch ($submit) {
-                    case 'check_upgrade':
-                        if ($has_code_updates || $has_db_diffs) {
-                            $guidance_title = "Upgrade empfohlen";
-                            if ($has_code_updates && $has_db_diffs) {
-                                $guidance_message = "Es stehen Code-Updates und ".$diff_count." DB-Differenzen aus. Starte jetzt \"Komplett-Upgrade starten\", um Dateien und Datenbank zu aktualisieren.";
-                            } elseif ($has_code_updates) {
-                                $guidance_message = "Es stehen neue Code-Updates aus (Datenbank ist aktuell). Starte jetzt \"Komplett-Upgrade starten\", um die Dateien zu aktualisieren.";
-                            } else {
-                                $guidance_message = "Es wurden ".$diff_count." DB-Differenzen festgestellt (Code ist aktuell). Starte jetzt \"Komplett-Upgrade starten\" oder \"Nur DB-Upgrade starten\".";
-                            }
-                        } elseif ($diff_count === 0) {
-                            $guidance_title = "Alles aktuell";
-                            $guidance_message = "Weder Code-Updates noch DB-Differenzen erkannt. Kein Upgrade nötig.";
-                        } else {
-                            $guidance_title = "Prüfung abgeschlossen";
-                            $guidance_message = "Protokoll prüfen. Wenn Änderungen gewünscht sind, starte das Upgrade.";
-                        }
-                        if ($has_modified_files) {
-                            $guidance_message .= " Achtung: Lokale Änderungen vorhanden – entweder bereinigen oder mit '-f/Erzwingen' arbeiten.";
-                        }
-                        break;
-                    case 'do_upgrade':
-                        if ($up_to_date && ($remaining_count === 0 || ($remaining_count === null && $diff_count === 0))) {
-                            // No-op-Lauf: weder Dateien noch DB angefasst —
-                            // dann nicht "wurden aktualisiert" behaupten.
-                            $guidance_title = "Alles aktuell";
-                            $guidance_message = "Dateien und Datenbank sind auf dem Stand der Upgrade-Quelle.";
-                        } else {
-                            $guidance_title = "Upgrade abgeschlossen";
-                            $guidance_message = "System und Datenbank wurden aktualisiert. Nächster Schritt: Funktionstest durchführen.";
-                        }
-                        break;
-                    case 'check_db':
-                        if ($diff_count === 0) {
-                            $guidance_title = "Datenbank ist aktuell";
-                            $guidance_message = "Keine Differenzen gefunden. Kein DB-Upgrade erforderlich.";
-                        } elseif ($diff_count !== null && $diff_count > 0) {
-                            $guidance_title = "DB-Upgrade möglich";
-                            $guidance_message = "Es wurden ".$diff_count." Datenbankunterschiede gefunden. Starte \"Nur DB-Upgrade starten\".";
-                        } else {
-                            $guidance_title = "Prüfung abgeschlossen";
-                            $guidance_message = "Protokoll ansehen und bei Bedarf das DB-Upgrade auslösen.";
-                        }
-                        break;
-                    case 'do_db_upgrade':
-                        $guidance_title = "Datenbank aktualisiert";
-                        $guidance_message = "DB-Upgrade ausgeführt. Prüfe das Protokoll und teste Funktionen.";
-                        break;
-                }
-
-                if (($submit === 'check_upgrade' || $submit === 'check_db') && $obsolete_count !== null && $obsolete_count > 0) {
-                    $guidance_message .= " Hinweis: ".$obsolete_count." Einträge existieren nur in der Datenbank (nicht in JSON). Das blockiert kein Upgrade.";
-                }
-
             } elseif ($result_code === 1) {
-                // Returncode 1: durchgelaufen, aber mit Warnungen (DB-
-                // Statement-Fehler, Restdifferenzen nach dem Upgrade oder
-                // fehlgeschlagener Verifikations-Reload). Kein Erfolgsbanner.
                 $status_headline = "Mit Warnungen abgeschlossen";
                 $status_level = "warning";
-                $warnings_detail = [];
-                if ($db_error_count !== null && $db_error_count > 0) {
-                    $warnings_detail[] = $db_error_count." fehlgeschlagene DB-Statements";
-                }
-                if ($remaining_count !== null && $remaining_count > 0) {
-                    $warnings_detail[] = $remaining_count." Restdifferenzen nach dem Upgrade";
-                }
-                $status_message = "Der Durchlauf wurde mit Warnungen abgeschlossen"
-                    .(!empty($warnings_detail) ? ": ".implode(", ", $warnings_detail)."." : ". Details siehe Protokoll.");
-                $guidance_title = "Diagnose prüfen";
-                $guidance_message = "Siehe „Diagnose & Details“ unten für fehlgeschlagene DB-Statements und Restdifferenzen sowie das Protokoll für den vollständigen Kontext. Ursachen beheben und das Upgrade ggf. erneut starten.";
+                $status_message = "Vor einem erneuten Upgrade das Protokoll prüfen und die Ursachen beheben.";
             } elseif ($result_code === -1) {
-                $status_headline = "Fehlgeschlagen";
+                $status_headline = "Vorgang fehlgeschlagen";
                 $status_level = "error";
-                if ($engine_exception !== null) {
-                    $status_message = "Unerwarteter Fehler im Upgrade-Lauf: ".$this->esc($engine_exception);
-                } else {
-                    $status_message = "Upgrade hat Fehler gemeldet. Protokoll prüfen.";
-                }
-                $guidance_title = "Fehlerbehebung";
-                $guidance_message = "Siehe Protokoll, bereinige Fehler (z.B. lokale Änderungen, Verbindungsprobleme) und starte erneut.";
+                $status_message = $engine_exception !== null
+                    ? $this->esc($engine_exception)
+                    : "Fehler im Protokoll prüfen und beheben, dann erneut starten.";
             }
         }
 
         if ($highlight_force && $result_code === -1) {
             $status_level = "warning";
-            $status_headline = "Lokale Dateien verändert";
-            $status_message = "Es gibt lokale Änderungen im Repo. Bitte 'Erzwingen (-f)' aktivieren oder Änderungen bereinigen.";
-            $guidance_title = "Hinweis";
-            $guidance_message = "Aktiviere unten 'Erzwingen (-f)' und starte das Upgrade erneut (oder setze die Änderungen zurück).";
+            $status_headline = "Lokale Änderungen verhindern das Upgrade";
+            $status_message = "Änderungen sichern oder bereinigen, bevor du fortfährst.";
             if ($submit === 'do_upgrade') {
                 $upgrade_available = true;
             }
@@ -1272,18 +1190,24 @@ class upgrade {
         $step_db_pill_text = "nicht geprüft";
         if ($engine_ran) {
             if ($submit === 'check_upgrade' || $submit === 'check_db') {
-                if ($result_code === -1) {
+                if ($result_code === -1 && $submit === 'check_db') {
                     $step_db_pill_class = "pill-error";
                     $step_db_pill_text = "Prüfung fehlgeschlagen";
+                } elseif ($diff_count === null) {
+                    $step_db_pill_text = "kein Ergebnis";
                 } elseif ($diff_count === 0) {
                     $step_db_pill_class = "pill-success";
                     $step_db_pill_text = "aktuell";
-                } elseif ($diff_count !== null && $diff_count > 0) {
+                } else {
                     $step_db_pill_class = "pill-warning";
-                    $step_db_pill_text = $diff_count." Differenzen";
+                    $step_db_pill_text = $diff_count.($diff_count === 1 ? " Differenz" : " Differenzen");
                 }
             } elseif ($submit === 'do_upgrade' || $submit === 'do_db_upgrade') {
-                if ($remaining_count !== null || $db_error_count !== null) {
+                if ($remaining_count === null && $db_error_count === 0) {
+                    // Fehlerfreie SQL-Statements belegen keinen erfolgreichen Schema-Abgleich.
+                    $step_db_pill_class = "pill-warning";
+                    $step_db_pill_text = "Nachprüfung ausstehend";
+                } elseif ($remaining_count !== null || $db_error_count !== null) {
                     $rem = $remaining_count ?? 0;
                     $errs = $db_error_count ?? 0;
                     if ($rem === 0 && $errs === 0) {
@@ -1291,11 +1215,11 @@ class upgrade {
                         $step_db_pill_text = "aktuell";
                     } else {
                         if ($errs > 0 && $rem > 0) {
-                            $step_db_pill_text = $errs." Fehler, ".$rem." Restdiffs";
+                            $step_db_pill_text = $errs." Fehler, ".$rem.($rem === 1 ? " Restdifferenz" : " Restdifferenzen");
                         } elseif ($errs > 0) {
-                            $step_db_pill_text = $errs." DB-Fehler";
+                            $step_db_pill_text = $errs." Fehler";
                         } else {
-                            $step_db_pill_text = $rem." Restdifferenzen";
+                            $step_db_pill_text = $rem.($rem === 1 ? " Restdifferenz" : " Restdifferenzen");
                         }
                         $step_db_pill_class = ($errs > 0 && $result_code === -1) ? "pill-error" : "pill-warning";
                     }
@@ -1306,20 +1230,13 @@ class upgrade {
             }
         }
 
-        $raw_log = $result;
         if ($result !== "") {
             // filemtime mit file_exists absichern: ein paralleler Request
             // kann das Logfile zwischen Lesen und mtime gelöscht haben.
             $last_run = file_exists($logfile) ? date('d.m.Y H:i', filemtime($logfile)) : "";
-            if (!$engine_ran && $submit !== 'rollback_to_tag' && $submit !== 'refresh' && $last_action === "Noch keine Aktion ausgeführt") {
-                $last_action = "Letzter gespeicherter Lauf";
-            }
-        } else {
-            $result = "Noch kein Protokoll vorhanden.";
-            $last_run = "Noch kein Durchlauf";
         }
 
-        $diagnostics_html = $this->buildDiagnosticsHtml($raw_log, $engine_ran, (string)$submit, $obsolete_count, $last_run);
+        $diagnostics_html = $this->buildDiagnosticsHtml($result, $engine_ran, (string)$submit, $obsolete_count, $last_run);
 
         $this->app->Tpl->Set('CSRF_TOKEN', $this->esc($csrf_token));
         $this->app->Tpl->Set('DIAGNOSTICS_VISIBLE', $diagnostics_html !== "" ? "" : "hidden");
@@ -1328,8 +1245,8 @@ class upgrade {
         $this->app->Tpl->Set('STATUS_HEADLINE', $status_headline);
         $this->app->Tpl->Set('STATUS_LEVEL', $status_level);
         $this->app->Tpl->Set('STATUS_MESSAGE', $status_message);
-        $this->app->Tpl->Set('GUIDANCE_TITLE', $guidance_title);
-        $this->app->Tpl->Set('GUIDANCE_MESSAGE', $guidance_message);
+        $this->app->Tpl->Set('LOG_VISIBLE', $result !== "" ? "" : "hidden");
+        $this->app->Tpl->Set('LOG_EMPTY', $result === "" ? "" : "hidden");
         $this->app->Tpl->Set('LAST_ACTION', $last_action);
         $this->app->Tpl->Set('LAST_RUN', $last_run);
         $this->app->Tpl->Set('UPGRADE_BUTTON_ACTION', $upgrade_available ? "do_upgrade" : "check_upgrade");
@@ -1350,13 +1267,15 @@ class upgrade {
 
         $this->app->Tpl->Set('REMOTE_HOST', $this->esc($remote_host));
         $this->app->Tpl->Set('REMOTE_HOST_SHORT', $this->esc($this->formatShortRepo($remote_host)));
-        $this->app->Tpl->Set('REMOTE_BRANCH', $this->esc($remote_branch));
+        $this->app->Tpl->Set('REMOTE_BRANCH', $this->esc($remote_branch !== "" ? $remote_branch : "–"));
         $this->app->Tpl->Set('CURRENTBRANCH', $this->esc($current_branch));
+        $this->app->Tpl->Set('SOURCE_NAME_VISIBLE', $current_branch !== "" && $current_branch !== $remote_branch ? "" : "hidden");
         $this->app->Tpl->Set('BRANCHES', $branches_html !== "" ? $branches_html : '<p class="hint">Keine Zweige in remote.json hinterlegt.</p>');
         $this->app->Tpl->Set('BRANCH_SWITCH_VISIBLE', $branch_count >= 2 ? "" : "hidden");
         $this->app->Tpl->Set('LOCAL_HASH_SHORT', $this->esc($local_hash_short !== "" ? $local_hash_short : "–"));
         $this->app->Tpl->Set('REMOTE_HASH_SHORT', $this->esc($remote_hash_short !== "" ? $remote_hash_short : "–"));
-        $this->app->Tpl->Set('LOCAL_COMMIT', $this->esc($git_commit !== "" ? $git_commit : "–"));
+        $this->app->Tpl->Set('REMOTE_HASH_VISIBLE', $remote_hash !== "" && $remote_hash !== $local_hash ? "" : "hidden");
+        $this->app->Tpl->Set('LOCAL_COMMIT', $this->esc($git_commit));
         $this->app->Tpl->Set('LOCAL_BRANCH', $this->esc($git_branch));
         // Lokalen Branch nur anzeigen, wenn er vom Remote-Branch ABWEICHT —
         // genau das ist der warnenswerte Fall (inkl. detached HEAD, der
@@ -1390,17 +1309,7 @@ class upgrade {
                     }
                     $short_hash = trim($parts[1] ?? '');
                     $subject = trim($parts[2] ?? '');
-                    if ($subject !== '') {
-                        $subject = $this->truncateLabel($subject, 50);
-                    }
-                    if ($short_hash !== '' && $subject !== '') {
-                        $label = $tag.' — '.$short_hash.' ('.$subject.')';
-                    } elseif ($short_hash !== '') {
-                        $label = $tag.' — '.$short_hash;
-                    } else {
-                        $label = $tag;
-                    }
-                    $tag_entries[] = ['tag' => $tag, 'label' => $label];
+                    $tag_entries[] = ['tag' => $tag, 'hash' => $short_hash, 'subject' => $subject];
                 }
             } elseif ($for_each_exit_code !== 0) {
                 // Fallback auf git tag -l
@@ -1411,16 +1320,23 @@ class upgrade {
                 if ($tag_list_exit_code === 0 && !empty($tags_output)) {
                     $tags = array_slice(array_filter(array_map('trim', $tags_output)), 0, 10);
                     foreach ($tags as $tag) {
-                        $tag_entries[] = ['tag' => $tag, 'label' => $tag];
+                        $tag_entries[] = ['tag' => $tag, 'hash' => '', 'subject' => ''];
                     }
                 }
             }
 
             if (!empty($tag_entries)) {
                 $rollback_tags = array_slice($tag_entries, 0, 10);
-                $rollback_tags_html .= '<select name="rollback_tag" class="input-inline rollback-tag-select">';
+                $rollback_tags_html .= '<select name="rollback_tag" id="rollback-tag" aria-label="Rollback-Stand" aria-describedby="rollback-subject">';
                 foreach ($rollback_tags as $entry) {
-                    $rollback_tags_html .= '<option value="'.$this->esc($entry['tag']).'">'.$this->esc($entry['label']).'</option>';
+                    $label = preg_replace('/^pre-upgrade-(\d{4})-(\d{2})-(\d{2})-(\d{2})-(\d{2})-(\d{2})(-\d+)?$/',
+                        '$3.$2.$1, $4:$5:$6$7', $entry['tag']);
+                    if ($entry['hash'] !== '') {
+                        $label .= ' · '.$entry['hash'];
+                    }
+                    $tag = $this->esc($entry['tag']);
+                    $rollback_tags_html .= '<option value="'.$tag.'" title="'.$tag.'" data-subject="'
+                        .$this->esc($entry['subject']).'">'.$this->esc($label).'</option>';
                 }
                 $rollback_tags_html .= '</select>';
             }
