@@ -6,6 +6,7 @@ namespace Xentral\Modules\LexwareOffice\Service;
 
 use erpAPI;
 use Xentral\Components\Database\Database;
+use Xentral\Components\Document\DocumentDataService;
 use Xentral\Components\Logger\Logger;
 use Xentral\Modules\LexwareOffice\Bootstrap;
 use Xentral\Modules\LexwareOffice\Exception\LexwareOfficeException;
@@ -105,6 +106,21 @@ final class LexwareOfficeService
             throw new LexwareOfficeException('Die Rechnung enthält keine Positionen.');
         }
 
+        $type = $invoice['xmlrechnung'] ?? 0;
+        $isXml = $this->erp !== null && $this->erp->GetXMLRechnungstypenDoctypeFromDBValueIsXML($type);
+        if ($isXml) {
+            // Dieselbe Steuerermittlung und Cent-Rundung pro Zeile wie im ausgestellten XML.
+            $documents = new DocumentDataService((object)['erp' => $this->erp]);
+            $lines = $documents->calculateDocument('rechnung', $invoice, $positions)['positionen'];
+            $positions = [];
+            foreach ($lines as $line) {
+                if (empty($line['optional']) && empty($line['nicht_einrechnen'])) {
+                    // Der Mapper darf Menge und Rabatt nicht erneut anwenden.
+                    $positions[] = ['preis' => $line['umsatz_netto_gesamt'], 'menge' => 1, 'rabatt' => 0] + $line;
+                }
+            }
+        }
+
         // Vor jedem Kontakt-Lookup einmalig mappen und gegen das Original pruefen.
         // Beim Kontaktwechsel bleibt der gepruefte Beleg unveraendert.
         $payload = $this->mapper->mapVoucherPayload(
@@ -113,11 +129,11 @@ final class LexwareOfficeService
             '',
             $this->config->getDefaultCategoryId()
         );
-        $type = $invoice['xmlrechnung'] ?? 0;
         $xml = null;
         $withPdf = true;
-        if ($this->erp !== null && $this->erp->GetXMLRechnungstypenDoctypeFromDBValueIsXML($type)) {
+        if ($isXml) {
             $xml = $this->readArchivedXml($invoiceId, $invoice, $payload);
+            $payload['dueDate'] = $xml['dueDate'] ?? $payload['dueDate'];
             $withPdf = $this->erp->GetXMLRechnungstypFromDBValueHasPDF($type);
         } elseif ($this->erp === null && (int)$type > 0) {
             throw new LexwareOfficeException('XML-Rechnung kann ohne erpAPI nicht gelesen werden.');
@@ -243,7 +259,7 @@ final class LexwareOfficeService
         ];
     }
 
-    /** @return array{filename: string, contents: string} */
+    /** @return array{filename: string, contents: string, dueDate: ?string} */
     private function readArchivedXml(int $invoiceId, array $invoice, array $payload): array
     {
         if (empty($invoice['schreibschutz']) || !empty($invoice['zuarchivieren'])) {
@@ -291,7 +307,14 @@ final class LexwareOfficeService
 
         $this->assertXmlAmounts($xpath, $payload);
 
-        return ['filename' => $filename, 'contents' => $contents];
+        $dates = $xpath->query('/ubl:Invoice/cbc:DueDate');
+        $due = $dates->length ? trim($dates->item(0)->textContent) : null;
+        if ($dates->length > 1 || ($due !== null && (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $due, $d)
+            || !checkdate((int)$d[2], (int)$d[3], (int)$d[1])))) {
+            throw new LexwareOfficeException('Ungueltige Faelligkeit im XML-Original.');
+        }
+
+        return ['filename' => $filename, 'contents' => $contents, 'dueDate' => $due];
     }
 
     private function assertXmlAmounts(\DOMXPath $xpath, array $payload): void
@@ -307,6 +330,14 @@ final class LexwareOfficeService
         if ($gross !== (int)round($payload['totalGrossAmount'] * 100)
             || $tax !== (int)round($payload['totalTaxAmount'] * 100)) {
             throw new LexwareOfficeException('Brutto oder Steuer im XML-Original weicht vom Lexware-Beleg ab.');
+        }
+
+        $total = '/ubl:Invoice/cac:LegalMonetaryTotal/cbc:';
+        $prepaid = $xpath->query($total.'PrepaidAmount')->length ? $this->xmlCents($xpath, $total.'PrepaidAmount') : 0;
+        $rounding = $xpath->query($total.'PayableRoundingAmount')->length
+            ? $this->xmlCents($xpath, $total.'PayableRoundingAmount') : 0;
+        if ($this->xmlCents($xpath, $total.'PayableAmount') !== $gross - $prepaid + $rounding) {
+            throw new LexwareOfficeException('Vorauszahlung und Restbetrag sind im XML-Original nicht konsistent.');
         }
 
         // Gleiche Summen koennen unterschiedliche Aufteilungen auf Steuersaetze verdecken.

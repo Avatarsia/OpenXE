@@ -22,8 +22,8 @@ namespace Xentral\Components\Database {
         {
             if (str_contains($sql, '_position')) {
                 return [
-                    ['menge' => '2.0000', 'preis' => '50.0000', 'steuersatz' => '19.00'],
-                    ['menge' => '1.0000', 'preis' => '100.0000', 'steuersatz' => '7.00'],
+                    ['menge' => '2.0000', 'preis' => '50.0024', 'steuersatz' => '19.00'],
+                    ['menge' => '1.0000', 'preis' => '100.0000', 'steuersatz' => '-1', 'id' => 2],
                 ];
             }
             $stmt = $this->prepare($sql);
@@ -97,6 +97,7 @@ namespace {
     class erpAPI
     {
         public object $app;
+        public function GetSteuerPosition($type, $id, &$rate, &$text, &$account) { $rate = 7; }
         public function GetXMLRechnungstypenDoctypeFromDBValueIsXML($type) { return in_array($type, [1, 2]); }
         public function GetXMLRechnungstypFromDBValueHasPDF($type) { return $type == 2; }
         public function GetDateiPfadVersion($id) { return $this->app->Conf->WFuserdata.'/dms/test/'.$id; }
@@ -130,6 +131,7 @@ namespace {
         xmlns:b="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"
         xmlns:a="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2">
         <b:ID><![CDATA[42]]></b:ID><b:IssueDate>2026-12-30</b:IssueDate>
+        <b:DueDate>2027-01-13</b:DueDate>
         <b:DocumentCurrencyCode>EUR</b:DocumentCurrencyCode>
         <a:TaxTotal>
             <b:TaxAmount currencyID="EUR">26.00</b:TaxAmount>
@@ -159,6 +161,8 @@ namespace {
             'invalid' => '<xml>',
             'foreign' => str_replace('42', '43', $xml),
             'currency' => str_replace('>EUR<', '>USD<', $xml),
+            'invalid due date' => str_replace('2027-01-13', '2027-02-31', $xml),
+            'payable' => str_replace('206.00', '206.01', $xml),
             'gross' => str_replace('226.00', '225.99', $xml),
             'tax' => str_replace('>26.00<', '>26.01<', $xml),
             'tax split' => str_replace('>7.00</b:Percent>', '>8.00</b:Percent>', $xml),
@@ -181,6 +185,7 @@ namespace {
         check($payload['totalGrossAmount'] === 226.0 && $payload['totalTaxAmount'] === 26.0
             && $payload['voucherStatus'] === 'open' && array_column($payload['voucherItems'], 'taxRatePercent') === [19.0, 7.0],
             'Mixed VAT and full gross revenue despite 20 EUR prepaid and 206 EUR payable');
+        check($payload['dueDate'] === '2027-01-13', 'Due date comes from the issued invoice');
         check(count($http->calls) === 2 && $http->calls[0][1] === 'vouchers'
             && $http->calls[1] === ['POST', 'vouchers/voucher-42/files', [
                 'name' => 'file', 'contents' => $xml, 'filename' => '20261230_RE42.xml',
