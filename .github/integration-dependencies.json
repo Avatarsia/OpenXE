@@ -1,13 +1,14 @@
 {
   "first": "feature/ci-workflow",
-  "last": "config/production-remote-override",
+  "last": "beta114/config/production-remote-override",
   "requires": {
     "feature/rechnung-lagerentnahme": ["fix/1.14-beta-xrechnung-359-362"]
   },
   "after": {
-    "feature/network-printer-module": ["themen/php-pdf"],
+    "beta114/feature/network-printer-module": ["themen/php-pdf"],
     "themen/oberflaeche": ["themen/dark-theme"],
     "themen/api": ["themen/woocommerce"],
+    "feature/rechnung-lagerentnahme": ["themen/woocommerce", "themen/zahlungsstatus"],
     "themen/briefpapier": ["themen/php-pdf", "themen/dark-theme"]
   },
   "contains": {
@@ -78,9 +79,9 @@
     }
   },
   "split": {
-    "php85-upgrade": "f7167533c619aa337ff576fac1e45ce74743e05e",
+    "php85-upgrade": "4d6124da7d4b7510e5b143cd19c99674c8f2bf87",
     "feature/dark-theme": "ddbf44f7522334d7129eb81d3ae3c97e6f003ecd",
-    "fix/briefpapier-logo-formate": "61cf08968fc850a67b2e3d6bd0e0f181ec8a952a",
+    "fix/briefpapier-logo-formate": "50f70a51c81a214ffbd6a697708d117ac8d6c994",
     "integration/briefpapier-logo-formate": "afeb3956b44873364edca72f7a5bb10ef101aa3a",
     "feature/api-shop-zuordnung": "e31faf2da8588dec147166a9401e19c7bb431c16"
   }

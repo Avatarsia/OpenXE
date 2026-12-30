@@ -26,7 +26,7 @@ After fetching both remotes, configuration is loaded directly from the fetched
 used, so a manifest change takes effect in the next manually requested build.
 
 `.github/integration-dependencies.json` declares the first and last branches
-and five kinds of checks for the 21 topics.
+and five kinds of checks for the 22 topics.
 
 - `requires` checks both manifest order and Git ancestry.
 - `after` checks order only. The API calls WooCommerce services at runtime
@@ -45,6 +45,13 @@ Before retiring a source, verify the latest tip, check for PRs and unpushed
 work, and archive any history outside the surviving topics. After a rebase,
 compare the resulting files before updating the recorded IDs. Ancestry alone
 cannot detect a later revert or prove equivalent behavior.
+
+The 1.14.beta build uses beta114/feature/network-printer-module to keep
+its 1.13 pull request on the original branch. The beta-specific remote override is
+kept on beta114/config/production-remote-override to avoid combining two
+versions of the upstream update targets. The other existing topics
+retain their 1.13 tips as merge parents after replaying them on 1.14.beta.
+Source branches for existing PRs and their split pins remain on 1.13.
 
 Keep open PRs on their original branches. Incorporate a change once, then
 merge its source into the owning topic. For split sources, record the

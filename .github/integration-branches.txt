@@ -8,7 +8,7 @@ themen/core
 themen/php-pdf
 themen/dark-theme
 feature/lexwareoffice-module
-feature/network-printer-module
+beta114/feature/network-printer-module
 themen/supersearch
 feature/upgrader-ui-module
 # Postal codes, row highlighting and Wiedervorlage
@@ -24,8 +24,9 @@ feature/prozessstarter-runtime-chart
 feature/netto-brutto-preis
 fix/1.14-beta-xrechnung-359-362
 feature/rechnung-lagerentnahme
+tools/zahlungsweisen-114
 feature/dhl-rest-tracking
 # Logo upload, sizing and stationery layout
 themen/briefpapier
 
-config/production-remote-override
+beta114/config/production-remote-override
