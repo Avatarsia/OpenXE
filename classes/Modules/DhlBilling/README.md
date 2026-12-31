@@ -4,7 +4,7 @@ Die Integration verwendet die Module DHL REST und Lexware Office aus OpenXE 1.14
 
 ## Erster Durchlauf
 
-1. Im DHL-Geschäftskundenportal das Rechnungs-PDF herunterladen. Für den Paketabgleich auch die Positionsdatei herunterladen. Für den Betragsvergleich die Excel-Datei mit Nettobeträgen wählen.
+1. In der [DHL-Rechnungsübersicht](https://geschaeftskunden.dhl.de/billing/invoice/overview?billing-q=PAKET) das Rechnungs-PDF herunterladen. Für den Paketabgleich auch die Positionsdatei herunterladen. Für den Betragsvergleich die Excel-Datei mit Nettobeträgen wählen.
 2. Als Admin in OpenXE unter **Lexware Office → DHL-Rechnungen** importieren. Der direkte Aufruf lautet `index.php?module=lexwareoffice&action=dhl`. Die Rechnungsnummer nur ergänzen, wenn sie nicht aus den Dateien hervorgeht. Ein PDF und eine Positionsdatei lassen sich gemeinsam oder nacheinander importieren.
 3. **Nur Auffälligkeiten** zeigt unter anderem unbekannte Sendungen, stornierte Pakete, abweichende Gewichte, identische Positionen und Sendungsnummern auf mehreren Rechnungen. Über die Links lassen sich Sendung, Paket, Lieferschein und Auftrag prüfen. Ein erneuter Seitenaufruf gleicht die gespeicherten Positionen mit den aktuellen OpenXE-Daten ab.
 4. Über **PDF an Lexware Office senden** das Original mit dem bereits hinterlegten API-Key in den Belegeingang übertragen. Der Key braucht Schreibzugriff für den [Lexware-Dateiupload](https://developers.lexware.io/docs/#files-endpoint). Nach der Texterkennung erscheint der Beleg unter „Zu prüfen“. Freigabe und Buchung bleiben in Lexware Office. Positionsdateien werden nicht mitgesendet.
@@ -20,9 +20,21 @@ Bei einem abgelehnten Upload ist ein manueller neuer Versuch möglich. Bei einer
 - Die Gewichte stammen aus der Paketerfassung. Bereits fehlende historische Gewichte bleiben offen. Bei neuen Labels verwendet OpenXE das Paketgewicht aus dem Versandformular.
 - Unter **Lieferungen** verweist der Hinweis auf die zuletzt gemeldete auffällige Sendung. In **Versandpakete** und im Paketdetail steht der jeweilige Einzelhinweis. Die nächste erfolgreiche DHL-Statusabfrage entfernt ihn. Technische Abfragefehler werden gesondert angezeigt. Die bisherigen Zeitfenster und Abfragelimits bleiben erhalten.
 
-## Optionaler Prozessstarter
+## DHL-Einstellungen und Prozessstarter
 
-Nach dem regulären OpenXE-Datenbankupgrade ist **DHL Abrechnungsimport** (`dhl_billing`, alle 15 Minuten) deaktiviert angelegt. Den CLI-Scheduler nur bei Bedarf aktivieren. Einstellungen in der geschützten `.env` halten und als Umgebungsvariablen an den Scheduler-Prozess durchreichen. In Docker zusätzlich den Ordner im Scheduler-Container einbinden.
+Der manuelle Upload funktioniert ohne Einrichtung. Für den automatischen Import sind folgende Schritte nötig.
+
+1. Pro Installation ein privates Verzeichnis außerhalb des Webroots bereitstellen. Standard ist `/var/lib/openxe/dhl-billing`. Einen anderen absoluten Pfad über `DHL_BILLING_CONFIG_DIR` für Web und CLI festlegen. Beide brauchen dasselbe dauerhafte Verzeichnis, z. B. als gemeinsames Volume, und denselben Benutzer. Unter Linux den Verzeichnismodus `0700` wählen. Keine Symlinks und kein Verzeichnis mit einer bestehenden Anwendungs-`.env` verwenden.
+2. Als Admin unter **Lexware Office → DHL-Einstellungen** die Quelle auswählen. Beim Speichern legt OpenXE den gewählten Unterordner für lokale Dateien oder SFTP-Downloads an. Pro Ordnername sind bis zu 64 Buchstaben und Ziffern sowie Bindestrich und Unterstrich zulässig. Der Name muss mit einem Buchstaben oder einer Ziffer beginnen.
+3. Für **SFTP** eine Verzeichnis-URL wie `sftp://server.example:22/rechnungen/`, Benutzernamen und Passwort des SFTP-Kontos über HTTPS eingeben. Den bestätigten SHA256-Fingerprint des Servers hinterlegen oder eine geprüfte `known_hosts` im Konfigurationsverzeichnis bereitstellen. Im zweiten Fall den Fingerprint leer lassen. Bei einem Wechsel von URL, Benutzer oder Fingerprint das Passwort neu eingeben. Bei unveränderter Verbindung übernimmt ein leeres Passwortfeld das gespeicherte Passwort.
+4. Die automatische Übergabe an Lexware Office ist optional. Sie gilt nur für neue, geeignete PDFs beim automatischen Import. Für eine erste Prüfung ausgeschaltet lassen.
+5. Nach dem regulären Datenbankupgrade den standardmäßig deaktivierten Prozessstarter **DHL Abrechnungsimport** (`dhl_billing`, alle 15 Minuten) bei Bedarf aktivieren. Der Job läuft per CLI. Mit **Nur manueller Upload** im Menü lässt sich der automatische Import wieder abschalten. Beim Verlassen des SFTP-Modus wird das gespeicherte Passwort gelöscht.
+
+OpenXE speichert das Profil in einer eigenen `.env` (Linux `0600`). Die Werte sind für Sonderzeichen prozentkodiert und enthalten das Passwort im Klartext nach Dekodierung. Den Ordner und Backups entsprechend schützen. Das Menü zeigt das Passwort nie an. Das Profil hat Vorrang vor allen folgenden Variablen, auch im manuellen Modus.
+
+### Alternative Serverkonfiguration
+
+Ohne gespeichertes Profil kann der CLI-Scheduler die Einstellungen weiterhin aus der Umgebung verwenden. Dazu die Werte in der geschützten Server-`.env` halten, als Umgebungsvariablen an den Scheduler durchreichen und in Docker den Eingangsordner im Scheduler-Container einbinden. Bei einem Wechsel ins Menü die Daten neu eintragen. Das Formular übernimmt keine bestehenden Zugangsdaten aus der Umgebung.
 
 | Variable | Wirkung |
 | --- | --- |
@@ -33,7 +45,7 @@ Dateien vollständig und atomar ablegen. Der Job berücksichtigt reguläre Datei
 
 ### SFTP bei vorhandenem Zugang
 
-Ohne `DHL_BILLING_SFTP_URL` gibt es keine SFTP-Verbindung. Für einen freigeschalteten Zugang zusätzlich die folgenden Variablen mit dem Präfix `DHL_BILLING_SFTP_` setzen.
+Bei der alternativen Serverkonfiguration aktiviert `DHL_BILLING_SFTP_URL` den Abruf. Für einen freigeschalteten Zugang die folgenden Variablen mit dem Präfix `DHL_BILLING_SFTP_` setzen.
 
 | Suffix | Wert |
 | --- | --- |

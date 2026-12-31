@@ -9,9 +9,29 @@ use RuntimeException;
 
 require __DIR__ . '/../classes/Modules/DhlBilling/BillingInbox.php';
 
+final class BillingSettings
+{
+    public static ?array $config = null;
+    public static bool $fail = false;
+
+    public function runtime(): ?array
+    {
+        if (self::$fail) {
+            throw new RuntimeException('secret');
+        }
+        return self::$config;
+    }
+}
+
 final class SftpInbox
 {
     public static int $pulls = 0;
+    public static ?array $received = null;
+
+    public function __construct(?array $settings = null)
+    {
+        self::$received = $settings;
+    }
 
     public function pull(string $directory): int
     {
@@ -90,7 +110,7 @@ $logger = new class {
 $job = __DIR__ . '/../cronjobs/dhl_billing.php';
 putenv('DHL_BILLING_INBOX');
 include $job;
-check(!isset($inbox), 'Ohne Konfiguration inaktiv');
+check(!$logger->errors && SftpInbox::$pulls === 0, 'Ohne Konfiguration inaktiv');
 $inbox = new BillingInbox($billing, new SftpInbox());
 foreach (['.', 'www', __DIR__ . '/../www', dirname(__DIR__)] as $invalid) {
     check(count($inbox->run($invalid, true)) === 1, 'Unsicherer Ordner');
@@ -117,12 +137,25 @@ try {
         }
     }
     putenv('DHL_BILLING_INBOX=' . $dir);
-    putenv('DHL_BILLING_AUTO_SEND=true');
+    putenv('DHL_BILLING_AUTO_SEND=1');
     include $job;
+    check(!$logger->errors && !$billing->imports && SftpInbox::$pulls === 0, 'Manuell trotz Umgebung inaktiv');
+    BillingSettings::$fail = true;
+    include $job;
+    check(count($logger->errors) === 1 && !str_contains($logger->errors[0], 'secret')
+        && !$billing->imports && SftpInbox::$pulls === 0, 'Konfigurationsfehler ohne Interna und Fallback');
+    BillingSettings::$fail = false;
+    $logger->errors = [];
+    putenv('DHL_BILLING_INBOX');
+    putenv('DHL_BILLING_SFTP_PASSWORD');
+    BillingSettings::$config = ['directory' => $dir, 'auto_send' => false, 'sftp' => ['PASSWORD' => 'secret']];
+    include $job;
+    check(SftpInbox::$received === BillingSettings::$config['sftp'] && !isset($settings)
+        && getenv('DHL_BILLING_SFTP_PASSWORD') === false, 'SFTP-Konfiguration bleibt lokal');
     check(count($logger->errors) === 2 && !str_contains(implode($logger->errors), 'secret'), 'Fehler ohne Interna');
     check(str_contains($logger->errors[1], '2 Datei'), 'Uebergrosse und ungueltige Datei');
     check(count($billing->imports) === 4, 'Lokale Dateien trotz SFTP-Fehler');
-    check(!$billing->sent, 'Nur explizite 1 erlaubt Versand');
+    check(!$billing->sent, 'Konfigurierter Versand aus trotz Umgebung');
     foreach (['RE-001234.PDF' => '001234', 'DHL-1234567.csv' => '1234567',
         'versand-123456.txt' => '', '123456.xlsx' => '123456'] as $name => $number) {
         $path = realpath($dir) . DIRECTORY_SEPARATOR . $name;
@@ -130,12 +163,17 @@ try {
         check($billing->imports[hash('sha256', $name)] === $expected, $name);
     }
     touch($dir . '/neu.pdf', time() - 90);
-    putenv('DHL_BILLING_AUTO_SEND=1');
+    putenv('DHL_BILLING_AUTO_SEND');
+    BillingSettings::$config['auto_send'] = true;
+    BillingSettings::$config['sftp'] = [];
     $logger->errors = [];
     include $job;
+    check(SftpInbox::$received === [], 'Lokaler Modus ohne SFTP');
     check($billing->sent === [[5, true]], 'Nur neu importiertes PDF versenden');
     check(count($logger->errors) === 2 && !str_contains(implode($logger->errors), 'secret'), 'Versandfehler anonym');
+    BillingSettings::$config['sftp'] = null;
     include $job;
+    check(SftpInbox::$received === null, 'SFTP aus Umgebung');
     check($billing->sent === [[5, true]], 'Keine Wiederholung nach Versandfehler');
     check(count(scandir($dir)) === 12, 'Eingang unveraendert');
 } finally {

@@ -30,6 +30,11 @@ final class BillingPage
             $token = $_SESSION['dhl_billing_token'] ??= bin2hex(random_bytes(32));
             session_write_close();
 
+            if (($_GET['settings'] ?? '') === '1') {
+                $this->settings($app, $token);
+                return;
+            }
+
             $billing = BillingService::fromContainer($app->Container);
             $id = max(0, (int)($_GET['id'] ?? 0));
             if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -62,11 +67,65 @@ final class BillingPage
         $app->Tpl->Parse('PAGE', 'dhl_billing.tpl');
     }
 
-    private function submit(BillingService $billing, string $token): int
+    private function settings($app, string $token): void
+    {
+        $settings = new BillingSettings();
+        $message = ($_GET['saved'] ?? '') === '1' ? '<div class="info">DHL-Einstellungen gespeichert.</div>' : '';
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            try {
+                self::checkToken($token);
+                if (($_POST['operation'] ?? '') !== 'settings') {
+                    throw new InvalidArgumentException('Ungültige Aktion.');
+                }
+                $settings->save($_POST);
+                $app->Location->execute(self::URL . '&settings=1&saved=1');
+                return;
+            } catch (Throwable $e) {
+                $message = self::error($e);
+            }
+        }
+
+        $view = $settings->view();
+        if ($view['external']) {
+            $view['url'] = $view['username'] = $view['fingerprint'] = '';
+            $view['has_password'] = false;
+            $message .= '<div class="warning">Der Prozessstarter nutzt bisher Umgebungsvariablen. '
+                . 'Speichern ersetzt diese Konfiguration. Geben Sie alle benötigten Daten neu ein.</div>';
+        }
+        if (!$view['writable']) {
+            $message .= '<div class="error">Das Konfigurationsverzeichnis fehlt oder ist nicht sicher beschreibbar. '
+                . 'Richten Sie es wie unten beschrieben ein und laden Sie die Seite neu.</div>';
+        }
+        $app->Tpl->Set('DHL_MESSAGE', $message);
+        $app->Tpl->Set('DHL_TOKEN', self::escape($token));
+        $app->Tpl->Set('DHL_DISABLED', $view['writable'] ? '' : 'disabled');
+        foreach (['manual', 'folder', 'sftp'] as $source) {
+            $app->Tpl->Set('DHL_SELECT_' . strtoupper($source), $view['source'] === $source ? 'selected' : '');
+        }
+        foreach (['directory', 'folder', 'url', 'username', 'fingerprint'] as $key) {
+            $app->Tpl->Set('DHL_' . strtoupper($key), self::escape($view[$key]));
+        }
+        $app->Tpl->Set('DHL_PASSWORD_HINT', $view['has_password']
+            ? 'Passwort gespeichert. Bei gleicher URL, gleichem Benutzer und gleichem Fingerabdruck zum Beibehalten leer lassen. Bei Änderungen erneut eingeben.'
+            : 'Für den SFTP-Abruf ist ein Passwort erforderlich.');
+        $app->Tpl->Set('DHL_HOSTS', $view['known_hosts'] ? 'vorhanden' : 'fehlt');
+        $app->Tpl->Set('DHL_SFTP_HINT', !$view['supports_sftp']
+            ? '<div class="warning">Für SFTP benötigt PHP cURL mit SFTP-Unterstützung.</div>'
+            : (!$view['supports_pin'] ? '<div class="warning">Diese cURL-Version benötigt known_hosts. Lassen Sie den Fingerabdruck leer.</div>' : ''));
+        $app->Tpl->Set('DHL_AUTO_SEND', $view['auto_send'] ? 'checked' : '');
+        $app->Tpl->Parse('PAGE', 'dhl_billing_settings.tpl');
+    }
+
+    private static function checkToken(string $token): void
     {
         if (!is_string($_POST['token'] ?? null) || !hash_equals($token, $_POST['token'])) {
             throw new DomainException('Sitzung abgelaufen oder Anfrage unvollständig. Bitte laden Sie die Seite neu.');
         }
+    }
+
+    private function submit(BillingService $billing, string $token): int
+    {
+        self::checkToken($token);
         if (($_POST['operation'] ?? '') === 'send' && (int)($_GET['id'] ?? 0) > 0) {
             $id = (int)$_GET['id'];
             $billing->send($id);

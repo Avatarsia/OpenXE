@@ -1,5 +1,6 @@
 <h2>DHL-Rechnungen</h2>
 [DHL_MESSAGE]
+<p><a href="https://geschaeftskunden.dhl.de/billing/invoice/overview?billing-q=PAKET" target="_blank" rel="noopener noreferrer">DHL-Rechnungsübersicht öffnen</a> und das PDF herunterladen. Für den Paketabgleich auch die Positionsdatei auswählen.</p>
 <form method="post" enctype="multipart/form-data" action="index.php?module=lexwareoffice&amp;action=dhl">
   <fieldset>
     <legend>Rechnung importieren oder ergänzen</legend>

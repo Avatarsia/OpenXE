@@ -13,16 +13,26 @@ final class SftpInbox
     private const MAX_BYTES = 10 * 1024 * 1024;
     private const MAX_LIST_BYTES = 1024 * 1024;
 
+    // Only null selects the environment. An empty array disables downloads.
+    public function __construct(private ?array $settings = null)
+    {
+    }
+
+    public static function isValidUrl(string $url): bool
+    {
+        return strlen($url) <= 2048
+            && preg_match('~\Asftp://([a-zA-Z0-9.-]+)(?::([1-9][0-9]{0,4}))?(?:/[a-zA-Z0-9_][a-zA-Z0-9_.-]*)*/?\z~', $url, $parts)
+            && filter_var($parts[1], FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)
+            && (int)($parts[2] ?? 0) <= 65535;
+    }
+
     public function pull(string $directory): int
     {
         $url = $this->setting('URL');
         if ($url === '') {
             return 0;
         }
-        if (strlen($url) > 2048
-            || !preg_match('~\Asftp://([a-zA-Z0-9.-]+)(?::([1-9][0-9]{0,4}))?(?:/[a-zA-Z0-9_][a-zA-Z0-9_.-]*)*/?\z~', $url, $parts)
-            || !filter_var($parts[1], FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)
-            || (int)($parts[2] ?? 0) > 65535) {
+        if (!self::isValidUrl($url)) {
             throw new RuntimeException('Ungueltige DHL-SFTP-Verzeichnis-URL.');
         }
         $url = rtrim($url, '/') . '/';
@@ -67,6 +77,9 @@ final class SftpInbox
 
     private function setting(string $name): string
     {
+        if ($this->settings !== null) {
+            return (string)($this->settings[$name] ?? '');
+        }
         return (string)getenv('DHL_BILLING_SFTP_' . $name);
     }
 

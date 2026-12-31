@@ -53,6 +53,7 @@ class Lexwareoffice
     $this->app->erp->MenuEintrag('index.php?module=lexwareoffice&action=edit','Lexware Office');
     if($this->CheckRights()) {
       $this->app->erp->MenuEintrag('index.php?module=lexwareoffice&action=dhl','DHL-Rechnungen');
+      $this->app->erp->MenuEintrag('index.php?module=lexwareoffice&action=dhl&settings=1','DHL-Einstellungen');
     }
   }
 

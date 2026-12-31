@@ -105,10 +105,12 @@ try {
         'DHL_BILLING_SFTP_PASSWORD' => $secret,
         'DHL_BILLING_SFTP_KNOWN_HOSTS' => __FILE__,
     ];
+    check(SftpInbox::isValidUrl($base), 'Gueltige SFTP-URL');
     foreach (['https://example.invalid/', 'sftp://' . $secret . '@example.invalid/', $base . '/../',
         $base . '/%2e%2e', $base . '?q=' . $secret, $base . '#x', 'sftp://example.invalid:65536/',
         $base . "\n", $base . '\\x'] as $url) {
         $env = ['DHL_BILLING_SFTP_URL' => $url] + $config;
+        check(!SftpInbox::isValidUrl($url), 'Ungueltige SFTP-URL');
         reject('URL');
     }
     foreach (['USERNAME', 'PASSWORD', 'KNOWN_HOSTS'] as $name) {
@@ -136,6 +138,25 @@ try {
     $env['DHL_BILLING_SFTP_HOSTKEY_SHA256'] = 'SHA256:' . $secret;
     reject('Falscher Hostkey');
     check(!$calls, 'Keine Transfers bei Konfigurationsfehlern');
+    $env = $config;
+    check((new SftpInbox([]))->pull($dir) === 0 && !$calls, 'Lokaler Modus ignoriert SFTP-Umgebung');
+    $settings = [
+        'URL' => $base . '/import',
+        'USERNAME' => 'configured',
+        'PASSWORD' => bin2hex(random_bytes(16)),
+        'KNOWN_HOSTS' => __FILE__,
+    ];
+    foreach (['USERNAME', 'PASSWORD', 'KNOWN_HOSTS'] as $name) {
+        $inbox = new SftpInbox(array_diff_key($settings, [$name => true]));
+        reject('Kein Fallback auf ' . $name);
+    }
+    $env['DHL_BILLING_SFTP_PRIVATE_KEY'] = __FILE__;
+    $inbox = new SftpInbox($settings);
+    check($inbox->pull($dir) === 0 && $calls === [$settings['URL'] . '/']
+        && $options[CURLOPT_USERNAME] === $settings['USERNAME']
+        && $options[CURLOPT_PASSWORD] === $settings['PASSWORD']
+        && $options[CURLOPT_SSH_KNOWNHOSTS] === __FILE__, 'Ausschliesslich gespeicherte Einstellungen');
+    $inbox = new SftpInbox(null);
     if (defined('CURLOPT_SSH_HOST_PUBLIC_KEY_SHA256')) {
         $env = $valid;
         unset($env['DHL_BILLING_SFTP_PASSWORD']);
