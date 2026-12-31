@@ -1,0 +1,290 @@
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("AtkinsonHyperlegibleNext-400-700.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+#oxe-workplace {
+  --wp-card: var(--fieldset, #fff);
+  --wp-text: var(--text-strong, #333);
+  --wp-muted: #566273;
+  --wp-link: #2167a2;
+  --wp-line: #e6ebf2;
+  --wp-blue: #e6f2fd;
+  --wp-green: #147247;
+  --wp-red: #a23133;
+  --wp-amber: #885300;
+  --wp-ink: #3b4f6b;
+  --icon-cut: #fff;
+  --icon-accent: #1f74bd;
+  --icon-tint-opacity: .17;
+  font: 14px/1.45 "Atkinson Hyperlegible Next", "Segoe UI", Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--wp-text);
+  padding: 8px 15px 25px;
+}
+
+html.openXeDarkMode #oxe-workplace {
+  --wp-muted: #b3bccb;
+  --wp-link: #86c3ff;
+  --wp-line: #333a4e;
+  --wp-blue: #213952;
+  --wp-green: #79e6b2;
+  --wp-red: #ffabae;
+  --wp-amber: #ffca89;
+  --wp-ink: #c5d0e0;
+  --icon-cut: #171a23;
+  --icon-accent: #74b9ff;
+  --icon-tint-opacity: .2;
+}
+
+/* This sheet is loaded only on the workplace. Keep navigation behaviour intact. */
+#sidebar .sidebar-list .title, #main #current {
+  font-family: "Atkinson Hyperlegible Next", "Segoe UI", Arial, sans-serif;
+}
+#sidebar .sidebar-list .wp-icon {
+  width: 19px;
+  height: 19px;
+  vertical-align: middle;
+  color: var(--sidebar-icon-color, #c3cad7);
+}
+#sidebar .sidebar-list :is(.current-module, .list-item:hover) .wp-icon { color: #27e7a2; }
+
+#oxe-workplace * { box-sizing: border-box; }
+#oxe-workplace [hidden] { display: none !important; }
+#oxe-workplace :is(button, a, summary) {
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  border-radius: 0;
+  margin: 0;
+  padding: 0;
+  text-decoration: none;
+  text-align: left;
+  text-transform: none;
+  box-shadow: none;
+}
+#oxe-workplace :focus-visible { outline: 2px solid var(--wp-link); outline-offset: -2px; }
+#oxe-workplace button:disabled { opacity: .5; cursor: default; }
+#oxe-workplace h2 { font: 600 16px/1.25 "Atkinson Hyperlegible Next", sans-serif; color: inherit; margin: 0; padding: 0; }
+#oxe-workplace svg { display: block; width: 17px; height: 17px; flex: none; }
+#oxe-workplace .empty { color: var(--wp-muted); margin: 10px 0; grid-column: 1 / -1; }
+#oxe-workplace :is(.commands, .controls, .head, .soft, .cell, .link, .quick, .rowcheck, #wp-pages, #wp-explain) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#oxe-workplace :is(.commands, .head, #wp-explain) { justify-content: space-between; }
+#oxe-workplace .commands { margin-bottom: 12px; flex-wrap: wrap; }
+#wp-pages { gap: 3px; }
+#wp-pages :is(button, a) { border-radius: 6px; padding: 7px 13px; color: var(--wp-muted); }
+#wp-pages :is([aria-pressed=true], button:enabled:hover, a:hover) { background: var(--wp-card); color: var(--wp-text); }
+#wp-pages button[aria-pressed=true] { font-weight: 650; }
+#oxe-workplace .soft {
+  font-size: 13.5px;
+  line-height: 18px;
+  padding: 6px 12px;
+  gap: 6px;
+  justify-content: center;
+  border: 1px solid var(--border, #d4d4d4);
+  border-radius: 4px;
+  background: var(--wp-card);
+  white-space: nowrap;
+}
+#oxe-workplace .soft:enabled:hover { color: var(--wp-link); border-color: var(--wp-link); }
+#oxe-workplace .primary { color: #103921; background: #2dca73; font-weight: 650; border-color: transparent; }
+#oxe-workplace .primary:enabled:hover { color: #0d311b; background: #48dc88; border-color: transparent; }
+#oxe-workplace .link { font-size: 13px; gap: 5px; font-weight: 500; color: var(--wp-link); white-space: nowrap; }
+#oxe-workplace .link:hover { text-decoration: underline; }
+#oxe-workplace :is(.link, .cell) > svg { width: 15px; height: 15px; --icon-stroke: 2; }
+
+/* Widget content stays scrollable down to the minimum panel size. */
+#wp-work { position: relative; isolation: isolate; }
+#oxe-workplace .panel {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+  background: var(--wp-card);
+  border-radius: 7px;
+  border: none;
+  box-shadow: none;
+  overflow: hidden;
+  min-width: 0;
+  margin: 0;
+  padding: 0 13px 6px;
+}
+#oxe-workplace .head { height: 37px; flex: none; user-select: none; }
+#oxe-workplace summary::-webkit-details-marker { display: none; }
+#wp-docs details > div {
+  position: absolute;
+  right: 8px;
+  top: 33px;
+  z-index: 1;
+  background: var(--wp-card);
+  border: 1px solid var(--wp-line);
+  border-radius: 5px;
+  box-shadow: 0 4px 14px #101f3822;
+}
+#wp-docs details a { padding: 6px 12px; justify-content: space-between; }
+#oxe-workplace .tabline {
+  display: flex;
+  gap: 18px;
+  border-bottom: 1px solid var(--wp-line);
+  height: 31px;
+  flex: none;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+#oxe-workplace .tabline button {
+  padding: 4px 1px 6px;
+  font-size: 13px;
+  line-height: 17px;
+  color: var(--wp-muted);
+  border-bottom: 2px solid transparent;
+  white-space: nowrap;
+}
+#oxe-workplace .tabline button:is([aria-pressed=true], :hover) { border-bottom-color: #2dca73; color: var(--wp-text); }
+#oxe-workplace .tabline button[aria-pressed=true] { font-weight: 650; }
+#oxe-workplace .scroll { overflow: auto; min-height: 0; scrollbar-width: thin; flex: 1; }
+#oxe-workplace .cell { gap: 11px; width: 100%; padding: 5px 3px; min-height: 49px; line-height: 1.35; }
+#oxe-workplace .cell ~ .cell { border-top: 1px solid var(--wp-line); }
+#oxe-workplace :is(.cell, .quick):hover { color: var(--wp-link); background: color-mix(in srgb, var(--wp-link) 6%, var(--wp-card)); }
+#oxe-workplace .grow { min-width: 0; flex: 1; }
+#oxe-workplace :is(.grow b, .grow small, .quick span, .tag, .money) {
+  display: block;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+#oxe-workplace .grow b { font-size: 14px; font-weight: 650; }
+#oxe-workplace .grow small { color: var(--wp-muted); font-size: 13px; margin-top: 1px; }
+#oxe-workplace .cell > svg { color: var(--header-icon-color, #8495ae); }
+#oxe-workplace .ibl { display: grid; place-items: center; width: 28px; flex: none; }
+#oxe-workplace .money { min-width: 86px; text-align: right; font-weight: 500; }
+#oxe-workplace .tag { max-width: 42%; border-radius: 4px; font: 500 12.5px/1.4 "Atkinson Hyperlegible Next", sans-serif; padding: 2px 7px; }
+#oxe-workplace .blue { color: var(--wp-link); background: var(--wp-blue); }
+#oxe-workplace .green { color: var(--wp-green); background: var(--success-soft, #e5f5d2); }
+#oxe-workplace .amber { color: var(--wp-amber); background: var(--warning-soft, #fce7c1); }
+#oxe-workplace .red { color: var(--wp-red); background: var(--error-soft, #fde2e2); }
+#oxe-workplace .gray { color: var(--wp-muted); background: var(--surface-alt, #edf0f5); }
+#wp-tickets .cell { min-height: 61px; }
+#wp-dues .cell, #wp-agenda .cell { min-height: 59px; }
+#wp-dues .cell .money { color: var(--wp-red); }
+#wp-agenda .clock { min-width: 44px; font-weight: 650; color: var(--wp-link); }
+#wp-agenda .cell .grow { border-left: 2px solid var(--accent, #57c1ef); padding-left: 12px; }
+#wp-agenda .cell + .cell .grow { border-color: #2dca73; }
+
+/* Shortcuts and the same symbols at document size. */
+#oxe-workplace .rail, #wp-fast { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); align-content: start; gap: 2px; }
+#wp-system .rail { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#oxe-workplace .quick { flex-direction: column; justify-content: center; padding: 2px; gap: 5px; font-weight: 500; min-height: 60px; text-align: center; border-radius: 6px; }
+#oxe-workplace [data-open] svg { color: var(--wp-ink); --icon-tint: var(--icon-accent); }
+#oxe-workplace .quick svg { width: 34px; height: 34px; --icon-stroke: 1.5; }
+#oxe-workplace .ibl svg { width: 23px; height: 23px; }
+#oxe-workplace [data-open=auftrag] { --icon-accent: #0a8577; }
+#oxe-workplace :is([data-open=angebot], [data-open=prozessstarter]) { --icon-accent: #c26300; }
+#oxe-workplace :is([data-open=repairintegration], [data-open=ticket], [data-open=upgrade]) { --icon-accent: #16884a; }
+#oxe-workplace :is([data-open=adresse], [data-open=einstellungen]) { --icon-accent: #7451bd; }
+#oxe-workplace [data-open=artikel] { --icon-accent: #0b7f9e; }
+#oxe-workplace [data-open=mahnwesen] { --icon-accent: #cb3a3e; }
+#oxe-workplace [data-open=versandpakete] { --icon-accent: #4a5fc9; }
+.openXeDarkMode #oxe-workplace [data-open=auftrag] { --icon-accent: #4fd6c2; }
+.openXeDarkMode #oxe-workplace :is([data-open=angebot], [data-open=prozessstarter]) { --icon-accent: #ffb35c; }
+.openXeDarkMode #oxe-workplace :is([data-open=repairintegration], [data-open=ticket], [data-open=upgrade]) { --icon-accent: #5fe09a; }
+.openXeDarkMode #oxe-workplace :is([data-open=adresse], [data-open=einstellungen]) { --icon-accent: #bfa4ff; }
+.openXeDarkMode #oxe-workplace [data-open=artikel] { --icon-accent: #5fd0ea; }
+.openXeDarkMode #oxe-workplace [data-open=mahnwesen] { --icon-accent: #ff8b8e; }
+.openXeDarkMode #oxe-workplace [data-open=versandpakete] { --icon-accent: #a3b1ff; }
+#wp-fast { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+#wp-fast .quick { padding: 22px 10px; gap: 12px; background: var(--wp-card); font-size: 16px; }
+#wp-fast .quick svg { width: 46px; height: 46px; --icon-stroke: 1.35; }
+#wp-starter .recent { container-type: inline-size; padding: 16px; background: var(--wp-card); border-radius: 7px; }
+#wp-starter .recent:has(> div:empty) { display: none; }
+
+/* Layout editing */
+#oxe-workplace.editing :is(#wp-edit, #wp-pages a, .head .link), #wp-work :is(.handle, .sizer, .hideWidget) { display: none; }
+#wp-toolbar { position: sticky; z-index: 35; top: 0; margin-bottom: 12px; padding: 10px; background: var(--wp-card); border-radius: 6px; }
+#wp-toolbar #wp-cancel { margin-left: auto; }
+#wp-explain { margin-top: 6px; color: var(--wp-muted); font-size: 13px; flex-wrap: wrap; }
+#wp-dimensions { color: var(--wp-link); font-weight: 600; white-space: nowrap; }
+#oxe-workplace.dragging { user-select: none; overflow-anchor: none; }
+#oxe-workplace.editing #wp-work { background-image: radial-gradient(var(--border, #bbc2cf) .8px, transparent 1px); background-size: calc((100% + 12px)/48) 12px; }
+#oxe-workplace.editing .panel { outline: 1px dashed var(--wp-link); outline-offset: -1px; padding-bottom: 25px; }
+#oxe-workplace.editing .head { cursor: grab; touch-action: none; background: var(--wp-blue); margin-inline: -13px; padding: 0 6px; }
+#oxe-workplace.editing .head h2 { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+#oxe-workplace.editing #wp-work :is(.handle, .sizer, .hideWidget) {
+  display: grid;
+  place-items: center;
+  touch-action: none;
+  color: var(--wp-link);
+  width: 30px;
+  height: 30px;
+  border-radius: 4px;
+  flex: none;
+}
+#wp-work button.handle { cursor: grab; }
+#oxe-workplace.editing #wp-work .sizer { position: absolute; z-index: 5; bottom: 0; right: 0; cursor: nwse-resize; background: var(--wp-card); border-radius: 8px 0; }
+#oxe-workplace.editing #wp-work .sizer.left { left: 0; right: auto; cursor: nesw-resize; transform: scaleX(-1); }
+#oxe-workplace.editing #wp-work :is(.handle, .sizer, .hideWidget):hover { color: var(--wp-text); background: var(--wp-line); }
+#oxe-workplace.editing .moving { z-index: 15; opacity: .93; box-shadow: 0 6px 24px #17264235; outline: 2px solid var(--wp-link); }
+#wp-work .moving :is(.head, .handle) { cursor: grabbing; }
+#wp-target { position: absolute; border: 2px dashed var(--wp-link); background: var(--wp-blue); border-radius: 7px; pointer-events: none; }
+#wp-empty { text-align: center; padding: 30px 0; }
+#wp-empty #wp-addWidgets { margin: 12px auto; }
+#wp-notice { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 950; max-width: 90%; width: max-content; background: #354052; color: white; padding: 11px 20px; border-radius: 5px; }
+#wp-chooser { color: inherit; background: var(--wp-card); padding: 20px; width: min(360px, 90vw); border-radius: 8px; border: 1px solid var(--wp-line); }
+#wp-chooser::backdrop { background: #111b2877; }
+#wp-chooser .rowcheck { min-height: 38px; cursor: pointer; font: inherit; }
+#wp-chooser input[type=checkbox] { width: 17px; height: 17px; margin: 0; accent-color: var(--wp-link); }
+#wp-options { margin: 12px 0; }
+#wp-chooser .controls { justify-content: flex-end; }
+
+@container (min-width: 570px) {
+  #wp-docs .grow, #wp-dues .grow, #wp-starter .grow { display: grid; grid-template-columns: 108px minmax(0, 1fr); align-items: center; gap: 6px; }
+  #wp-docs .grow small, #wp-dues .grow small, #wp-starter .grow small { color: inherit; font-size: 14px; margin: 0; }
+}
+@container (max-width: 733px) {
+  #wp-favorites .rail { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container (max-width: 495px) {
+  #oxe-workplace .tabline { gap: 8px; justify-content: space-between; }
+  #oxe-workplace .cell { gap: 7px; }
+  #oxe-workplace .cell > svg { display: none; }
+  #oxe-workplace .money { min-width: 0; }
+  #oxe-workplace .quick { font-size: 13px; }
+}
+@container (max-width: 395px) {
+  #oxe-workplace .tabline button { font-size: 12.5px; }
+  #oxe-workplace .cell .ibl, #oxe-workplace .link svg { display: none; }
+  #oxe-workplace .cell .tag { font-size: 12px; padding: 2px 5px; }
+  #oxe-workplace .money { font-size: 13.5px; }
+}
+@container (max-width: 325px) {
+  #wp-favorites .rail, #wp-system .rail { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #oxe-workplace h2 { font-size: 15px; }
+  #oxe-workplace .link { font-size: 12.5px; }
+  #oxe-workplace .cell:has(.money) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; row-gap: 0; padding-block: 3px; }
+  #oxe-workplace .cell:has(.money) .grow { grid-area: 1/1/3/2; }
+  #oxe-workplace .cell .money { grid-area: 1/2; }
+  #oxe-workplace .cell:has(.money) .tag { grid-area: 2/2; justify-self: end; max-width: 100%; }
+}
+@media (max-width: 800px) {
+  #wp-fast { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #oxe-workplace .controls { gap: 4px; flex-wrap: wrap; }
+  #oxe-workplace .controls .soft { padding: 6px 8px; }
+  #wp-toolbar .controls button span, #wp-dimensions { display: none; }
+}
+@media (max-width: 560px) {
+  #oxe-workplace { padding: 8px; }
+  #wp-pages :is(button, a) { font-size: 13px; padding: 7px 8px; }
+  #wp-toolbar { padding: 6px; }
+  #wp-toolbar .soft { font-size: 12px; }
+  #wp-save svg, #wp-widgets svg { display: none; }
+  #wp-fast .quick { font-size: 14px; }
+}

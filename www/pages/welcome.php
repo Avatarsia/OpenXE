@@ -39,6 +39,7 @@ use Xentral\Modules\SystemNotification\Service\NotificationService;
 use Xentral\Modules\TOTPLogin\TOTPLoginService;
 use Xentral\Modules\RoleSurvey\SurveyGateway;
 use Xentral\Modules\RoleSurvey\SurveyService;
+use Xentral\Modules\Welcome\WorkplaceView;
 
 class Welcome
 {
@@ -634,7 +635,6 @@ class Welcome
 
   public function WelcomeStartDesktop()
   {
-    $tpl = '';
     if($this->app->Secure->GetPOST('addfav')) {
       $link = $this->app->Secure->GetPOST('link');
       if(substr($link, -4) === '&id=') {
@@ -684,32 +684,22 @@ class Welcome
       }       
       
     }else{
-      $links = array(
-        array('name'=>'Eigene Einstellungen','link'=>'index.php?module=welcome&action=settings'),
-        array('name'=>'','link'=>'','intern'=>''),
-        array('name'=>'','link'=>'','intern'=>''),
-        array('name'=>'','link'=>'','intern'=>''),
-        array('name'=>'','link'=>'','intern'=>''),
-        array('name'=>'','link'=>'','intern'=>''),
-        array('name'=>'','link'=>'','intern'=>''),
-        array('name'=>'','link'=>'','intern'=>'')
-      );
+      $links = (new WorkplaceView($this->app))->defaultFavorites();
     }
-    if($links)
-    {
-      foreach($links as $k => $link)
-      {
-        $this->app->Tpl->Set('LINKNAME'.($k+1),$link['name']);
-        $this->app->Tpl->Set('LINKLINK'.($k+1),$link['link']);
-        if(isset($link['intern']) && $link['intern']){
-          $this->app->Tpl->Set('LINKINTERN'.($k+1),' checked="checked" ');
-        }
-        if($link['link'] && $link['name'])
-        {
-          $this->app->Tpl->Add('LINKS','<a href="'.$link['link'].'" '.(isset($link['intern']) && $link['intern']?'':'target="_blank"').' class="button button-primary">'.$link['name'].'</a>&nbsp;');
-        }
+    foreach ($links as $k => $link) {
+      $name = WorkplaceView::escape($link['name']);
+      $url = WorkplaceView::escape($link['link']);
+      $this->app->Tpl->Set('LINKNAME'.($k+1), $name);
+      $this->app->Tpl->Set('LINKLINK'.($k+1), $url);
+      if (!empty($link['intern'])) {
+        $this->app->Tpl->Set('LINKINTERN'.($k+1), ' checked="checked" ');
+      }
+      if ($name !== '' && WorkplaceView::isSafeLink((string)$link['link'])) {
+        $target = empty($link['intern']) ? ' target="_blank" rel="noopener noreferrer"' : '';
+        $this->app->Tpl->Add('LINKS', '<a href="'.$url.'"'.$target.' class="button button-primary">'.$name.'</a>&nbsp;');
       }
     }
+    $this->app->Tpl->Parse('LINKSPOPUP', 'startseite_links.tpl');
 
     $this->app->erp->Headlines('Ihre Startseite');
     $this->app->Tpl->Set('KURZUEBERSCHRIFT2','[BENUTZER]');
@@ -717,9 +707,38 @@ class Welcome
 
     $this->app->Tpl->Set('TABTEXT','Ihre Startseite');
 
-    $module = $this->app->Secure->GetGET('module');
+    $classic = $this->app->Secure->GetGET('view') === 'classic';
+    if ($classic) {
+      $this->prepareClassicStart();
+    } else {
+      (new WorkplaceView($this->app))->prepare($links);
+    }
 
+    $this->app->erp->RunHook('welcome_start', 1 , $this);
 
+    // Xentral 20 database compatibility
+    if ($this->app->DB->Select("SHOW COLUMNS FROM `user` LIKE 'role'")) {
+
+      if(empty($this->app->User->GetField('role')) || $this->app->acl->IsAdminadmin()) {
+        $this->app->ModuleScriptCache->IncludeWidgetNew('ClickByClickAssistant');
+        $this->app->ModuleScriptCache->IncludeJavascriptFiles(
+        'welcome',
+        [
+          'body' => [
+            './classes/Modules/Welcome/www/js/welcome_firststart.js',
+            ],
+        ]
+        );
+        $this->app->Tpl->Parse('AUFGABENPOPUP', 'welcome_firststart.tpl');
+      }
+    }
+    $this->checkFreeSpace();
+    $this->app->Tpl->Parse('PAGE', $classic ? 'startseite.tpl' : 'startseite_arbeitsplatz.tpl');
+  }
+
+  private function prepareClassicStart()
+  {
+    $tpl = '';
     //fenster rechts offene vorgaenge ***
     $this->app->Tpl->Set('SUBSUBHEADING','Vorg&auml;nge');
     $arrVorgaenge = $this->app->DB->SelectArr("SELECT * FROM offenevorgaenge WHERE adresse='{$this->app->User->GetAdresse()}' ORDER by id DESC");
@@ -884,25 +903,6 @@ $this->app->Tpl->Add('TODOFORUSER',"<tr><td width=\"90%\">".$tmp[$i]['aufgabe'].
     $this->app->Tpl->Parse('AUFGABENPOPUP','aufgaben_popup.tpl');
     // ENDE:Aufgabe-Bearbeiten-Popup
 
-    $this->app->erp->RunHook('welcome_start', 1 , $this);
-
-    // Xentral 20 database compatibility
-    if ($this->app->DB->Select("SHOW COLUMNS FROM `user` LIKE 'role'")) {
-
-      if(empty($this->app->User->GetField('role')) || $this->app->acl->IsAdminadmin()) {
-        $this->app->ModuleScriptCache->IncludeWidgetNew('ClickByClickAssistant');
-        $this->app->ModuleScriptCache->IncludeJavascriptFiles(
-        'welcome',
-        [
-          'body' => [
-            './classes/Modules/Welcome/www/js/welcome_firststart.js',
-            ],
-        ]
-        );
-        $this->app->Tpl->Parse('AUFGABENPOPUP', 'welcome_firststart.tpl');        
-      }
-    }
-
     if($this->app->User->GetType() === 'admin') {
       $this->app->Tpl->Set('COLROWTASKS', '6');
     }
@@ -911,10 +911,6 @@ $this->app->Tpl->Add('TODOFORUSER',"<tr><td width=\"90%\">".$tmp[$i]['aufgabe'].
       $this->app->Tpl->Set('BEFORELEARNINGDASHBOARDTILE', '<!--');
       $this->app->Tpl->Set('AFTERLEARNINGDASHBOARDTILE', '-->');
     }
-
-    $this->checkFreeSpace();
-
-    $this->app->Tpl->Parse('PAGE','startseite.tpl');
   }
 
   protected function checkFreeSpace(){
