@@ -91,6 +91,15 @@ final class MailMessage
                 throw new DomainException('Keine eindeutige Message-ID.');
             }
             $reply = self::id(self::header($mail, 'In-Reply-To'));
+            try {
+                $snippet = $headerOnly ? '' : self::snippet($mail);
+            } catch (MimeException $e) {
+                // The bounded IMAP read can omit the closing multipart boundary.
+                if (strlen($raw) < self::MAX_BYTES) {
+                    throw $e;
+                }
+                $snippet = '';
+            }
 
             return [
                 'mailbox' => $mailbox, 'direction' => $direction, 'peer' => $peer,
@@ -101,7 +110,7 @@ final class MailMessage
                     || preg_match('/^[12](?:[ \t]*\([^()\r\n]*\))?$/D', self::header($mail, 'X-Priority')) === 1
                 ),
                 'subject' => self::plain(self::header($mail, 'Subject'), 255),
-                'snippet' => $headerOnly ? '' : self::snippet($mail),
+                'snippet' => $snippet,
             ];
         } catch (MailException | MimeException | \ValueError $e) {
             throw new DomainException('Die Mail konnte nicht dekodiert werden.', 0, $e);

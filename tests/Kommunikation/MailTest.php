@@ -51,6 +51,11 @@ $mime = "Content-Type: multipart/mixed; boundary=xyz\r\n\r\n--xyz\r\nContent-Typ
     . "Content-Disposition: attachment; filename=hidden.txt\r\n\r\nAnhang\r\n--xyz\r\n"
     . "Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\nSGFsbG8=\r\n--xyz--\r\n";
 checkMail($parse(strstr($raw, 'Content-Type:', true) . $mime)['snippet'] === 'Hallo', 'Keine Anhaenge');
+$large = str_replace('Anhang', str_repeat('x', MailMessage::MAX_BYTES), $mime);
+$largeIn = substr(strstr($raw, 'Content-Type:', true) . $large, 0, MailMessage::MAX_BYTES);
+$largeOut = str_replace("\r\n\r\nGerne.", "\r\n" . $large, $sent);
+checkMail($parse($largeIn) === array_replace($message, ['snippet' => '']), 'Grosser Anhang, Kopfzeilen erhalten');
+checkMail($parse($largeOut, 'out') === array_replace($reply, ['snippet' => '']), 'Grosse Antwort, Bezug erhalten');
 $html = "Content-Type: text/html\r\n\r\n<p>Ja &amp; nein</p><script>hidden</script><img src=x>";
 checkMail($parse(strstr($raw, 'Content-Type:', true) . $html)['snippet'] === 'Ja & nein', 'Nur Text');
 checkMail(mb_strlen($parse($sent . str_repeat('x', 800), 'out')['snippet']) === 500, 'Begrenzte Vorschau');
@@ -60,6 +65,9 @@ foreach ([
     ["From: other@example.org\r\n" . $raw, 'in'], [str_replace('Message-ID:', 'X-ID:', $raw), 'in'],
     [str_replace('To: Nora', 'To: first@example.org, Nora', $sent), 'out'],
     ["Cc: other@example.org\r\n" . $sent, 'out'],
+    ["Cc: other@example.org\r\n" . $largeIn, 'in'],
+    [str_replace('Message-ID:', 'X-ID:', $largeIn), 'in'],
+    [substr($largeIn, 0, MailMessage::MAX_BYTES - 1), 'in'],
     [strstr($raw, 'Subject:', true) . 'Subject: ' . str_repeat('x', 65536) . "\r\nCc: other@example.org\r\n\r\n", 'in'],
 ] as [$input, $dir]) {
     try {
