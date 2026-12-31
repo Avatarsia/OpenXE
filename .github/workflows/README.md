@@ -26,7 +26,7 @@ After fetching both remotes, configuration is loaded directly from the fetched
 used, so a manifest change takes effect in the next manually requested build.
 
 `.github/integration-dependencies.json` declares the first and last branches
-and five kinds of checks for the 24 topics. The DHL billing branch follows
+and five kinds of checks for the listed topics. The DHL billing branch follows
 and includes both DHL REST tracking and Lexware Office.
 
 - `requires` checks both manifest order and Git ancestry.

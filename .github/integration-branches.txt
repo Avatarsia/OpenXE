@@ -31,4 +31,5 @@ feature/dhl-abrechnung
 themen/briefpapier
 
 beta114/feature/kommunikationszentrale
+beta114/feature/hauptmenue-symbole
 beta114/config/production-remote-override
