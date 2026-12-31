@@ -2,6 +2,7 @@
   "first": "feature/ci-workflow",
   "last": "beta114/config/production-remote-override",
   "requires": {
+    "feature/dhl-abrechnung": ["feature/dhl-rest-tracking", "feature/lexwareoffice-module"],
     "feature/rechnung-lagerentnahme": ["fix/1.14-beta-xrechnung-359-362"]
   },
   "after": {
