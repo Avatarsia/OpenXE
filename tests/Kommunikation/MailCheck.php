@@ -84,15 +84,18 @@ $db->exec(<<<'SQL'
     CREATE TABLE emailbackup(email, smtp_frommail, benutzername, geloescht INTEGER, ticket INTEGER, adresse INTEGER);
     CREATE TABLE projekt(id INTEGER, oeffentlich INTEGER);
     INSERT INTO projekt VALUES (1,1),(2,0);
-    CREATE TABLE adresse_rolle(parameter, adresse, objekt, von, bis);
+    CREATE TABLE adresse_rolle(parameter, adresse, objekt, von, bis, subjekt);
     CREATE TABLE adresse(id INTEGER, name, email, geloescht INTEGER, projekt INTEGER, mobil, telefon, land);
     INSERT INTO adresse VALUES (3,'Nora','nora@example.org',0,1,'','','DE'),(4,'Ivo','ivo@example.org',0,1,'','','DE');
     ALTER TABLE adresse ADD COLUMN kundennummer TEXT DEFAULT 'K123';
+    ALTER TABLE adresse ADD COLUMN mitarbeiternummer TEXT DEFAULT '';
+    ALTER TABLE adresse ADD COLUMN lieferantennummer TEXT DEFAULT '';
     CREATE TABLE kommunikation_consent(address_id INTEGER,channel,enabled INTEGER,contact_hash);
     CREATE TABLE kommunikation_mail(id INTEGER PRIMARY KEY, user_id INTEGER, mailbox, message_id, reply_to,
         peer, direction, occurred_at, subject, snippet, address_id INTEGER, job, link_source, answered_at,
         answer_source, urgent INTEGER NOT NULL DEFAULT 0, archive_only INTEGER NOT NULL DEFAULT 0,
-        local_label VARCHAR(7) NOT NULL DEFAULT '', UNIQUE(user_id, mailbox, message_id));
+        local_label VARCHAR(7) NOT NULL DEFAULT '', candidate_id INTEGER, peer_name TEXT DEFAULT '',
+        UNIQUE(user_id, mailbox, message_id));
     SQL);
 $db->sqliteCreateFunction('CURDATE', static fn() => '2026-12-30');
 foreach (['angebot', 'auftrag', 'lieferschein', 'rechnung', 'gutschrift'] as $table) {
@@ -241,6 +244,15 @@ $check(!$inbox($header('new-hidden', 'Frage zu AN-072')), 'Neue Mail zu AN-072 v
 $check(!$inbox($header('new-reply-hidden', 'Nachfrage', 'secret')), 'Antwort auf gesperrten Beleg verborgen');
 $check(($inbox($header('new-reply-visible', 'Nachfrage', 'b'))[0]['address'] ?? 0) === 3,
     'Antwort auf sichtbaren Beleg verfuegbar');
+
+$db->beginTransaction();
+$check($import('hidden-candidate', 'AN-072', peer: 'new@example.org', label: 'open'), 'Markierte Direktmail');
+$check(!in_array('mail:' . $message('hidden-candidate')['id'], array_column($mail->tasks(), 'id'), true),
+    'Gesperrter Beleg im Betreff verbirgt auch markierte Aufgaben');
+$check($import('former', 'Test', peer: 'former@example.org', label: 'open'), 'Markierte Bestandsmail');
+$db->exec("UPDATE kommunikation_mail SET candidate_id = 3 WHERE message_id = '<former@example.org>'");
+$check(!$inbox($header('former', 'Test', peer: 'former@example.org')), 'Bei geaenderter Bestandsadresse keine Vorschau');
+$db->rollBack();
 
 $db->beginTransaction();
 $take = static fn(int $address) => MailImport::store(

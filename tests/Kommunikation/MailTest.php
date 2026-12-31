@@ -33,6 +33,16 @@ checkMail($message['snippet'] === "Wann w\u{e4}re Abholung?", 'Text ohne Zitat')
 $sent = "Message-ID: <S@example.org>\r\nFrom: office@example.org\r\nTo: Nora <nora@example.org>\r\n"
     . "In-Reply-To: <A1@example.org>\r\nSubject: Re: AN-071\r\n\r\nGerne.";
 $reply = $parse($sent, 'out');
+checkMail($message['peer_name'] === 'Nora' && $reply['peer_name'] === 'Nora', 'Name der Gegenstelle');
+$named = static fn(string $name): string => str_replace('From: Nora', 'From: ' . $name, $raw);
+checkMail($parse($named('=?UTF-8?Q?Zo=C3=AB_Muster?='))['peer_name'] === "Zo\u{eb} Muster", 'MIME-Name');
+checkMail($parse(str_replace('Nora <Nora@example.org>', 'nora@example.org', $raw))['peer_name'] === '',
+    'Ohne Anzeigename keine Ableitung aus der Adresse');
+checkMail($parse(str_replace('office@example.org', 'Intern <office@example.org>', $sent), 'out')['peer_name'] === 'Nora',
+    'Eigener Name bleibt unberuecksichtigt');
+checkMail($parse($named('=?UTF-8?B?' . base64_encode("Nora\u{202e}  Test") . '?='))['peer_name'] === 'Nora Test',
+    'Keine Richtungssteuerzeichen im Namen');
+checkMail($parse($named(str_repeat('A', 105)))['peer_name'] === str_repeat('A', 100), 'Name begrenzt');
 foreach (['Importance: HIGH', 'Priority: Urgent', 'X-Priority: 1', 'x-priority: 2 (High)',
     "Importance: normal\r\nPriority: urgent"] as $header) {
     checkMail($parse($header . "\r\n" . $raw)['urgent'] === true, "Dringend: $header");

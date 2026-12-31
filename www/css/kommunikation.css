@@ -212,6 +212,43 @@ html.openXeDarkMode #kommunikation :is(.kz-urgent,.kz-error) { color: #ff9ea9; }
 html.openXeDarkMode #kommunikation .kz-work:has(.kz-call) { background: #183533; border-color: #498b7e; }
 html.openXeDarkMode #kommunikation .kz-dialog::backdrop { background: var(--overlay, rgb(0 0 0 / 70%)); }
 
+#kommunikation:not([data-postfach="1"]) { container-name: kz-desk; }
+@container kz-desk (min-width: 1380px) {
+    /* Keep the queue in place while the selected record loads. */
+    #kommunikation:has(.kz-work, .kz-item[aria-current=true]) > :is(.kz-toolbar,.kz-status,.kz-shell) {
+        max-width: 2440px;
+        margin-inline: auto;
+    }
+    #kommunikation .kz-shell:has(.kz-work, .kz-item[aria-current=true]) {
+        grid-template-columns: clamp(345px, 21%, 480px) minmax(0,1fr);
+    }
+    #kommunikation:has(.kz-work, .kz-item[aria-current=true]) .kz-search { margin-right: 8px; }
+    #kommunikation .kz-panel:has(.kz-work) .kz-name { max-width: 520px; }
+    #kommunikation .kz-body:has(.kz-work) {
+        grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+        gap: clamp(20px, 1.5cqi, 36px);
+    }
+    #kommunikation .kz-work {
+        grid-area: 1 / 1;
+        border-top: 3px solid var(--kz-blue);
+    }
+    #kommunikation .kz-panel > .kz-work { max-width: min(56%, 1120px); }
+    #kommunikation .kz-work .kz-message {
+        font-size: clamp(15px, .75cqi, 18px);
+        line-height: 1.55;
+        max-height: clamp(14em, 34vh, 32em);
+        padding: 14px max(16px, 50% - 46ch);
+    }
+    #kommunikation .kz-dates { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+    #kommunikation .kz-work + .kz-record {
+        grid-area: 1 / 2;
+        max-height: 70vh;
+        overflow-y: auto;
+        padding: 4px 10px 4px 4px;
+    }
+    #kommunikation .kz-work + .kz-record .kz-line { justify-content: flex-start; gap: 6px 14px; }
+    #kommunikation .kz-work + .kz-record select { max-width: 340px; }
+}
 @container (max-width: 1010px) {
     #kommunikation .kz-body:has(.kz-work) { grid-template-columns: 1fr; }
     #kommunikation .kz-work, #kommunikation .kz-record { grid-area: auto; }

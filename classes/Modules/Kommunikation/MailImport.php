@@ -11,7 +11,7 @@ use Xentral\Components\Database\Database;
 
 final class MailImport
 {
-    /** Zero means an explicitly labelled unknown peer, pending manual assignment. */
+    /** Zero means a labelled peer awaiting confirmation, never an automatic CRM link. */
     public static function requireEligible(Database $db, int $user, string $peer, string $label): int
     {
         if (!in_array($label, ['', 'archive', 'open'], true) || !filter_var($peer, FILTER_VALIDATE_EMAIL)) {
@@ -19,7 +19,8 @@ final class MailImport
         }
         $peer = strtolower($peer);
         $contacts = self::contacts($db, [$peer])[$peer] ?? [];
-        if (!$contacts && $label !== '') {
+        if ($label !== '' && (!$contacts || (count($contacts) === 1
+            && OwnerAccess::canPromote($db, $user, $contacts[0])))) {
             OwnerAccess::requireMail($db, $user, null);
             return 0;
         }
@@ -60,6 +61,17 @@ final class MailImport
         }
         $localLabel = $local ? $label : '';
         $archive = (int)($contact === 0 && $label === 'archive');
+        $candidate = null;
+        if (!$contact) {
+            $matches = self::contacts($db, [$mail['peer']])[$mail['peer']] ?? [];
+            if ($matches && (count($matches) !== 1 || !OwnerAccess::canPromote($db, $user, $matches[0]))) {
+                throw new DomainException('Kundenkontakt hat sich geaendert.');
+            }
+            $candidate = $matches[0] ?? 0;
+        }
+        if ($candidate !== 0) {
+            $mail['peer_name'] = '';
+        }
         $address = 0;
         $job = '';
         $source = 'review';
@@ -78,11 +90,11 @@ final class MailImport
         $inserted = $db->fetchAffected(
             'INSERT INTO kommunikation_mail
                 (user_id, mailbox, message_id, reply_to, peer, direction, occurred_at, subject, snippet,
-                 address_id, job, link_source, urgent, archive_only, local_label)
+                 address_id, job, link_source, urgent, archive_only, local_label, candidate_id, peer_name)
              VALUES (:user, :mailbox, :message_id, :reply_to, :peer, :direction, :at, :subject, :snippet,
-                     :address, :job, :source, :urgent, :archive, :localLabel)
+                     :address, :job, :source, :urgent, :archive, :localLabel, :candidate, :peer_name)
              ON DUPLICATE KEY UPDATE id = id',
-            $mail + compact('user', 'at', 'address', 'job', 'source', 'archive', 'localLabel')
+            $mail + compact('user', 'at', 'address', 'job', 'source', 'archive', 'localLabel', 'candidate')
         );
         if ($source !== 'review') {
             self::threads($db, $user, $mail['mailbox'], $mail['peer'], $contact);

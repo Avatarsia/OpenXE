@@ -1,0 +1,193 @@
+<?php
+
+declare(strict_types=1);
+
+use Xentral\Modules\Kommunikation\Access;
+use Xentral\Modules\Kommunikation\Desk;
+use Xentral\Modules\Kommunikation\MailImport;
+
+if (PHP_SAPI !== 'cli' || realpath($_SERVER['SCRIPT_FILENAME']) !== __FILE__) {
+    return;
+}
+
+ini_set('zend.exception_ignore_args', '1');
+require __DIR__ . '/Fixtures.php';
+$registry = require dirname(__DIR__, 2) . '/classes/bootstrap.php';
+$db = $registry->get('Database');
+if ($db->fetchValue('SELECT DATABASE()') !== 'openxe_kz_test') {
+    throw new RuntimeException('Kundenanlage nur in openxe_kz_test erlaubt.');
+}
+$db->exec("SET SESSION sql_mode = 'STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'");
+seedKommunikation($db);
+$db->perform('UPDATE user SET projekt_bevorzugen = 1, projekt = 701 WHERE id = 710');
+foreach (['create', 'rollen'] as $action) {
+    $db->perform(
+        "INSERT INTO userrights (user, module, action, permission)
+         SELECT 710, 'adresse', :action, 1 WHERE NOT EXISTS
+         (SELECT 1 FROM userrights WHERE user = 710 AND module = 'adresse' AND action = :action AND permission = 1)",
+        compact('action')
+    );
+}
+
+$checks = 0;
+$check = static function (bool $ok, string $test) use (&$checks): void {
+    if (!$ok) {
+        throw new RuntimeException("Fehlgeschlagen: $test");
+    }
+    ++$checks;
+};
+$reject = static function (callable $action, string $test) use ($check): void {
+    try {
+        $action();
+    } catch (DomainException $e) {
+        $check(true, $test);
+        return;
+    }
+    throw new RuntimeException("Keine Ablehnung: $test");
+};
+$dispatch = static function (array $input, string $deny = '', int $user = 710, bool $fail = false) use ($db) {
+    $stub = new class($user, $deny, $fail) {
+        public function __construct(private int $user, private string $deny, private bool $fail) {}
+        public function GetID(): int { return $this->user; }
+        public function GetType(): string { return 'benutzer'; }
+        public function GetFirma(): int { return 1; }
+        public function Firmendaten(string $field): bool { return false; }
+        public function RechteVorhanden(string $module, string $action): bool
+        {
+            return "$module/$action" !== $this->deny;
+        }
+        public function StandardZahlungsweise($project): string { return 'rechnung'; }
+        public function StandardZahlungsweiseLieferant($project): string { return 'rechnung'; }
+        public function StandardVersandart($project): string { return 'abholung'; }
+        public function ObjektProtokoll(...$args): void {}
+        public function RunHook(...$args): void {}
+        public function GetNextKundennummer($project, $row): string
+        {
+            if ((int)$project !== 701 || !str_ends_with($row['email'], '@example.org')) {
+                throw new RuntimeException('Falscher Nummernkreis oder fehlende Kontaktdaten.');
+            }
+            return $this->fail ? '' : 'KZ-' . substr(hash('sha256', $row['email']), 0, 12);
+        }
+    };
+    $app = (object)['User' => $stub, 'erp' => $stub];
+    return (new Desk($db, new Access($db, $app), $app))->dispatch($input);
+};
+$tasks = static fn() => array_column($dispatch(['op' => 'day'])['tasks'], null, 'id');
+$token = bin2hex(random_bytes(8));
+$insertContact = static function (string $peer, int $project = 701) use ($db): int {
+    $mode = $db->fetchValue('SELECT @@SESSION.sql_mode');
+    try {
+        $db->exec("SET SESSION sql_mode = ''");
+        $db->perform(
+            "INSERT INTO adresse (name, email, firma, projekt, geloescht, kundennummer, mitarbeiternummer, lieferantennummer)
+             VALUES ('Test Bestand', :peer, 1, :project, 0, '', '', '')",
+            compact('peer', 'project')
+        );
+        return $db->lastInsertId();
+    } finally {
+        $db->perform('SET SESSION sql_mode = :mode', compact('mode'));
+    }
+};
+$proposal = static function (string $peer, string $label, int $existing = 0) use ($db, $tasks, $check): array {
+    $mailbox = 'desk@example.org';
+    $raw = "Message-ID: <$peer>\r\nFrom: Test Vorschlag <$peer>\r\nTo: $mailbox\r\nSubject: Test\r\n\r\nTest";
+    $at = (new DateTimeImmutable('now', new DateTimeZone('Europe/Berlin')))->format('Y-m-d H:i:s');
+    $check(MailImport::store($db, 710, $mailbox, 'in', $raw, $at, $label), "Import $label");
+    $id = (int)$db->fetchValue('SELECT id FROM kommunikation_mail WHERE user_id = 710 AND peer = :peer', compact('peer'));
+    $task = $tasks()["mail:$id"] ?? [];
+    $candidate = $task['candidate'] ?? [];
+    $check(($task['address'] ?? null) === 0 && $task['archive'] === ($label === 'archive')
+        && ($candidate['existing'] ?? null) === $existing && $candidate['peer'] === $peer
+        && $candidate['project'] === 701 && is_string($candidate['version']) && $candidate['version'] !== ''
+        && ($existing || $candidate['name'] === 'Test Vorschlag'), "Vorschlag $label");
+    return [
+        'op' => 'mailCustomer', 'id' => $id, 'name' => $candidate['name'],
+        'version' => $candidate['version'], 'enableMail' => true,
+    ];
+};
+$count = static fn(string $peer): int => (int)$db->fetchValue(
+    'SELECT COUNT(*) FROM adresse WHERE email = :peer', compact('peer')
+);
+$linked = static fn(int $id): int => (int)$db->fetchValue(
+    'SELECT address_id FROM kommunikation_mail WHERE id = :id AND user_id = 710', compact('id')
+);
+
+$peer = "new-$token@example.org";
+$new = $proposal($peer, 'open');
+$new['name'] = "Test O'Neil";
+foreach (['kommunikation/mail', 'kommunikation/consent', 'adresse/list', 'adresse/brief', 'adresse/create',
+          'adresse/rollen'] as $right) {
+    $reject(fn() => $dispatch($new, $right), "Fehlendes Recht $right");
+}
+$reject(fn() => $dispatch($new, '', 711), 'Fremde Mail');
+$reject(fn() => $dispatch(['project' => 702] + $new), 'Fremdes Zielprojekt');
+$reject(fn() => $dispatch(['version' => 'ungueltig'] + $new), 'Falsche Version');
+$reject(fn() => $dispatch(['enableMail' => false] + $new), 'Keine ausdrueckliche Freigabe');
+foreach ([' ', "Name\nZeile", str_repeat('x', 500)] as $invalid) {
+    $reject(fn() => $dispatch(['name' => $invalid] + $new), 'Ungueltiger Name');
+}
+$reject(fn() => $dispatch($new, '', 710, true), 'Keine Kundennummer erhalten');
+$check(!$count($peer) && !$linked($new['id']), 'Keine Teilanlage bei Fehler');
+$result = $dispatch(['project' => 701] + $new);
+$id = $result['address'];
+$check(is_int($id) && $id > 0 && $count($peer) === 1 && $linked($new['id']) === $id, 'Einmalig angelegt und verknuepft');
+$row = $db->fetchRow('SELECT name, kundennummer, projekt, email FROM adresse WHERE id = :id', compact('id'));
+$check($row['name'] === $new['name'] && $row['email'] === $peer && (int)$row['projekt'] === 701
+    && $row['kundennummer'] === $result['number'] && $result['number'] !== '', 'Stammdaten und Nummer');
+$check((int)$db->fetchValue(
+    "SELECT COUNT(*) FROM objekt_protokoll WHERE objekt = 'adresse' AND objektid = :id
+     AND action_long = 'adresse_next_kundennummer'", compact('id')
+) === 1, 'Kundenanlage protokolliert');
+$check((int)$db->fetchValue(
+    "SELECT COUNT(*) FROM adresse_rolle WHERE adresse = :id AND subjekt = 'Kunde' AND praedikat = 'von'
+     AND objekt = 'Projekt' AND parameter = '701' AND projekt = 701", compact('id')
+) === 1, 'Kundenrolle im Zielprojekt');
+$check($db->fetchCol(
+    'SELECT channel FROM kommunikation_consent WHERE address_id = :id AND enabled = 1 AND contact_hash = :hash',
+    ['id' => $id, 'hash' => hash('sha256', $peer)]
+) === ['mail'] && !$db->fetchValue(
+    "SELECT 1 FROM kommunikation_consent WHERE address_id = :id AND enabled = 1 AND channel <> 'mail'", compact('id')
+), 'Nur Mail freigegeben');
+$check(($tasks()['mail:' . $new['id']]['type'] ?? '') === 'reply', 'OpenXE-Offen bleibt offen');
+$reject(fn() => $dispatch($new), 'Wiederholung');
+
+$peer = "existing-$token@example.org";
+$existing = $insertContact($peer);
+$archive = $proposal($peer, 'archive', $existing);
+$reject(fn() => $dispatch($archive, 'adresse/edit'), 'Bearbeitungsrecht fuer Bestand');
+$result = $dispatch($archive);
+$check($result['address'] === $existing && $result['number'] !== '' && $count($peer) === 1
+    && $linked($archive['id']) === $existing, 'Bestandsadresse uebernommen');
+$check(!isset($tasks()['mail:' . $archive['id']]), 'OpenXE bleibt archiviert');
+
+$peer = "stale-$token@example.org";
+$stale = $proposal($peer, 'open');
+$insertContact($peer);
+$reject(fn() => $dispatch($stale), 'Zwischenzeitlich angelegte Adresse');
+$insertContact($peer, 702);
+$reject(fn() => $dispatch($stale), 'Projektuebergreifende Dublette');
+$check($count($peer) === 2 && !$linked($stale['id']), 'Keine weitere Dublette');
+
+$peer = "blocked-$token@example.org";
+$id = $insertContact($peer);
+$blocked = $proposal($peer, 'open', $id);
+$db->perform(
+    "INSERT INTO kommunikation_consent (address_id, channel, contact_hash, enabled, changed_by, changed_at)
+     VALUES (:id, 'mail', :hash, 0, 710, NOW())",
+    ['id' => $id, 'hash' => hash('sha256', $peer)]
+);
+$reject(fn() => $dispatch($blocked), 'Opt-out nach Vorschlag');
+$check(!$linked($blocked['id']) && !$db->fetchValue(
+    "SELECT 1 FROM kommunikation_consent WHERE address_id = :id AND channel = 'mail' AND enabled = 1", compact('id')
+), 'Opt-out beibehalten');
+
+$peer = "role-$token@example.org";
+$id = $insertContact($peer);
+$role = $proposal($peer, 'open', $id);
+$db->perform("INSERT INTO adresse_rolle (adresse, projekt, subjekt, praedikat, objekt, parameter, von, bis)
+    VALUES (:id, 701, 'Mitglied', 'von', 'Projekt', '701', CURDATE(), '0000-00-00')", compact('id'));
+$reject(fn() => $dispatch($role), 'Andere bestehende Rolle');
+$check(!isset($tasks()['mail:' . $role['id']]), 'Keine Vorschau nach Rollenwechsel');
+$check(str_contains($db->fetchValue('SELECT @@SESSION.sql_mode'), 'STRICT_TRANS_TABLES'), 'STRICT unveraendert');
+
+echo "$checks Checks bestanden.\n";

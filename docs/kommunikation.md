@@ -1,8 +1,10 @@
-# Kommunikation in OpenXE · R03
+# Kommunikation in OpenXE
 
 Das Modul ergänzt **Kommunikation → Mein Tag** und einen Einstieg **Kommunikation** an der Adresse. Es verwendet die aktive OpenXE-Sitzung, die vorhandenen Adressen und die CRM-Tabellen. Es schreibt weder Belege noch Lagerbewegungen. Reparaturen bleiben im bestehenden Ablauf auf der Website und in der Werkstatt-App.
 
 ## Einbau und Aktualisierung
+
+Für die Kundenanlage aus markierten Mails und die breite Ansicht den aktuellen Themenbranch verwenden. Vor dem ersten Aufruf mit diesem Stand den Mailabruf anhalten und im OpenXE-Hauptverzeichnis `php tools/kommunikation/install.php` erneut ausführen. Der Installer aktualisiert das Schema. Die folgenden Patchnamen beziehen sich auf das ältere Paket R03.
 
 Der Themenbranch basiert auf `upstream/1.13`. Der aktuelle Fork verwendet `upstream/1.14.beta`. Die Moduländerungen lassen sich auf beiden Ständen einspielen. Das Modul braucht PHP ab 8.1 mit den OpenXE-Abhängigkeiten, mbstring und OpenSSL, MariaDB mit InnoDB und einen aktuellen Browser. Geprüft wurde die Standarddatenbank mit PHP 8.5 und MariaDB 11.8. Für HTTP-Zugriffe im Betrieb HTTPS verwenden.
 
@@ -40,11 +42,12 @@ Im OpenXE-Benutzereditor die Rechte pro Benutzer nach Aufgabe vergeben. Die Inst
 
 Der Mitarbeiter braucht Projektzugriff auf Adresse und Bezug. Für jeden Beleg und jedes Ticket werden `list` und `edit` des jeweiligen Moduls geprüft. Zusatzdaten erfordern `repairintegration/list` bzw. `seriennummern/list`. Private, DSGVO-gesperrte und Spam-Tickets sind ausgeschlossen. Bei befristeten Rollen gelten sowohl die zeitliche Gültigkeit als auch die Bedingung von `ERPApi::UserProjektRecht` in 1.13. Diese Core-Version akzeptiert ein zukünftiges Enddatum für eine einzelne Projektrolle nicht. Im Zweifel fehlt dann der Zugriff. Abgelaufene Rollen reichen ebenfalls nicht.
 
-In der Kundenakte unter **Kontakt** gezielt die gewünschten Kanäle freigeben. Telefon und WhatsApp sind an den aktuellen Stand von Festnetz, Mobilnummer und Land gebunden, E-Mail an die Hauptadresse. Nach Änderungen den Kontakt prüfen und erneut freigeben. Alle drei Freigaben sind anfangs aus. Manuell erfasste interne Notizen und Telefonnotizen sind auch ohne automatische Anruferkennung möglich.
+In der Kundenakte unter **Kontakt** gezielt die gewünschten Kanäle freigeben. Telefon und WhatsApp sind an den aktuellen Stand von Festnetz, Mobilnummer und Land gebunden, E-Mail an die Hauptadresse. Nach Änderungen den Kontakt prüfen und erneut freigeben. Bei der [Kundenanlage aus einer Mail](kommunikation-mail.md#kundenanlage-aus-einer-markierten-mail) bestätigst du die E-Mail-Freigabe direkt. Telefon und WhatsApp bleiben unverändert. Manuell erfasste interne Notizen und Telefonnotizen sind auch ohne automatische Anruferkennung möglich.
 
 ## Tagesgeschäft
 
 - **Mein Tag** zeigt die offenen Aufgaben einzeln. Heute fällige und überfällige eigene Rückrufe aus dem Modul, anstehende Zuordnungen, offene Antworten und frische Anrufe können getrennt bearbeitet werden. Termine und Anzeigen verwenden Europe/Berlin. **Aktualisieren** liest den Stand neu ein.
+- **Breite Ansicht und 4K** – Ab 1380 CSS-Pixeln verfügbarer Modulbreite steht die aktive Aufgabe mit dem Formular in der Mitte. Links bleibt die Arbeitsliste, rechts kannst du Vorgänge und Verlauf unabhängig scrollen. Ohne aktive Aufgabe nutzt die Akte weiterhin die volle Breite neben der Liste.
 - **Strg+K** sucht ab zwei Zeichen nach Name, Kundennummer, E-Mail, Telefonnummer, Beleg, Ticket oder vorhandenem Gerät. Angezeigt werden bis zu 30 Adressen. Reparaturdaten stammen aus der optionalen OpenXE-Ticketintegration. Eine Seriennummer kann auch über die Lieferscheinposition gefunden werden. Es gibt keinen zusätzlichen WordPress-Abruf.
 - **Verlauf anzeigen** grenzt die Akte auf einen Vorgang ein. Belege und Reparaturtickets öffnen sich in einem neuen Tab. Der Verlauf berücksichtigt die jüngsten 100 Einträge je Belegart sowie alle älteren offenen Vorgänge, bis zu 200 CRM-Dokumente und berechtigte Mails. Ein Beleg mit reinem Datumsfeld wird zum Tagesbeginn einsortiert.
 - Unter **Interne Notiz** oder **Telefonnotiz** wahlweise einen Vorgang auswählen und **Rückruf vormerken** aktivieren. Mit Termin und Verantwortlichem in einem Schritt speichern. Eine Wiedervorlage erscheint am Fälligkeitstag beim zuständigen Mitarbeiter. Verschiebung und Abschluss mit Ergebnis werden protokolliert. Derselbe Speichervorgang erzeugt bei Wiederholung keinen zweiten Rückruf.
@@ -62,7 +65,7 @@ In der Kundenakte unter **Kontakt** gezielt die gewünschten Kanäle freigeben. 
 - **Auswahl in eM Client** – Bei `KZ_MAIL_MODE=server` (Standard) vorab mit `labels` prüfen, ob der Server die Etiketten erkennt. Die Postfachseite bleibt ausgeschaltet.
 
 - **Bekannter Kunde** – Bei eindeutiger Hauptadresse, Kundennummer, E-Mail-Freigabe und passenden Rechten landen direkte Mails automatisch in der Akte. Ein Reparaturfall ist optional. Bei widersprüchlichem Bezug die Zuordnung prüfen.
-- **Unbekannte Adresse** – Nur ausgewählte Mails erscheinen unter **Zuordnen**. Nach der Zuordnung legt `OpenXE` den Eingang ohne Antwortaufgabe ab. Mit `OpenXE-Offen` bleibt eine Antwort fällig. Es entsteht kein neuer Kunde automatisch.
+- **Zuordnen** – Nach der Markierung einer direkten Mail mit `OpenXE` oder `OpenXE-Offen` kannst du den Kundenvorschlag prüfen und mit einem Klick bestätigen. Das Etikett allein legt keinen Kunden an. Nach der Zuordnung legt `OpenXE` den Eingang ohne Antwortaufgabe ab. Mit `OpenXE-Offen` bleibt eine Antwort fällig.
 - **Antwort** – In eM Client antworten, dann den Versand synchronisieren oder **Als beantwortet markieren** wählen. Eine Zuordnung allein gilt nie als Antwort.
 
 ## Betrieb und Rücknahme

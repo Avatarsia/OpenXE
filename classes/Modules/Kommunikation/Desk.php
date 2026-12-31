@@ -15,13 +15,15 @@ final class Desk
     private Customers $customers;
     private Crm $crm;
     private Mail $mail;
+    private ?MailCustomer $mailCustomer;
     private Calls $calls;
 
-    public function __construct(private readonly Database $db, private readonly Access $access)
+    public function __construct(private readonly Database $db, private readonly Access $access, ?object $app = null)
     {
         $this->customers = new Customers($db, $access);
         $this->crm = new Crm($db, $access);
-        $this->mail = new Mail($db, $access);
+        $this->mailCustomer = $app ? new MailCustomer($db, $access, $app) : null;
+        $this->mail = new Mail($db, $access, $this->mailCustomer);
         $this->calls = new Calls($db, $access);
     }
 
@@ -33,7 +35,7 @@ final class Desk
             'save' => 'write',
             'consent' => 'consent',
             'postpone', 'complete' => 'remind',
-            'assign', 'answer', 'mailPage', 'mailPreview', 'mailLabel', 'mailTake' => 'mail',
+            'assign', 'answer', 'mailPage', 'mailPreview', 'mailLabel', 'mailTake', 'mailCustomer' => 'mail',
             'poll', 'dismiss' => 'phone',
             default => throw new DomainException('Unbekannte Aktion.'),
         });
@@ -42,6 +44,9 @@ final class Desk
         }
         if ($op === 'poll') {
             return $this->poll();
+        }
+        if ($op === 'mailCustomer') {
+            return $this->mailCustomer?->confirm($input) ?? throw new DomainException('Kundenanlage nicht verfügbar.');
         }
         if (in_array($op, ['mailPage', 'mailPreview', 'mailLabel', 'mailTake'], true)) {
             return (new Mailbox($this->db, $this->access))->dispatch($input);

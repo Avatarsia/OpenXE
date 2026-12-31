@@ -83,6 +83,11 @@ final class OwnerAccess
         }
     }
 
+    public static function canPromote(Database $db, int $userId, int $address): bool
+    {
+        return MailCustomer::promotable($db, self::owner($db, $userId), $address);
+    }
+
     public static function requirePhone(Database $db, int $userId, ?int $address = null): void
     {
         $access = self::owner($db, $userId);

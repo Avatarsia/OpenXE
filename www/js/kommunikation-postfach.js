@@ -178,6 +178,10 @@ window.KommunikationPostfach = function (root, api) {
         panel.replaceChildren(el('div', 'kp-detail', el('div', 'kp-header',
             el('time', '', stamp(row.at)), el('h2', '', row.subject || '(Kein Betreff)'),
             el('p', '', (direction === 'in' ? 'Von ' : 'An ') + row.peer)), actions(row, node), preview));
+        if (row.promotable) {
+            preview.textContent = 'Vorhandene Adresse ohne Kundennummer. Die Textvorschau wird nach der E-Mail-Freigabe verfügbar.';
+            return;
+        }
         if (row.status === 'readonly') {
             preview.textContent = 'Für diese E-Mail ist keine Vorschau verfügbar.';
             return;

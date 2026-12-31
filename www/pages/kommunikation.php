@@ -133,7 +133,7 @@ class Kommunikation
             if (!is_array($input) || $poll !== (($input['op'] ?? '') === 'poll')) {
                 throw new DomainException('Ungültige Anfrage.');
             }
-            $desk = new Desk($this->app->Container->get('Database'), $this->access());
+            $desk = new Desk($this->app->Container->get('Database'), $this->access(), $this->app);
             $this->respond(200, ['ok' => true, 'data' => $desk->dispatch($input)]);
         } catch (DomainException $e) {
             $this->respond(422, ['ok' => false, 'error' => $e->getMessage()]);

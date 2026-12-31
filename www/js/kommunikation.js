@@ -160,8 +160,11 @@
         }
 
         function renderList() {
+            const previous = list.querySelector('.kz-items');
             const tabs = el('div', 'tabs');
             const items = el('div', 'items');
+            items.dataset.filter = filter;
+            const offset = previous?.dataset.filter === filter ? previous.scrollTop : 0;
             list.replaceChildren(el('h2', '', 'Arbeitsliste'), tabs, items);
             for (const [key, name] of Object.entries(filters)) {
                 const entries = day.tasks.filter(t => key === 'all' || (key === 'urgent' ? t.urgent : t.type === key));
@@ -183,6 +186,14 @@
                     item.append(el('b', '', t.name || 'Ohne Zuordnung'), el('span', 'preview', t.text));
                     items.append(item);
                 }
+            }
+            items.scrollTop = offset;
+            const selected = items.querySelector('[aria-current=true]');
+            if (selected) {
+                const pos = selected.getBoundingClientRect();
+                const area = items.getBoundingClientRect();
+                if (pos.top < area.top) items.scrollTop += pos.top - area.top;
+                else if (pos.bottom > area.bottom) items.scrollTop += pos.bottom - area.bottom;
             }
         }
 
@@ -466,12 +477,62 @@
             }
         }
 
+        function customerForm(box, id) {
+            const c = task.candidate;
+            const key = task.id;
+            const draft = drafts.get(key);
+            const previous = draft?.version === c.version ? draft : null;
+            const name = el('input');
+            name.type = 'text';
+            name.autocomplete = 'off';
+            name.maxLength = 100;
+            name.placeholder = 'Name oder Firma eintragen';
+            name.value = previous?.name ?? c.name;
+            const choices = Object.entries(c.choices);
+            if (!c.project) choices.unshift(['0', 'Projekt auswählen']);
+            const project = select(choices, String(previous?.project ?? c.project));
+            const warning = el('div', 'error');
+            const action = c.existing ? 'Als Kunde übernehmen' : 'Kunde anlegen';
+            const submit = button(action + ' und E-Mail freigeben', () => {
+                if (!c.existing && !name.value.trim()) {
+                    warning.textContent = 'Bitte den Namen prüfen.';
+                    return name.focus();
+                }
+                if (!Number(project.value)) {
+                    warning.textContent = 'Bitte das Projekt auswählen.';
+                    return project.focus();
+                }
+                write('mailCustomer', {id, name: name.value.trim(), project: Number(project.value),
+                    version: c.version, enableMail: true}, 'E-Mail zugeordnet.', key);
+            }, 'primary');
+            name.oninput = project.onchange = () => {
+                warning.textContent = '';
+                drafts.set(key, {task: key, type: 'assign', address: 0, label: action,
+                    text: name.value + ' · ' + c.peer, name: name.value, version: c.version, project: Number(project.value)});
+                draftCount();
+            };
+            if (c.existing) {
+                box.append(el('b', '', 'Vorhandene Adresse · ' + c.name),
+                    el('small', '', 'Die Adresse erhält eine Kundenrolle und Kundennummer. Die Stammdaten bleiben erhalten.'));
+            } else {
+                box.append(el('b', '', 'Neuer Kunde'), field('Name oder Firma', name));
+            }
+            box.append(field('Projekt', project), el('small', '',
+                'Diese Mail wird zugeordnet. Künftige direkte E-Mails mit ' + c.peer +
+                ' werden automatisch in der Kundenakte abgelegt. Telefon und WhatsApp bleiben unverändert.'), warning, submit);
+        }
+
         function workspace() {
             const type = channel || task.type;
             const box = el('div', 'work', el('h2', type, titles[type]));
             if (!channel) {
-                box.append(el('small', '', [task.name, stamp(task.at)].filter(Boolean).join(' · ')),
-                    el('p', 'message', task.text));
+                const message = el('p', 'message', task.text);
+                if (type === 'assign' || type === 'reply') {
+                    const [sender, subject, ...body] = task.text.split('\n');
+                    if (subject) message.replaceChildren(el('small', '', sender), '\n', el('b', '', subject),
+                        body.length ? '\n\n' + body.join('\n') : '');
+                }
+                box.append(el('small', '', [task.name, stamp(task.at)].filter(Boolean).join(' · ')), message);
                 if (task.job) box.append(el('b', '', new Map(jobs()).get(task.job) || task.job));
             }
             const id = task ? Number(task.id.split(':')[1]) : 0;
@@ -479,7 +540,9 @@
             const addJob = type === 'reply' && task.canLink && record.jobs.length;
             if ((type === 'assign' || addJob) && rights.mail) {
                 if (task.archive) box.append(el('small', '', 'Nach der Zuordnung nur im Verlauf ablegen.'));
-                if (!task.address) {
+                if (task.candidate && !address) {
+                    customerForm(box, id);
+                } else if (!task.address) {
                     if (!address) {
                         box.append(el('small', '', 'Die E-Mail-Adresse muss beim Kontakt hinterlegt und freigegeben sein.'));
                         if (rights.createAddress) box.append(link('Neue Adresse anlegen', 'index.php?module=adresse&action=create'));
@@ -552,7 +615,11 @@
             status.textContent = 'Speichere …';
             let success = false;
             try {
-                await api(op, {address, ...payload});
+                const result = await api(op, {address, ...payload});
+                if (op === 'mailCustomer') {
+                    address = result.address;
+                    message = 'Kunde ' + result.number + ' · ' + message + (result.warning ? ' ' + result.warning : '');
+                }
                 success = true;
                 drafts.delete(draftKey);
                 draftCount();
@@ -575,7 +642,7 @@
                 pendingCall = '';
                 await load({id, message: success ? message : status.textContent});
             } else if (success) {
-                const keep = op === 'consent' || op === 'assign' || op === 'postpone' || (op === 'save' && channel);
+                const keep = op === 'consent' || op === 'assign' || op === 'mailCustomer' || op === 'postpone' || (op === 'save' && channel);
                 await load({id: keep ? task?.id : null, address, message,
                     channel: op === 'consent' ? channel : '', phoneKey: op === 'consent' ? phoneKey : ''});
             }

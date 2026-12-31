@@ -79,8 +79,8 @@ final class MailMessage
         try {
             $mail = self::message($raw);
             $mailbox = strtolower($mailbox);
-            $from = self::single($mail, 'From');
-            $to = self::single($mail, 'To');
+            [$from, $fromName] = self::single($mail, 'From');
+            [$to, $toName] = self::single($mail, 'To');
             $peer = $direction === 'in' ? $from : $to;
             if (($direction === 'in' ? $to : $from) !== $mailbox || $peer === $mailbox
                 || $mail->getHeaders()->has('Cc') || $mail->getHeaders()->has('Bcc')) {
@@ -103,6 +103,7 @@ final class MailMessage
 
             return [
                 'mailbox' => $mailbox, 'direction' => $direction, 'peer' => $peer,
+                'peer_name' => self::plain($direction === 'in' ? $fromName : $toName, 100),
                 'message_id' => $id, 'reply_to' => $reply === $id ? '' : $reply,
                 'urgent' => $direction === 'in' && (
                     strcasecmp(self::header($mail, 'Importance'), 'high') === 0
@@ -117,13 +118,14 @@ final class MailMessage
         }
     }
 
-    private static function single(Part $mail, string $field): string
+    private static function single(Part $mail, string $field): array
     {
         $header = $mail->getHeaders()->get($field);
         if ($header instanceof AbstractAddressList && count($header->getAddressList()) === 1) {
-            $email = strtolower($header->getAddressList()->current()->getEmail());
+            $address = $header->getAddressList()->current();
+            $email = strtolower($address->getEmail());
             if (filter_var($email, FILTER_VALIDATE_EMAIL)) {
-                return $email;
+                return [$email, (string)$address->getName()];
             }
         }
         throw new DomainException('Keine eindeutige Mailadresse.');

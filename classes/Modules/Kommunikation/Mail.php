@@ -17,8 +17,11 @@ final class Mail
     private const CHILD = 'c.user_id = m.user_id AND c.mailbox = m.mailbox AND c.peer = m.peer
         AND c.reply_to = m.message_id AND c.address_id > 0';
 
-    public function __construct(private readonly Database $db, private readonly Access $access)
-    {
+    public function __construct(
+        private readonly Database $db,
+        private readonly Access $access,
+        private readonly ?MailCustomer $customers = null
+    ) {
     }
 
     public static function install(Database $db): void
@@ -34,6 +37,8 @@ final class Mail
             urgent TINYINT(1) NOT NULL DEFAULT 0,
             archive_only TINYINT(1) NOT NULL DEFAULT 0,
             local_label VARCHAR(7) CHARACTER SET ascii NOT NULL DEFAULT '',
+            candidate_id INT NULL,
+            peer_name VARCHAR(100) NOT NULL DEFAULT '',
             occurred_at DATETIME NOT NULL,
             subject VARCHAR(255) NOT NULL,
             snippet VARCHAR(500) NOT NULL,
@@ -51,6 +56,8 @@ final class Mail
             'urgent' => 'TINYINT(1) NOT NULL DEFAULT 0',
             'archive_only' => 'TINYINT(1) NOT NULL DEFAULT 0',
             'local_label' => "VARCHAR(7) CHARACTER SET ascii NOT NULL DEFAULT ''",
+            'candidate_id' => 'INT NULL',
+            'peer_name' => "VARCHAR(100) NOT NULL DEFAULT ''",
         ] as $column => $definition) {
             if (!$db->fetchValue(
                 "SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE()
@@ -88,7 +95,7 @@ final class Mail
                 'text' => trim(($row['direction'] === 'in' ? 'Von ' : 'An ') . $row['peer']
                     . "\n" . $row['subject'] . "\n" . $row['snippet']),
                 'job' => $row['job'], 'urgent' => $row['direction'] === 'in' && (bool)$row['urgent'],
-            ] + ($row['address_id']
+            ] + (isset($row['candidate']) ? ['candidate' => $row['candidate']] : []) + ($row['address_id']
                 ? ['canLink' => (bool)$row['can_link']]
                 : ['archive' => (bool)$row['archive_only']]);
         }
@@ -131,7 +138,7 @@ final class Mail
             : 'm.address_id = :address';
         $rows = $this->db->fetchAll(
             "SELECT m.id, m.address_id, m.job, m.peer, m.direction, m.occurred_at, m.mailbox, m.answered_at,
-                    m.archive_only, p.address_id AS parent_address, p.job AS parent_job,
+                    m.archive_only, m.candidate_id, p.address_id AS parent_address, p.job AS parent_job,
                     (" . self::LINKABLE . " AND NOT EXISTS (SELECT 1 FROM kommunikation_mail c WHERE "
                         . self::CHILD . ")) AS can_link
              FROM kommunikation_mail m LEFT JOIN kommunikation_mail p
@@ -148,8 +155,16 @@ final class Mail
             if ($stored && !in_array($stored, $matches, true)) {
                 continue;
             }
+            $candidate = null;
+            if (!$stored && $row['candidate_id'] !== null && !$row['parent_address']
+                && $matches === ($row['candidate_id'] ? [(int)$row['candidate_id']] : [])) {
+                $candidate = $this->customers?->proposal((int)$row['id']);
+            }
+            if (!$stored && $row['candidate_id'] && $matches !== [(int)$row['candidate_id']]) {
+                continue;
+            }
             try {
-                foreach ($stored ? [$stored] : $matches as $id) {
+                foreach ($candidate ? [] : ($stored ? [$stored] : $matches) as $id) {
                     if (!isset($checked[$id][$row['job']])) {
                         $this->check($id, $row['job']);
                         $checked[$id][$row['job']] = true;
@@ -161,7 +176,7 @@ final class Mail
             } catch (DomainException) {
                 continue;
             }
-            $target = $stored ?: (count($matches) === 1 ? $matches[0] : 0);
+            $target = $stored ?: (!$candidate && count($matches) === 1 ? $matches[0] : 0);
             $content = $this->db->fetchRow(
                 'SELECT m.subject, m.snippet, m.urgent, a.name FROM kommunikation_mail m
                  LEFT JOIN adresse a ON a.id = :target AND a.geloescht = 0 AND BINARY LOWER(TRIM(a.email)) = m.peer
@@ -169,6 +184,20 @@ final class Mail
                 compact('user', 'stored', 'target') + ['id' => $row['id'], 'job' => $row['job']]
             );
             if ($content && (!$target || $content['name'] !== null)) {
+                if ($row['candidate_id'] !== null) {
+                    try {
+                        MailCustomer::requireReferences($this->db, $this->access, $content['subject']);
+                    } catch (DomainException) {
+                        continue;
+                    }
+                }
+                if ($candidate) {
+                    $content['candidate'] = $candidate;
+                    $content['name'] = $candidate['name'] ?: $peer;
+                    if ($candidate['existing']) {
+                        $content['snippet'] = '';
+                    }
+                }
                 $content['name'] ??= $peer;
                 yield $row + $content + ['target' => $target];
             }
@@ -179,14 +208,19 @@ final class Mail
     {
         [$user, $id, $address, $job] = $this->validate($input);
         $row = $this->db->fetchRow(
-            'SELECT m.mailbox, m.peer, m.address_id, p.address_id AS parent_address, p.job AS parent_job
+            'SELECT m.mailbox, m.peer, m.address_id, m.candidate_id, m.subject,
+                    p.address_id AS parent_address, p.job AS parent_job
              FROM kommunikation_mail m LEFT JOIN kommunikation_mail p
                ON p.user_id = m.user_id AND p.mailbox = m.mailbox AND p.message_id = m.reply_to AND p.peer = m.peer
              WHERE m.id = :id AND m.user_id = :user',
             compact('user', 'id')
         );
-        if (!$row || ($row['address_id'] && ((int)$row['address_id'] !== $address || $job === ''))) {
+        if (!$row || ($row['address_id'] && ((int)$row['address_id'] !== $address || $job === ''))
+            || ($row['candidate_id'] && (int)$row['candidate_id'] !== $address)) {
             throw new DomainException(self::UNAVAILABLE);
+        }
+        if ($row['candidate_id'] !== null) {
+            MailCustomer::requireReferences($this->db, $this->access, $row['subject']);
         }
         if ($row['parent_address']) {
             $this->check((int)$row['parent_address'], $row['parent_job']);
@@ -208,7 +242,8 @@ final class Mail
             if ($this->db->fetchAffected(
                 "UPDATE kommunikation_mail m JOIN adresse a ON a.id = :address AND BINARY LOWER(TRIM(a.email)) = m.peer
                  $children
-                 SET m.address_id = :address, m.job = :job, m.link_source = 'manual'
+                 SET m.address_id = :address, m.job = :job, m.link_source = 'manual',
+                     m.candidate_id = NULL, m.peer_name = ''
                  WHERE m.id = :id AND m.user_id = :user AND $guard AND a.geloescht = 0 AND TRIM(a.kundennummer) <> ''",
                 compact('user', 'id', 'address', 'job')
             ) !== 1) {

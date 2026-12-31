@@ -1,4 +1,4 @@
-# Geschäftspostfach in Kommunikation (R03)
+# Geschäftspostfach in Kommunikation
 
 Für den eigenen Mailserver ohne synchronisierte Etiketten eignet sich
 `KZ_MAIL_MODE=openxe`. Unter **Kommunikation → Postfach** kannst du Nachrichten
@@ -7,8 +7,8 @@ sichten und Mails unbekannter Kontakte direkt in OpenXE markieren. Mit
 Standard bei fehlender Einstellung und lässt die Postfachseite ausgeschaltet.
 
 In beiden Varianten übernimmt der regelmäßige Abgleich neue direkte Mails
-eindeutig erkannter, freigegebener Kunden automatisch. Nur unbekannte
-E-Mail-Adressen brauchen ein Etikett. Einen zusätzlichen Mailclient brauchst
+eindeutig erkannter, freigegebener Kunden automatisch. Für die Kundenanlage
+aus einer Mail brauchst du ein Etikett. Einen zusätzlichen Mailclient brauchst
 du nicht. Zum Schreiben und Senden verwendest du weiter eM Client.
 
 OpenXE ruft ein ausdrücklich freigegebenes Geschäftspostfach über IMAP
@@ -20,13 +20,13 @@ keine Tickets und verschicken keine Mails.
 
 ## Einrichtung
 
-1. Modul installieren oder beim Wechsel von R01 oder R02 vor dem ersten
-   Aufruf die Installation erneut ausführen. Sie ergänzt unter anderem
-   `local_label` in `kommunikation_mail`. Bisherige Mails bleiben erhalten.
+1. Vor dem ersten Aufruf und nach jedem Modulupdate im OpenXE-Hauptverzeichnis
+   `php tools/kommunikation/install.php` ausführen. Der Installer aktualisiert
+   das Schema. Bisherige Mails bleiben erhalten.
    Der aktive Besitzer braucht `kommunikation/list`,
    `kommunikation/mail`, `adresse/list`, `adresse/brief` und die passenden
-   Projekt- und Belegrechte. Für jeden Kontakt in der Kundenakte die
-   E-Mail-Freigabe erteilen. Sie gilt für die aktuelle Hauptadresse.
+   Projekt- und Belegrechte. Die E-Mail-Freigabe gilt für die aktuelle
+   Hauptadresse. Du erteilst sie in der Kundenakte oder bei der Kundenanlage.
 2. Nur ein reines Geschäftskonto verwenden. Der Besitzer kann auch Mails
    unbekannter Absender sehen. Aliase, Weiterleitungen und gemeinsame Ordner
    vorab gegen die Ticketzustellung prüfen. Der Import sperrt aktive Ticketkonten anhand von
@@ -97,14 +97,13 @@ php tools/kommunikation/mail.php check /etc/openxe/postfach/710/.env
    verfügbar. Die Wahl speichert die Mail sofort in OpenXE und lässt
    sich auf der Postfachseite nicht nachträglich ändern. Sie erscheint
    weder auf dem Mailserver noch in eM Client.
-4. Die E-Mail-Adresse als Hauptadresse des passenden Kontakts pflegen
-   und freigeben. Über „Zur Zuordnung“ oder „Zuordnen“ in der Arbeitsliste
-   die Kundenakte und bei Bedarf den Vorgang wählen. Die Markierung
-   selbst legt keinen Kunden an.
+4. Über „Zur Zuordnung“ oder „Zuordnen“ in der Arbeitsliste die passende
+   freigegebene Kundenakte und bei Bedarf den Vorgang wählen. Alternativ
+   kannst du den [Kundenvorschlag](#kundenanlage-aus-einer-markierten-mail) prüfen.
 
 Die Liste enthält nur die beiden eingerichteten Ordner. Entwürfe und zum
 Löschen markierte Mails fehlen. Unlesbare Kopfzeilen, mehrdeutige Kontakte
-und fehlende Kundennummern, Freigaben oder Rechte können Zeilen ausblenden.
+und fehlende Freigaben oder Rechte können Zeilen ausblenden.
 Das gilt auch bei gesperrten Belegen im Betreff oder in der zugehörigen
 Vorgängermail. Daher kann
 auch eine leere Seite noch „Weiter“ anbieten. Gruppenmails, Mails mit CC/BCC,
@@ -200,22 +199,42 @@ in die betriebliche Datenpflege einbeziehen.
   kann den Bezug übernehmen. Fehlt die direkte Elternmail noch, bleibt
   der Bezug bis zu deren Import oder einer manuellen Wahl offen. Widersprüche
   erfordern eine manuelle Wahl, auch wenn der Eingang vor „Gesendet“ eintrifft.
-- Nur wenn kein ungelöschter Adressdatensatz diese Haupt-E-Mail-Adresse hat, erlaubt ein
-  Etikett den Import. Ohne Etikett prüft der Abgleich nur die Kopfzeilen.
-  Er ruft für diese unbekannte Adresse keinen Nachrichtentext ab und legt
-  keinen Maildatensatz an. Die Spamfilterung bleibt beim Mailserver.
-  Doppelte Adressen, Nichtkunden und fehlende Rechte oder Freigaben lassen
-  sich mit Etiketten nicht umgehen.
-- Markierte unbekannte Mails erscheinen beim berechtigten Besitzer unter
-  „Zuordnen“. Die passende Adresse im ERP pflegen und freigeben, dann der
-  Kundenakte und optional einem Vorgang zuordnen. OpenXE prüft die Adresse
-  erneut. Bei `OpenXE` wird der Eingang danach ohne Antwortaufgabe archiviert.
+- Bei unbekannten Adressen prüft der Abgleich ohne Etikett nur die Kopfzeilen.
+  Er ruft keinen Nachrichtentext ab und legt keinen Maildatensatz an.
+  Die Spamfilterung bleibt beim Mailserver.
+- Markierte Mails zur Kundenanlage erscheinen beim berechtigten Besitzer unter
+  „Zuordnen“. Bei `OpenXE` wird der Eingang nach der Zuordnung ohne Antwortaufgabe archiviert.
   Mit `OpenXE-Offen` bleibt die Antwort offen. Bei beiden Etiketten gewinnt
   `OpenXE-Offen` im Modus `server`. Gesendete Mails erzeugen keine Antwortaufgabe.
 - OpenXE antwortet nie automatisch. Erst eine passende gesendete
   direkte Antwort mit gleichem Bezug oder die manuelle Bestätigung
   „Als beantwortet markieren“ schließt die Aufgabe. Gleicher Betreff
   oder eine bloße Nennung in `References` reicht dafür nicht.
+
+## Kundenanlage aus einer markierten Mail
+
+1. Eine direkte Mail lokal in OpenXE oder per Serveretikett mit `OpenXE`
+   oder `OpenXE-Offen` markieren. Nach der Übernahme unter **Mein Tag → Zuordnen**
+   die Mail öffnen. Die Markierung allein legt keinen Kunden an.
+2. Bei einer neuen Adresse den vorgeschlagenen Namen prüfen und bei Bedarf
+   ändern. OpenXE bereinigt den Anzeigenamen aus `From` im Eingang oder
+   `To` in Gesendet. Die E-Mail-Adresse steht fest. OpenXE wertet keine
+   Signatur aus. Fehlt ein gültiges Standardprojekt, ein freigegebenes
+   Projekt auswählen.
+3. Mit einem Klick auf den Button, der die **E-Mail-Freigabe** ausdrücklich
+   nennt, bestätigen. Erst jetzt vergibt OpenXE Kundennummer und Kundenrolle,
+   erteilt die E-Mail-Freigabe und ordnet die gewählte Mail zu.
+   Telefon und WhatsApp bleiben unverändert.
+
+**Dublettenprüfung** – Gibt es genau eine passende Adresse ohne Kundennummer,
+verwendet OpenXE sie und erhält die Stammdaten. Das geht nur ohne frühere
+E-Mail-Freigabe oder Widerruf. Lieferanten, Mitarbeiter und mehrdeutige
+Treffer sind ausgeschlossen. Eine zweite Adresse wird dafür nicht angelegt.
+
+**Rechte** – Zusätzlich zum Modulzugriff sind `kommunikation/mail`,
+`kommunikation/consent`, `adresse/list`, `adresse/brief` und `adresse/rollen`
+erforderlich. Für eine neue Adresse brauchst du außerdem `adresse/create`,
+für eine bestehende `adresse/edit`. Der Server prüft Rollen und Projektzugriff.
 
 ## Fehler beheben
 

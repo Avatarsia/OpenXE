@@ -103,7 +103,8 @@ final class Mailbox
             // Recheck identity and access on every operation before fetching any text.
             $header = $reader->fetch($uid, false);
             $row = $this->rows($config['mailbox'], $direction, $scope, [$header])[0] ?? null;
-            if (!$row || $row['status'] === 'readonly' || !hash_equals($row['key'], $key)) {
+            if (!$row || $row['status'] === 'readonly' || !hash_equals($row['key'], $key)
+                || ($op === 'mailPreview' && $row['promotable'])) {
                 throw new DomainException(self::UNAVAILABLE);
             }
             if ($op === 'mailLabel' && $row['status'] !== 'unknown') {
@@ -180,18 +181,22 @@ final class Mailbox
         $user = $this->access->userId();
         $stored = $ids ? array_column($this->db->fetchAll(
             'SELECT m.message_id, m.id, m.peer, m.direction, m.address_id, m.job, m.archive_only,
-                    m.local_label, m.answered_at, p.address_id AS parent_address, p.job AS parent_job
+                    m.local_label, m.candidate_id, m.answered_at, p.address_id AS parent_address, p.job AS parent_job
              FROM kommunikation_mail m LEFT JOIN kommunikation_mail p
                ON p.user_id = m.user_id AND p.mailbox = m.mailbox AND p.message_id = m.reply_to AND p.peer = m.peer
              WHERE m.user_id = :user AND m.mailbox = :mailbox AND m.message_id IN (:ids)',
             compact('user', 'mailbox', 'ids')
         ), null, 'message_id') : [];
 
-        $rows = $authorized = [];
+        $rows = $authorized = $candidates = [];
         foreach ($parsed as [$header, $mail]) {
             $peer = $mail['peer'];
             $entry = $stored[$mail['reference_id'] ?? $mail['message_id']] ?? null;
             $address = (int)($contacts[$peer][0] ?? 0);
+            if (!empty($entry['candidate_id']) && (int)$entry['candidate_id'] !== $address) {
+                continue;
+            }
+            $promotable = false;
             try {
                 foreach ($mail['peers'] as $participant) {
                     $matches = $contacts[$participant] ?? [];
@@ -208,18 +213,19 @@ final class Mailbox
                             );
                         }
                         if (!$authorized[$id]) {
-                            continue 2;
+                            if ($mail['message_id'] === '' || $participant !== $peer || !empty($entry['address_id'])) {
+                                continue 2;
+                            }
+                            $candidates[$id] ??= MailCustomer::promotable($this->db, $this->access, $id);
+                            if (!$candidates[$id]) {
+                                continue 2;
+                            }
+                            $promotable = true;
                         }
                     }
                 }
                 // A reference can restrict visibility even before a mail row exists.
-                $documents = MailImport::documents($this->db, $mail['subject']);
-                if (count($documents) > 10) {
-                    continue;
-                }
-                foreach ($documents as $document) {
-                    $this->access->requireJob((int)$document['adresse'], $document['kind'] . ':' . $document['id']);
-                }
+                MailCustomer::requireReferences($this->db, $this->access, $mail['subject']);
                 $parent = $stored[$mail['reply_to'] ?? ''] ?? null;
                 if ($parent && $parent['peer'] === $peer && $parent['address_id']) {
                     if ((int)$parent['address_id'] !== $address) {
@@ -246,7 +252,7 @@ final class Mailbox
             }
             $status = match (true) {
                 $mail['message_id'] === '' => 'readonly',
-                !$entry => $address ? 'customer' : 'unknown',
+                !$entry => $address && !$promotable ? 'customer' : 'unknown',
                 !$entry['address_id'] => 'assign',
                 $direction === 'out' => 'sent',
                 (bool)$entry['answered_at'] => 'answered',
@@ -255,8 +261,11 @@ final class Mailbox
             };
             $rows[] = [
                 'uid' => $header['uid'], 'at' => $header['at'], 'subject' => $mail['subject'],
-                'key' => hash('sha256', implode("\0", [$scope, $header['uid'], $header['at'], $header['raw'], $address])),
-                'peer' => $peer, 'status' => $status, 'address' => $address,
+                'key' => hash('sha256', implode("\0", [
+                    $scope, $header['uid'], $header['at'], $header['raw'], $address, (int)$promotable,
+                ])),
+                'peer' => $peer, 'status' => $status, 'address' => $promotable ? 0 : $address,
+                'promotable' => $promotable,
                 'task' => $status === 'assign' ? 'mail:' . $entry['id'] : '',
                 'label' => $status === 'readonly' ? '' : ($entry['local_label'] ?? ''),
             ];
