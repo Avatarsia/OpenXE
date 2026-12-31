@@ -9,6 +9,7 @@
     "beta114/feature/network-printer-module": ["themen/php-pdf"],
     "themen/oberflaeche": ["themen/dark-theme"],
     "themen/api": ["themen/woocommerce"],
+    "beta114/feature/startseite-arbeitsplatz": ["themen/dark-theme", "feature/repair-integration-clean"],
     "feature/rechnung-lagerentnahme": ["themen/woocommerce", "themen/zahlungsstatus"],
     "themen/briefpapier": ["themen/php-pdf", "themen/dark-theme"]
   },
