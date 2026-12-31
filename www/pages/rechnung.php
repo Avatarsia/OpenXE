@@ -2318,7 +2318,7 @@ class Rechnung extends GenRechnung
                   $this->app->erp->RechnungArchivieren($v);
                   $this->app->erp->Rechnungsmail($v);
                 } catch (Throwable $batchException) {
-                  $batchMailErrors[] = $batchException->getMessage();
+                  $batchMailErrors[] = $batchException->getMessage().$batchException->getTraceAsString();
                 }
               }
             }
