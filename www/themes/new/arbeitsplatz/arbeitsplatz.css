@@ -214,7 +214,7 @@ html.openXeDarkMode #oxe-workplace {
 #wp-explain { margin-top: 6px; color: var(--wp-muted); font-size: 13px; flex-wrap: wrap; }
 #wp-dimensions { color: var(--wp-link); font-weight: 600; white-space: nowrap; }
 #oxe-workplace.dragging { user-select: none; overflow-anchor: none; }
-#oxe-workplace.editing #wp-work { background-image: radial-gradient(var(--border, #bbc2cf) .8px, transparent 1px); background-size: calc((100% + 12px)/48) 12px; }
+#oxe-workplace.editing #wp-work { background-image: radial-gradient(var(--border, #bbc2cf) .8px, transparent 1px); background-size: calc((100% + 12px)/48) var(--wp-row, 12px); }
 #oxe-workplace.editing .panel { outline: 1px dashed var(--wp-link); outline-offset: -1px; padding-bottom: 25px; }
 #oxe-workplace.editing .head { cursor: grab; touch-action: none; background: var(--wp-blue); margin-inline: -13px; padding: 0 6px; }
 #oxe-workplace.editing .head h2 { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
@@ -248,6 +248,71 @@ html.openXeDarkMode #oxe-workplace {
 @container (min-width: 570px) {
   #wp-docs .grow, #wp-dues .grow, #wp-starter .grow { display: grid; grid-template-columns: 108px minmax(0, 1fr); align-items: center; gap: 6px; }
   #wp-docs .grow small, #wp-dues .grow small, #wp-starter .grow small { color: inherit; font-size: 14px; margin: 0; }
+}
+/* Large desktops, including UHD at common display scaling factors. */
+@media (min-width: 1800px) and (min-height: 880px) {
+  #oxe-workplace {
+    --wp-fit: 1;
+    font-size: clamp(14px, 8px + min(.4vw, .72vh), 23px);
+  }
+  #oxe-workplace .commands { margin-bottom: .8em; }
+  #wp-pages :is(button, a) { padding: .5em .9em; }
+  #oxe-workplace .soft { font-size: .96em; line-height: 1.35; padding: .45em .9em; }
+  #oxe-workplace :is(.link, #wp-explain) { font-size: .93em; }
+  #oxe-workplace svg { width: 1.2em; height: 1.2em; }
+  #oxe-workplace :is(.link, .cell) > svg { width: 1.1em; height: 1.1em; }
+  #oxe-workplace .panel { padding: 0 1em .45em; }
+  #oxe-workplace .head { height: 2.65em; }
+  #oxe-workplace h2 { font-size: 1.17em; }
+  #oxe-workplace.editing .head { margin-inline: -1em; }
+  #wp-docs details > div { top: 2.4em; }
+  #wp-docs details a { padding: .45em .9em; }
+  #oxe-workplace .tabline { height: 2.2em; gap: 1.4em; }
+  #oxe-workplace .tabline button { font-size: .93em; line-height: 1.3; }
+  #oxe-workplace .rail { align-content: stretch; }
+  #oxe-workplace .quick { gap: .55em; }
+  #oxe-workplace .quick svg { width: 3em; height: 3em; }
+  #wp-fast .quick { font-size: 1.15em; padding: 1.5em .5em; }
+  #wp-starter .recent { padding: 1em; }
+  #oxe-workplace .cell { min-height: 3.1em; gap: .8em; }
+  #oxe-workplace .grow b { font-size: 1em; }
+  #oxe-workplace .grow small { font-size: .93em; }
+  #oxe-workplace .ibl { width: 1.8em; }
+  #oxe-workplace .ibl svg { width: 1.55em; height: 1.55em; }
+  #oxe-workplace .tag { font-size: .89em; padding: .15em .55em; }
+  #oxe-workplace .money { min-width: 6.4em; }
+  #wp-agenda .clock { min-width: 3.2em; }
+  #wp-agenda .cell .grow { padding-left: .85em; }
+  #wp-agenda .cell, #wp-tickets .cell { min-height: 3.9em; }
+
+  @container (min-width: 570px) {
+    #wp-docs .grow, #wp-dues .grow, #wp-starter .grow { grid-template-columns: 7.5em minmax(0, 1fr); }
+    #wp-docs .grow small, #wp-dues .grow small, #wp-starter .grow small { font-size: inherit; }
+  }
+  @container (min-width: 42em) {
+    #wp-tickets .grow, #wp-agenda .grow { display: grid; align-items: center; gap: 1em; }
+    #wp-tickets .grow { grid-template-columns: min(20em, 34cqi) minmax(0, 1fr); }
+    #wp-agenda .grow { grid-template-columns: minmax(0, 1fr) auto; }
+    #oxe-workplace :is(#wp-tickets, #wp-dues, #wp-agenda) .scroll {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      align-content: start;
+      grid-auto-rows: minmax(2.25em, 3.9em);
+    }
+    #oxe-workplace :is(#wp-tickets, #wp-dues, #wp-agenda) .cell { min-height: 0; }
+  }
+  @container (min-width: 72em) {
+    /* A single document type has at most eight rows. Keep filtered results in one column. */
+    #wp-docs .tabline:has([data-filter=all][aria-pressed=true]) + .scroll:has(> .cell:nth-child(9)) {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-auto-rows: minmax(2.5em, 3.9em);
+      column-gap: 2em;
+      align-content: start;
+      & > .cell { min-height: 0; }
+      & > .cell:nth-child(2) { border-top: 0; }
+    }
+  }
 }
 @container (max-width: 733px) {
   #wp-favorites .rail { grid-template-columns: repeat(4, minmax(0, 1fr)); }

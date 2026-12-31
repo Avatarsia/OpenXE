@@ -12,12 +12,13 @@
   );
   const storageKey = 'openxe.workplace.v1.' + root.dataset.user + '.' + keys.join(',');
   const columns = 48,
-    unit = 12;
+    gap = 12;
+  let unit = gap;
   const copy = (o) => JSON.parse(JSON.stringify(o));
   const clamp = (v, l, h) => Math.max(l, Math.min(v, h));
   const small = () => work.clientWidth < 760;
   const mode = () => (small() ? 'mobile' : 'desktop');
-  const pitch = () => (work.clientWidth + unit) / columns;
+  const pitch = () => (work.clientWidth + gap) / columns;
   const end = (r) => r.y + r.h,
     right = (r) => r.x + r.w;
   const overlaps = (a, b) => a.x < right(b) && b.x < right(a) && a.y < end(b) && b.y < end(a);
@@ -74,6 +75,7 @@
     }
   }
   const visibleKeys = (s) => keys.filter((k) => !s.hidden.includes(k));
+  const standard = defaults().desktop.rects;
   let layout = loadLayout(),
     before,
     editing = false,
@@ -93,18 +95,38 @@
     }
     return out;
   }
+  // Scale grid coordinates, never the saved layout. A taller custom layout can still scroll.
+  function fitRows() {
+    if (drag) return;
+    unit = gap;
+    const style = getComputedStyle(root);
+    if (!small() && style.getPropertyValue('--wp-fit')) {
+      // Count a shared row once, even when permissions or preferences hide one widget.
+      const visible = visibleKeys(layout.desktop);
+      const rows = new Map(visible.map((k) => [standard[k].y, standard[k].h]));
+      const count = [...rows.values()].reduce((sum, h) => sum + h, 0);
+      const top = work.getBoundingClientRect().top + window.scrollY;
+      const available = Math.floor(innerHeight - top - parseFloat(style.paddingBottom));
+      unit = visible.some((k) => k !== 'favorites' && k !== 'system')
+        ? Math.max(gap, (available + gap) / count)
+        : parseFloat(style.fontSize);
+    }
+    work.style.setProperty('--wp-row', unit + 'px');
+  }
   function position(node, r) {
     const step = pitch(),
-      left = Math.round(r.x * step);
+      left = Math.round(r.x * step),
+      top = Math.round(r.y * unit);
     Object.assign(node.style, {
       left: left + 'px',
-      top: r.y * unit + 'px',
-      width: Math.round(right(r) * step) - left - unit + 'px',
-      height: r.h * unit - unit + 'px',
+      top: top + 'px',
+      width: Math.round(right(r) * step) - left - gap + 'px',
+      height: Math.round(end(r) * unit) - top - gap + 'px',
     });
   }
   function paint() {
     if (!work.clientWidth) return;
+    fitRows();
     const s = layout[mode()],
       rects = rectangles(layout);
     let bottom = 0;
@@ -115,7 +137,7 @@
       position(p, r);
       bottom = Math.max(bottom, end(r));
     }
-    work.style.height = Math.max(0, Math.max(bottom, drag?.floor || 0) * unit - unit) + 'px';
+    work.style.height = Math.max(0, Math.round(Math.max(bottom, drag?.floor || 0) * unit) - gap) + 'px';
     byId('empty').hidden = bottom > 0;
     byId('undo').disabled = !historyStack.length;
     const hint = small()
@@ -389,7 +411,7 @@
       fromY: e.clientY,
       scroll: window.scrollY,
       base: copy(layout),
-      floor: (work.offsetHeight + unit) / unit,
+      floor: (work.offsetHeight + gap) / unit,
       rect: rectangles(layout)[p.dataset.widget],
       moved: false,
     };
@@ -548,13 +570,16 @@
       undo();
     }
   });
-  let width = work.clientWidth;
-  new ResizeObserver(() => {
-    if (width === work.clientWidth) return;
+  let width = work.clientWidth, height = innerHeight;
+  function resize() {
+    if (width === work.clientWidth && height === innerHeight) return;
     // A scrollbar can appear while resizing. Cancel only when switching layouts.
     if (drag && (!work.clientWidth || width < 760 !== small())) finish(false);
     width = work.clientWidth;
+    height = innerHeight;
     paint();
-  }).observe(work);
+  }
+  new ResizeObserver(resize).observe(work);
+  window.addEventListener('resize', resize);
   paint();
 })();

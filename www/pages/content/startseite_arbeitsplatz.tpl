@@ -1,6 +1,6 @@
-<link rel="stylesheet" href="./themes/new/arbeitsplatz/arbeitsplatz.css?v=1">
+<link rel="stylesheet" href="./themes/new/arbeitsplatz/arbeitsplatz.css?v=2">
 <script defer src="./themes/new/arbeitsplatz/arbeitsplatz.js?v=1"></script>
-<script defer src="./themes/new/arbeitsplatz/grid.js?v=1"></script>
+<script defer src="./themes/new/arbeitsplatz/grid.js?v=2"></script>
 [MESSAGE]
 <div id="oxe-workplace" data-user="[WP_USER]">
     <div class="commands">
