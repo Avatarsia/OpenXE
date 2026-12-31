@@ -30,11 +30,15 @@ class Acl
   public function CheckTimeOut()
   {
     $this->session_id = session_id();
+    $isPoll = isset($_GET['module'], $_GET['action']) && (
+      ($_GET['module'] === 'welcome' && $_GET['action'] === 'poll')
+      || ($_GET['module'] === 'kommunikation' && $_GET['action'] === 'phone')
+    );
 
     if(isset($_COOKIE['CH42SESSION']) && $_COOKIE['CH42SESSION']!='')
     {
       $this->session_id = $_COOKIE['CH42SESSION'];
-      if(!(isset($_GET) && isset($_GET['module']) && isset($_GET['action']) && $_GET['module'] == 'welcome' && $_GET['action'] == 'poll'))$this->app->DB->Update("UPDATE useronline SET time=NOW(),login=1 WHERE sessionid='".$this->app->DB->real_escape_string($_COOKIE["CH42SESSION"])."' LIMIT 1");
+      if(!$isPoll) $this->app->DB->Update("UPDATE useronline SET time=NOW(),login=1 WHERE sessionid='".$this->app->DB->real_escape_string($_COOKIE["CH42SESSION"])."' LIMIT 1");
     }
 
     if (empty($this->session_id)) {
@@ -61,7 +65,7 @@ class Acl
       }
       else {
         // update time
-        if(!(isset($_GET) && isset($_GET['module']) && isset($_GET['action']) && $_GET['module'] == 'welcome' && $_GET['action'] == 'poll'))$this->app->DB->Update("UPDATE useronline,user SET useronline.time=NOW() WHERE
+        if(!$isPoll) $this->app->DB->Update("UPDATE useronline,user SET useronline.time=NOW() WHERE
             login='1' AND sessionid='".$this->app->DB->real_escape_string($this->session_id)."' AND user.id=useronline.user_id AND user.activ='1'");
 
         session_write_close(); // Blockade wegnehmen           
