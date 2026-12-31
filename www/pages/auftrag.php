@@ -1422,7 +1422,6 @@ class Auftrag extends GenAuftrag
     $freigabe = '';
     if($status==='angelegt' || $status=='') {
       $freigabe = "<option value=\"freigabe\">Auftrag freigeben</option>";
-      $freigabe .= "<option value=\"freigabemail\">Auftrag freigeben + AB per Mail</option>";
     }
 
     $proformapopup = '';
@@ -1601,8 +1600,6 @@ class Auftrag extends GenAuftrag
           case 'paidlock': if(!confirm('Schreibschutz kurz entfernen, Auftrag als bezahlt markieren und wieder sperren?')) return document.getElementById('aktion$prefix').selectedIndex = 0; else window.location.href='index.php?module=auftrag&action=paidlock&id=%value%'; break;
           $menueinlagern
           $menuauslagern
-
-          case 'freigabemail':  window.location.href='index.php?module=auftrag&action=freigabe&id=%value%&freigabe=%value%&cmd=mail'; break;
           $zertifikatcase
           $menushopupdate
           $casecustom
