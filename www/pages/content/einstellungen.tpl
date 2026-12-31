@@ -1,241 +1,169 @@
 <div class="inside">
-    <fieldset>
+    <fieldset class="menu-section">
         <legend>{|Allgemein|}</legend>
-        <table width="800" border="0" align="center">
-            <tr align="center">
-                <td width="25%">
-                    <a href="index.php?module=firmendaten&action=edit"><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_1.gif" border="0" width="30%" /></a>
-                </td>
-                <td width="25%">
-                    <a href="index.php?module=benutzer&action=list"><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_2.gif" border="0" width="30%" /></a>
-                </td>
-                <td width="25%">
-                    <a href="index.php?module=geschaeftsbrief_vorlagen&action=list"><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_3.gif" border="0" width="30%" /></a>
-                </td>
-                <td width="25%" style="position: relative;">
-                    <a [EMAILBACKUPLINK]><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_4.gif" border="0" width="30%" /></a>[GREYEMAILBACKUP]
-                </td>
-            </tr>
-            <tr align="center">
-                <td><a href="index.php?module=firmendaten&action=edit">{|Grundeinstellungen|}</a></td>
-                <td><a href="index.php?module=benutzer&action=list">{|Benutzer|}</a></td>
-                <td><a href="index.php?module=geschaeftsbrief_vorlagen&action=list">{|Gesch&auml;ftsbrief Vorlagen|}</a></td>
-                <td><a [EMAILBACKUPLINK]>{|E-Mail Accounts|}</a></td>
-            </tr>
-            <tr>
-                <td colspan="4"><br /></td>
-            </tr>
-
-            <tr align="center">
-                <td width="25%" style="position: relative;">
-                    <a [TICKETVORLAGENLINK]><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_5.gif" border="0" width="30%" /></a>[GREYTICKETVORLAGEN]
-                </td>
-                <td width="25%" style="position: relative;">
-                    <a [WARTESCHLANGENLINK]><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_6.gif" border="0" width="30%" /></a>[GREYWARTESCHLANGEN]
-                </td>
-                <!--<td width="25%"><a href="index.php?module=generic&action=edit"><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_7.gif" border="0" width="30%"></a></td>-->
-                <td width="25%" style="position: relative;">
-                    <a [ARTIKELKATEGORIENLINK]><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_15.gif" border="0" width="30%" /></a>[GREYARTIKELKATEGORIEN]
-                </td>
-                <td width="25%" style="position: relative;">
-                    <a href="index.php?module=artikeleinheit&action=list"><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_14.gif" border="0" width="30%" /></a>
-                </td>
-            </tr>
-            <tr align="center">
-                <td><a [TICKETVORLAGENLINK]>{|Ticket Vorlagen|}</a></td>
-                <td><a [WARTESCHLANGENLINK]>{|Ticket Warteschlangen|}</a></td>
-                <!--<td><a href="index.php?module=generic&action=edit">Startseite</a></td>-->
-                <td><a [ARTIKELKATEGORIENLINK]>{|Artikel Kategorien|}</a></td>
-                <td><a href="index.php?module=artikeleinheit&action=list">{|Artikel Einheiten|}</a></td>
-            </tr>
-
-            <tr>
-                <td colspan="4"><br /></td>
-            </tr>
-            <tr align="center">
-                <td width="25%" style="position: relative;">
-                    <a [GRUPPENLINK]><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_2.gif" border="0" width="30%" /></a>[GREYGRUPPEN]
-                </td>
-                <td width="25%" style="position: relative;">
-                    <a [USERVORLAGELINK]><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_2.gif" border="0" width="30%" /></a>[GREYUSERVORLAGE]
-                </td>
-                <td width="25%" style="position: relative;">
-                    <a href="index.php?module=laender&action=list"><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_14.gif" border="0" width="30%" /></a>
-                </td>
-                <td width="25%" style="position: relative;">
-                    <a href="index.php?module=kalender&action=gruppenlist"><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_2.gif" border="0" width="30%" /></a>
-                </td>
-            </tr>
-            <tr align="center">
-                <td><a [GRUPPENLINK]>{|Gruppen|}</a></td>
-                <td><a [USERVORLAGELINK]>{|Benutzer Vorlage|}</a></td>
-                <td><a href="index.php?module=laender&action=list">{|L&auml;nderliste|}</a></td>
-                <td><a href="index.php?module=kalender&action=gruppenlist">{|Kalender Gruppen|}</a></td>
-            </tr>
-        </table>
+        <div class="menu-overview menu-general">
+            <a href="index.php?module=firmendaten&amp;action=edit">
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#firmendaten"></use></svg>
+                <span>{|Grundeinstellungen|}</span>
+            </a>
+            <a href="index.php?module=benutzer&amp;action=list">
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#benutzer"></use></svg>
+                <span>{|Benutzer|}</span>
+            </a>
+            <a href="index.php?module=geschaeftsbrief_vorlagen&amp;action=list">
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#geschaeftsbrief_vorlagen"></use></svg>
+                <span>{|Gesch&auml;ftsbrief Vorlagen|}</span>
+            </a>
+            <a [EMAILBACKUPLINK]>
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#emailbackup"></use></svg>
+                <span>{|E-Mail Accounts|}</span>
+            </a>
+            <a [TICKETVORLAGENLINK]>
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#ticket_vorlage"></use></svg>
+                <span>{|Ticket Vorlagen|}</span>
+            </a>
+            <a [WARTESCHLANGENLINK]>
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#warteschlangen"></use></svg>
+                <span>{|Ticket Warteschlangen|}</span>
+            </a>
+            <a [ARTIKELKATEGORIENLINK]>
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#artikelkategorien"></use></svg>
+                <span>{|Artikel Kategorien|}</span>
+            </a>
+            <a href="index.php?module=artikeleinheit&amp;action=list">
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#artikeleinheit"></use></svg>
+                <span>{|Artikel Einheiten|}</span>
+            </a>
+            <a [GRUPPENLINK]>
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#gruppen"></use></svg>
+                <span>{|Gruppen|}</span>
+            </a>
+            <a [USERVORLAGELINK]>
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#uservorlage"></use></svg>
+                <span>{|Benutzer Vorlage|}</span>
+            </a>
+            <a href="index.php?module=laender&amp;action=list">
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#laender"></use></svg>
+                <span>{|L&auml;nderliste|}</span>
+            </a>
+            <a href="index.php?module=kalender&amp;action=gruppenlist">
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#kalender--gruppenlist"></use></svg>
+                <span>{|Kalender Gruppen|}</span>
+            </a>
+        </div>
     </fieldset>
 </div>
 <div class="inside">
-    <fieldset>
+    <fieldset class="menu-section">
         <legend>{|Definitionen|}</legend>
-        <table width="800" border="0" align="center">
-            <tr align="center">
-                <td width="25%" style="position: relative;">
-                    <a [KONTENLINK]><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_16.gif" border="0" width="30%" /></a>[GREYKONTEN]
-                </td>
-                <td width="25%" style="position: relative;">
-                    <a [KOSTENSTELLENLINK]><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_17.gif" border="0" width="30%" /></a>[GREYKOSTENSTELLEN]
-                </td>
-                <td width="25%" style="position: relative;">
-                    <a [KONTORAHMENLINK]><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_18.gif" border="0" width="30%" /></a>[GREYKONTORAHMEN]
-                </td>
-                <td width="25%" style="position: relative;">
-                    <a [ZOLLTARIFNUMMERLINK]><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_16.gif" border="0" width="30%" /></a>[GREYZOLLTARIFNUMMER]
-                </td>
-            </tr>
-            <tr align="center">
-                <td><a [KONTENLINK]>{|Gesch&auml;ftskonten|}</a></td>
-                <td><a [KOSTENSTELLENLINK]>{|Kostenstellen|}</a></td>
-                <td><a [KONTORAHMENLINK]>{|Kontenrahmen|}</a></td>
-                <td><a [ZOLLTARIFNUMMERLINK]>{|Zolltarifnummer|}</a></td>
-            </tr>
-
-            <tr align="center">
-                <td width="25%" style="position: relative;">
-                    <a href="index.php?module=versandarten&action=list"><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_16.gif" border="0" width="30%" /></a>
-                </td>
-                <td width="25%" style="position: relative;">
-                    <a href="index.php?module=zahlungsweisen&action=list"><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_16.gif" border="0" width="30%" /></a>
-                </td>
-                <td width="25%" style="position: relative;">
-                    <a [LIEFERBEDINGUNGENLINK]><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_16.gif" border="0" width="30%" /></a>[GREYLIEFERBEDINGUNGEN]
-                </td>
-                <td width="25%" style="position: relative;">
-                    <a href="index.php?module=mahnwesen&action=einstellungen"><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_11.gif" border="0" width="30%" /></a>
-                </td>
-            </tr>
-            <tr align="center">
-                <td><a href="index.php?module=versandarten&action=list">{|Versandarten|}</a></td>
-                <td><a href="index.php?module=zahlungsweisen&action=list">{|Zahlungsweisen|}</a></td>
-                <td><a [LIEFERBEDINGUNGENLINK]>{|Lieferbedingungen|}</a></td>
-                <td><a href="index.php?module=mahnwesen&action=einstellungen">{|Mahnwesen|}</a></td>
-            </tr>
-            <tr align="center">
-                <td width="25%" style="position: relative;">
-                    <a href="index.php?module=smarty_templates&action=list"><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_26.gif" border="0" width="30%" /></a>
-                </td>        
-                <td width="25%" style="position: relative;">
-                    <a href="index.php?module=steuersaetze&action=list"><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_18.gif" border="0" width="30%" /></a>
-                </td>        
-            </tr>
-            <tr align="center">
-                <td><a href="index.php?module=smarty_templates&action=list">{|Smarty Templates|}</a></td>
-                <td><a href="index.php?module=steuersaetze&action=list">{|Steuers&auml;tze|}</a></td>
-            </tr>
-        </table>
+        <div class="menu-overview menu-definitions">
+            <a [KONTENLINK]>
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#konten"></use></svg>
+                <span>{|Gesch&auml;ftskonten|}</span>
+            </a>
+            <a [KOSTENSTELLENLINK]>
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#kostenstellen"></use></svg>
+                <span>{|Kostenstellen|}</span>
+            </a>
+            <a [KONTORAHMENLINK]>
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#kontorahmen"></use></svg>
+                <span>{|Kontenrahmen|}</span>
+            </a>
+            <a [ZOLLTARIFNUMMERLINK]>
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#zolltarifnummer"></use></svg>
+                <span>{|Zolltarifnummer|}</span>
+            </a>
+            <a href="index.php?module=versandarten&amp;action=list">
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#versandarten"></use></svg>
+                <span>{|Versandarten|}</span>
+            </a>
+            <a href="index.php?module=zahlungsweisen&amp;action=list">
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#zahlungsweisen"></use></svg>
+                <span>{|Zahlungsweisen|}</span>
+            </a>
+            <a [LIEFERBEDINGUNGENLINK]>
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#lieferbedingungen"></use></svg>
+                <span>{|Lieferbedingungen|}</span>
+            </a>
+            <a href="index.php?module=mahnwesen&amp;action=einstellungen">
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#mahnwesen--einstellungen"></use></svg>
+                <span>{|Mahnwesen|}</span>
+            </a>
+            <a href="index.php?module=smarty_templates&amp;action=list">
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#smarty_templates"></use></svg>
+                <span>{|Smarty Templates|}</span>
+            </a>
+            <a href="index.php?module=steuersaetze&amp;action=list">
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#steuersaetze"></use></svg>
+                <span>{|Steuers&auml;tze|}</span>
+            </a>
+        </div>
     </fieldset>
 </div>
-
 <div class="inside">
-    <fieldset>
+    <fieldset class="menu-section">
         <legend>{|Online-Shop|}</legend>
-        <table width="800" border="0" align="center">
-            <tr align="center">
-                <td width="25%">
-                    <a href="index.php?module=onlineshops&action=list"><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_20.gif" border="0" width="30%" /></a>
-                </td>
-                <!--<td width="25%"><a href="index.php?module=inhalt&action=list"><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_21.gif" border="0" width="30%"></a></td>-->
-                <!--<td width="25%"><a href="index.php?module=artikelgruppen&action=list"><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_15.gif" border="0" width="30%"></a></td>-->
-                <td width="25%"></td>
-                <td width="25%"></td>
-                <td width="25%"></td>
-            </tr>
-            <tr align="center">
-                <td><a href="index.php?module=onlineshops&action=list">Online-Shops</a></td>
-                <!--<td><a href="index.php?module=inhalt&action=list">Online-Shop Content</a></td>-->
-                <!--<td><a href="index.php?module=artikelgruppen&action=list">Artikelgruppen (Shop)</a></td>-->
-                <td></td>
-            </tr>
-        </table>
+        <div class="menu-overview menu-shop">
+            <a href="index.php?module=onlineshops&amp;action=list">
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#onlineshops"></use></svg>
+                <span>Online-Shops</span>
+            </a>
+        </div>
     </fieldset>
 </div>
-
 <div class="inside">
-    <fieldset>
+    <fieldset class="menu-section">
         <legend>{|System|}</legend>
-        <table width="800" border="0" align="center">
-            <tr align="center">
-                <td width="25%">
-                    <a href="index.php?module=prozessstarter&action=list"><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_22.gif" border="0" width="30%" /></a>
-                </td>
-                <td width="25%">
-                    <a href="index.php?module=protokoll&action=list"><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_22.gif" border="0" width="30%" /></a>
-                </td>
-                <td width="25%">
-                    <a href="index.php?module=log&action=list"><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_22.gif" border="0" width="30%" /></a>
-                </td>
-                <td width="25%">
-                    <a href="index.php?module=api_account&action=list"><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_25.gif" border="0" width="30%" /></a>
-                </td>
-            </tr>
-
-            <tr align="center">
-                <td><a href="index.php?module=prozessstarter&action=list">{|Prozessstarter|}</a></td>
-                <td><a href="index.php?module=protokoll&action=list">{|Protokoll|}</a></td>
-                <td><a href="index.php?module=log&action=list">{|Log|}</a></td>
-                <td><a href="index.php?module=api_account&action=list">{|API-Account|}</a></td>
-            </tr>
-        </table>
-        <table width="800" border="0" align="center">
-            <tr align="center">
-                <td width="25%">
-                    <a href="index.php?module=etiketten&action=list"><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_14.gif" border="0" width="30%" /></a>
-                </td>
-                <td width="25%" style="position: relative;">
-                    <a [UEBERSETZUNGENLINK]><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_14.gif" border="0" width="30%" /></a>[GREYUEBERSETZUNGEN]
-                </td>
-                <td width="25%" style="position: relative;">
-                    <a [ARBEITSFREIETAGELINK]><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_14.gif" border="0" width="30%" /></a>[GREYARBEITSFREIETAGE]
-                </td>
-                <td width="25%">
-                    <a href="index.php?module=drucker&action=list"><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_24.gif" border="0" width="30%" /></a>
-                </td>
-            </tr>
-
-            <tr align="center">
-                <td><a href="index.php?module=etiketten&action=list">{|Etiketten|}</a></td>
-                <td><a [UEBERSETZUNGENLINK]>{|&Uuml;bersetzungen|}</a></td>
-                <td width="25%"><a [ARBEITSFREIETAGELINK]>{|Arbeitsfreie Tage|}</a></td>
-                <td><a href="index.php?module=drucker&action=list">{|Drucker|}</a></td>
-            </tr>
-        </table>
-        <table width="800" border="0" align="center">
-            <tr align="center">
-                <td width="25%">
-                    <a href="index.php?module=welcome&action=info"><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_23.gif" border="0" width="30%" /></a>
-                </td>
-                <td width="25%">
-                    <a href="index.php?module=adapterbox&action=list"><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_25.gif" border="0" width="30%" /></a>
-                </td>
-                <td width="25%">
-                    <a href="index.php?module=datei_stichwortvorlagen&action=list"><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_23.gif" border="0" width="30%" /></a>
-                </td>
-                <td width="25%">
-                    <a href="index.php?module=dateien&action=list"><img src="./themes/[THEME]/images/einstellungen/Icons_dunkel_27.gif" border="0" width="30%" /></a>
-                </td>
-            </tr>
-            <tr align="center">
-                <td><a href="index.php?module=welcome&action=info">{|Lizenz|}</a></td>
-                <td><a href="index.php?module=adapterbox&action=list">{|Adapterbox|}</a></td>
-                <td><a href="index.php?module=datei_stichwortvorlagen&action=list">{|Dateistichw&ouml;rter|}</a></td>
-                <td><a href="index.php?module=dateien&action=list">{|Dateien|}</a></td>
-                <td></td>
-            </tr>
-        </table>
+        <div class="menu-overview menu-system">
+            <a href="index.php?module=prozessstarter&amp;action=list">
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#prozessstarter"></use></svg>
+                <span>{|Prozessstarter|}</span>
+            </a>
+            <a href="index.php?module=protokoll&amp;action=list">
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#protokoll"></use></svg>
+                <span>{|Protokoll|}</span>
+            </a>
+            <a href="index.php?module=log&amp;action=list">
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#log"></use></svg>
+                <span>{|Log|}</span>
+            </a>
+            <a href="index.php?module=api_account&amp;action=list">
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#api_account"></use></svg>
+                <span>{|API-Account|}</span>
+            </a>
+            <a href="index.php?module=etiketten&amp;action=list">
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#etiketten"></use></svg>
+                <span>{|Etiketten|}</span>
+            </a>
+            <a [UEBERSETZUNGENLINK]>
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#uebersetzung"></use></svg>
+                <span>{|&Uuml;bersetzungen|}</span>
+            </a>
+            <a [ARBEITSFREIETAGELINK]>
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#arbeitsfreietage"></use></svg>
+                <span>{|Arbeitsfreie Tage|}</span>
+            </a>
+            <a href="index.php?module=drucker&amp;action=list">
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#drucker"></use></svg>
+                <span>{|Drucker|}</span>
+            </a>
+            <a href="index.php?module=welcome&amp;action=info">
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#welcome--info"></use></svg>
+                <span>{|Lizenz|}</span>
+            </a>
+            <a href="index.php?module=adapterbox&amp;action=list">
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#adapterbox"></use></svg>
+                <span>{|Adapterbox|}</span>
+            </a>
+            <a href="index.php?module=datei_stichwortvorlagen&amp;action=list">
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#datei_stichwortvorlagen"></use></svg>
+                <span>{|Dateistichw&ouml;rter|}</span>
+            </a>
+            <a href="index.php?module=dateien&amp;action=list">
+                <svg aria-hidden="true"><use href="./themes/[THEME]/images/menu-icons.svg#dateien"></use></svg>
+                <span>{|Dateien|}</span>
+            </a>
+        </div>
     </fieldset>
 </div>
 [SETTINGMODULES]
-
-<br />
-<br />
-

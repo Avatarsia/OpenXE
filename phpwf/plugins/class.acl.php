@@ -94,6 +94,9 @@ class Acl
     }
 
     if($this->app->User->GetID() > 0) {
+      if ($module === 'hauptmenu' && $action === 'bereich') {
+        return true;
+      }
       if($module==='ajax') {
         return true;
       }

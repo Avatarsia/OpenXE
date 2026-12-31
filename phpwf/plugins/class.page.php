@@ -18,7 +18,15 @@
 class Page 
 {
   var $engine;
+  private ?array $sidebarNavigation = null;
+
+  public function getSidebarNavigation(): array
+  {
+    return $this->sidebarNavigation ??= $this->CreateNavigation($this->app->erp->Navigation(), true) ?? [];
+  }
+
   /** @var Application $app */
+  public $app;
 
   /**
    * Page constructor.
@@ -82,6 +90,16 @@ class Page
    */
   public function getSelectionKeysByModuleAction($menu, $module, $action)
   {
+    if ($module === 'hauptmenu' && $action === 'bereich') {
+      $top = $this->app->Secure->GetGET('top');
+      foreach ($menu as $key => $entry) {
+        if ($top === base64_encode($entry['first'][0]) && !empty($entry['sec'])) {
+          return [$key, -1];
+        }
+      }
+      return [-1, -1];
+    }
+
     $moduleKey = -1;
     $actionKey = -1;
     $moduleKey3 = -1;
@@ -157,7 +175,7 @@ class Page
             $main['original_title'] = $value['first'][0];
           }
           else {
-            if($aktmodule == $value['first'][1]) {
+            if($aktmodule == $value['first'][1] && $aktmodule !== 'hauptmenu') {
               $main['active'] = true;
             }
             $main['module'] = $value['first'][1];
@@ -193,7 +211,7 @@ class Page
             }
             else {
               $sec['module'] = $secnav[1];
-              $sec['link'] = 'href="index.php?module='.$secnav[1].'&top='.base64_encode($value['first'][0]);
+              $sec['link'] = 'index.php?module='.$secnav[1].'&top='.base64_encode($value['first'][0]);
               $sec['original_title'] = $secnav[0];
               $sec['title'] = $this->app->Tpl->pruefeuebersetzung($secnav[0],'menu');
               $breadCrumb[] = [
@@ -211,13 +229,22 @@ class Page
             }
           }
         }
+        // Decide only after permissions, navigation hooks and duplicate removal.
+        if (count($main['sec']) === 1) {
+          $main['link'] = $main['sec'][0]['link'];
+        } elseif (count($main['sec']) > 1) {
+          $main['link'] = 'index.php?module=hauptmenu&action=bereich&top='.rawurlencode(base64_encode($value['first'][0]));
+        } elseif ($value['first'][1] !== '' && !in_array($value['first'][2], ['', 'main', 'direktzugriff'], true)) {
+          $main['link'] = 'index.php?module='.$value['first'][1].'&action='.$value['first'][2];
+        }
+        $main['direct'] = $value['first'][2] === 'direktzugriff';
         $jsonMenu[] = $main;
       }
       if($returnJson) {
         return $jsonMenu;
       }
 
-      $this->drawMenu($menu, $aktmodulekey, $aktmodule, $aktactionkey);
+      $this->drawMenu($jsonMenu, $aktmodule);
       $this->app->Tpl->Add(
         'BODYENDE',
         '<script id="mainMenuJson" type="application/json">'.json_encode($jsonMenu).'</script>'
@@ -229,72 +256,37 @@ class Page
     }
   }
 
-  /**
-   * @param array  $menu
-   * @param string $aktmodulekey
-   * @param string $aktmodule
-   * @param int    $aktactionkey
-   */
-  public function drawMenu($menu, $aktmodulekey, $aktmodule, $aktactionkey) {
-    foreach($menu as $key=>$value){
-      $aktiv = 0;
-      if($value['first'][2]!=='direktzugriff') {
-        if($aktmodulekey == $key) {
-          $aktiv = 1;
-        }
-
-        if($value['first'][2]!='') {
-          $this->app->Tpl->Set('FIRSTNAV',' href="#">'.$this->app->Tpl->pruefeuebersetzung($value['first'][0],'menu').'</a>');
-          if($aktiv) {
-            $this->app->Tpl->Set('FIRSTNAVCLASS','active');
-          }
-          else{
-            $this->app->Tpl->Set('FIRSTNAVCLASS','');
-          }
-        }
-        else {
-          if($aktmodule == $value['first'][1]) {
-            $this->app->Tpl->Set('FIRSTNAVCLASS','active');
-          }
-          else {
-            $this->app->Tpl->Set('FIRSTNAVCLASS','');
-          }
-          $this->app->Tpl->Set('FIRSTNAV',' href="index.php?module='.$value['first'][1].'&top='.base64_encode($value['first'][0]).'" >'.$this->app->Tpl->pruefeuebersetzung($value['first'][0],'menu').'</a>');
-        }
+  // The mobile menu uses the same links, labels and selection as the sidebar.
+  private function drawMenu(array $menu, string $aktmodule): void
+  {
+    foreach ($menu as $value) {
+      $class = $value['direct'] ? 'navnichtdirekt' : ($value['active'] ? 'active' : '');
+      $title = htmlspecialchars($value['title'], ENT_QUOTES, 'UTF-8', false);
+      $link = htmlspecialchars($value['link'] ?? '#', ENT_QUOTES, 'UTF-8');
+      $firstNav = ' href="'.$link.'">'.$title.'</a>';
+      if (count($value['sec']) > 1) {
+        $firstNav .= '<button type="button" class="mainmenu-expand" aria-expanded="false" aria-label="'
+          .$this->app->Tpl->pruefeuebersetzung('Untermen&uuml;').': '.$title.'"></button>';
       }
-      else {
-        if($value['first'][2]!="") {
-          $this->app->Tpl->Set('FIRSTNAVCLASS','navnichtdirekt');
-          $this->app->Tpl->Set('FIRSTNAV','  href="#" >'.$this->app->Tpl->pruefeuebersetzung($value['first'][0],'menu').'</a>');
-        }
-      }
-
+      $this->app->Tpl->Set('FIRSTNAV', $firstNav);
+      $this->app->Tpl->Set('FIRSTNAVCLASS', $class);
       $this->app->Tpl->Parse('NAV','firstnav.tpl');
-      if(isset($value['sec']) && count($value['sec'])>0){
+      if (!empty($value['sec'])) {
         $this->app->Tpl->Add('NAV','<ul class="submenu">');
-        foreach($value['sec'] as $key2 => $secnav){
-          if($secnav[2]!='') {
-            $this->app->Tpl->Set('SECNAV','  href="index.php?module='.$secnav[1].'&action='.$secnav[2].'&top='.base64_encode($value['first'][0]).'">'.$this->app->Tpl->pruefeuebersetzung($secnav[0],'menu').'</a>');
-            if($aktmodule == $secnav[1]) {
-              $this->app->Tpl->Set('BREADCRUMB','<a href="index.php?module='.$secnav[1].'&action='.$secnav[2].'&top='.base64_encode($value['first'][0]).'">'.$this->app->Tpl->pruefeuebersetzung($secnav[0],'menu').'</a>&nbsp;&#9658;&nbsp;');
-            }
+        foreach ($value['sec'] as $secnav) {
+          $link = htmlspecialchars($secnav['link'], ENT_QUOTES, 'UTF-8');
+          $title = htmlspecialchars($secnav['title'], ENT_QUOTES, 'UTF-8', false);
+          $secNav = ' href="'.$link.'">'.$title.'</a>';
+          $this->app->Tpl->Set('SECNAV', $secNav);
+          if ($aktmodule == $secnav['module'] || empty($secnav['action'])) {
+            $this->app->Tpl->Set('BREADCRUMB', '<a'.$secNav.'&nbsp;&#9658;&nbsp;');
           }
-          else {
-            $this->app->Tpl->Set('SECNAV',' href="index.php?module='.$secnav[1].'&top='.base64_encode($value['first'][0]).'">'.$this->app->Tpl->pruefeuebersetzung($secnav[0],'menu').'aa</a>');
-            $this->app->Tpl->Set('BREADCRUMB','<a href="index.php?module='.$secnav[1].'&top='.base64_encode($value['first'][0]).'">'.$secnav[0].'aa</a>&nbsp;&#9658;&nbsp;');
-          }
-
-          if($aktmodulekey == $key && $aktactionkey == $key2)
-          {
-            $this->app->Tpl->Set('SECNAVCLASS','active');
-          }
-          else {
-            $this->app->Tpl->Set('SECNAVCLASS','');
-          }
+          $this->app->Tpl->Set('SECNAVCLASS', $secnav['active'] ? 'active' : '');
           $this->app->Tpl->Parse('NAV','secnav.tpl');
         }
-        $this->app->Tpl->Add('NAV','</ul></li>');
+        $this->app->Tpl->Add('NAV','</ul>');
       }
+      $this->app->Tpl->Add('NAV','</li>');
     }
   }
 

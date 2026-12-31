@@ -50,6 +50,7 @@ SPDX-License-Identifier: LicenseRef-EGPL-3.1
   <script type="text/javascript" src="./js/chart-helper.js?v=2" ></script>
     <script type="text/javascript" src="./js/textvorlagen.js"></script>
     <script type="text/javascript" src="./js/sidebar.js"></script>
+    <link rel="stylesheet" href="./themes/[THEME]/css/menu-overview.css?v=1">
 
 	<link href="./css/bootstrap.min.css?v=4" rel="stylesheet" type="text/css" media="screen">
 	<link href="./css/bootstrap-mobile.css?v=2" rel="stylesheet" type="text/css" media="screen">
@@ -97,7 +98,7 @@ $(document).ready(function() {
 });
 
 </script>
-     <script src="./themes/[THEME]/js/scripts.js?v=4"></script>
+     <script src="./themes/[THEME]/js/scripts.js?v=5"></script>
 [ADDITIONALJAVASCRIPT]
 <style>
 [YUICSS]
@@ -257,7 +258,7 @@ $(document).ready(function() {
 							</svg>
 						</span>
 					</label>
-					<input type="button" value="addfav" id="addfav" data-link="index.php?module=[MODULE]&action=[ACTION]&id=[ID]" data-name="[FAVMODULENAME]" />
+					<input type="button" value="addfav" id="addfav" data-link="index.php?module=[MODULE]&action=[ACTION]&id=[ID][FAVMENUTOP]" data-name="[FAVMODULENAME]" />
 					<label for="addfav">
 						<span class="icon">
 							<svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
