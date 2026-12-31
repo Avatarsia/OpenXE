@@ -26,7 +26,7 @@ After fetching both remotes, configuration is loaded directly from the fetched
 used, so a manifest change takes effect in the next manually requested build.
 
 `.github/integration-dependencies.json` declares the first and last branches
-and five kinds of checks for the 22 topics.
+and five kinds of checks for the 23 topics.
 
 - `requires` checks both manifest order and Git ancestry.
 - `after` checks order only. The API calls WooCommerce services at runtime

@@ -29,4 +29,5 @@ feature/dhl-rest-tracking
 # Logo upload, sizing and stationery layout
 themen/briefpapier
 
+beta114/feature/kommunikationszentrale
 beta114/config/production-remote-override
