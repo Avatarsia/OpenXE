@@ -1,0 +1,409 @@
+/* Upgrader - die Schrift des OpenXE-Themes bleibt ausserhalb des Formulars unveraendert. */
+#upgrade-form {
+    --upg-text: #192738;
+    --upg-muted: #526379;
+    --upg-surface: #fff;
+    --upg-alt: #f0f4f9;
+    --upg-border: #d7dfea;
+    --upg-control: #acbbcd;
+    --upg-accent: #155aab;
+    --upg-primary: #155caa;
+    --upg-success: #176637;
+    --upg-success-bg: #e4f5ea;
+    --upg-warning: #894a05;
+    --upg-warning-bg: #fff2d9;
+    --upg-error: #ac2727;
+    --upg-error-bg: #ffebeb;
+    --upg-gap: 1.1em;
+    --upg-pad: 1.3em;
+    --upg-mono: Consolas, "Liberation Mono", monospace;
+
+    display: grid;
+    grid-template-columns: minmax(0, 2.2fr) minmax(20em, 1fr);
+    gap: var(--upg-gap);
+    align-items: start;
+    width: calc(100% - clamp(0px, 5vw - 56px, 120px));
+    max-width: 118em;
+    margin: .75em auto 0;
+    font: 400 clamp(15px, 8px + .45vw, 25px)/1.45 "Segoe UI", "Inter", Arial, sans-serif;
+    color: var(--upg-text);
+    overflow-wrap: anywhere;
+}
+
+html.openXeDarkMode #upgrade-form {
+    --upg-text: #edf1f8;
+    --upg-muted: #b7c1d3;
+    --upg-surface: #1e2230;
+    --upg-alt: #292f40;
+    --upg-border: #383f52;
+    --upg-control: #535f78;
+    --upg-accent: #95c7ff;
+    --upg-primary: #2065b1;
+    --upg-success: #70dea2;
+    --upg-success-bg: #183a32;
+    --upg-warning: #f6c56a;
+    --upg-warning-bg: #42351f;
+    --upg-error: #ff9a9a;
+    --upg-error-bg: #4b262e;
+}
+
+#upgrade-form,
+#upgrade-form * {box-sizing: border-box;}
+#upgrade-form [hidden],
+#upgrade-form p:empty {display: none !important;}
+#upgrade-form :focus-visible {
+    outline: 3px solid var(--upg-accent);
+    outline-offset: 3px;
+}
+
+#upgrade-form .cockpit-main,
+#upgrade-form .cockpit-side,
+#upgrade-form .card {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--upg-gap);
+}
+
+#upgrade-form .card,
+#upgrade-form .help-card {
+    border: 1px solid var(--upg-border);
+    border-radius: .65em;
+    padding: var(--upg-pad);
+    background: var(--upg-surface);
+    color: var(--upg-text);
+    gap: .9em;
+}
+
+#upgrade-form h2,
+#upgrade-form h3,
+#upgrade-form p,
+#upgrade-form dl,
+#upgrade-form dd {
+    margin: 0;
+    padding: 0;
+    font: inherit;
+    color: inherit;
+}
+#upgrade-form h2,
+#upgrade-form h3 {
+    font-size: 1.18em;
+    font-weight: 650;
+    line-height: 1.25;
+}
+#upgrade-form h2 {font-size: 1.52em;}
+#upgrade-form code {
+    padding: 0;
+    background: none;
+    color: inherit;
+    font: 1em/1.4 var(--upg-mono);
+    white-space: normal;
+}
+
+/* Formular und Werkzeugleisten */
+#upgrade-form button,
+#upgrade-form a.log-download,
+#upgrade-form select,
+#upgrade-form #log-search {
+    min-width: 0;
+    max-width: 100%;
+    min-height: 2.45em;
+    height: auto;
+    margin: 0;
+    padding: .5em .9em;
+    border-radius: .4em;
+    border: 1px solid var(--upg-control);
+    background: var(--upg-surface);
+    color: var(--upg-text);
+    font: inherit;
+    line-height: 1.3;
+}
+#upgrade-form button,
+#upgrade-form a.log-download {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .45em;
+    font-size: .94em;
+    font-weight: 600;
+    text-decoration: none;
+    white-space: normal;
+    cursor: pointer;
+}
+#upgrade-form svg {
+    width: 1.2em;
+    height: 1.2em;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    flex: none;
+}
+#upgrade-form button:hover,
+#upgrade-form .log-download:hover {
+    color: var(--upg-accent);
+    border-color: var(--upg-accent);
+    background: var(--upg-alt);
+}
+#upgrade-form .step-btn {
+    font-size: 1em;
+    padding: .7em 1.15em;
+}
+#upgrade-form .btn-upgrade-primary {
+    background: var(--upg-primary);
+    color: #fff;
+    border-color: transparent;
+}
+#upgrade-form .btn-upgrade-primary:hover {background: #134e92;}
+#upgrade-form button:disabled {opacity: .68; cursor: wait;}
+#upgrade-form .is-loading svg {display: none;}
+#upgrade-form #refresh-btn {
+    flex: none;
+    padding: .48em;
+    font-size: 1em;
+    min-height: 0;
+    color: var(--upg-accent);
+}
+
+#upgrade-form .cockpit-top,
+#upgrade-form .cockpit-status,
+#upgrade-form .cockpit-actions,
+#upgrade-form .log-head-row,
+#upgrade-form .log-head-left,
+#upgrade-form .log-head-actions,
+#upgrade-form .log-toolbar,
+#upgrade-form .log-filters {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .7em;
+}
+#upgrade-form .cockpit-top,
+#upgrade-form .log-head-row,
+#upgrade-form .log-toolbar {justify-content: space-between;}
+#upgrade-form .cockpit-top {flex-wrap: nowrap;}
+#upgrade-form .cockpit-status {gap: .6em;}
+#upgrade-form .cockpit-status h2 {margin-right: .4em;}
+#upgrade-form .cockpit-error h2,
+#upgrade-form .diag-section-error h3 {color: var(--upg-error);}
+#upgrade-form .cockpit-warning h2,
+#upgrade-form .diag-section-warning h3,
+#upgrade-form .branch-warning {color: var(--upg-warning);}
+#upgrade-form .cockpit-success h2 {color: var(--upg-success);}
+#upgrade-form .cockpit-sub {max-width: 80ch;}
+#upgrade-form .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: .48em;
+    padding: .35em .72em;
+    border-radius: .45em;
+    font-size: .92em;
+    font-weight: 600;
+    color: var(--upg-muted);
+    background: var(--upg-alt);
+}
+#upgrade-form .pill > span {
+    padding-right: .55em;
+    border-right: 1px solid currentColor;
+    font-weight: 400;
+}
+#upgrade-form .pill-success {background: var(--upg-success-bg); color: var(--upg-success);}
+#upgrade-form .pill-warning {background: var(--upg-warning-bg); color: var(--upg-warning);}
+#upgrade-form .pill-error {background: var(--upg-error-bg); color: var(--upg-error);}
+#upgrade-form .cockpit-actions label {
+    display: inline-flex;
+    align-items: center;
+    gap: .5em;
+    cursor: pointer;
+    margin: 0 0 0 .45em;
+    font: inherit;
+    font-size: .94em;
+}
+#upgrade-form input[type="checkbox"],
+#upgrade-form input[type="radio"] {
+    width: 1.1em;
+    height: 1.1em;
+    margin: 0;
+    font-size: inherit;
+    accent-color: var(--upg-primary);
+}
+#upgrade-form .force-highlight {
+    padding: .4em .6em;
+    background: var(--upg-warning-bg);
+    color: var(--upg-warning);
+    border: 1px solid currentColor;
+    border-radius: .35em;
+}
+
+/* Schema, SQL-Fehler und lokale Dateien */
+#upgrade-form .diag-section {min-width: 0;}
+#upgrade-form .diag-section h3 {margin-bottom: .75em;}
+#upgrade-form .diag-table-wrap,
+#upgrade-form .branch-list {
+    overflow: auto;
+    max-height: 38vh;
+}
+#upgrade-form table {
+    width: 100%;
+    margin: 0;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 1em;
+    line-height: 1.4;
+    color: inherit;
+}
+#upgrade-form th,
+#upgrade-form td {
+    padding: .59em .8em;
+    border: 0;
+    border-bottom: 1px solid var(--upg-border);
+    text-align: left;
+    vertical-align: top;
+    font: inherit;
+    color: inherit;
+    overflow-wrap: anywhere;
+}
+#upgrade-form th {
+    position: sticky;
+    top: 0;
+    background: var(--upg-alt);
+    color: var(--upg-muted);
+    font-weight: 600;
+    font-size: .93em;
+    white-space: nowrap;
+}
+#upgrade-form .diag-table {min-width: 43em;}
+#upgrade-form .diag-table td:first-child {font-weight: 600;}
+#upgrade-form .diag-table tr:hover td {background: var(--upg-alt);}
+#upgrade-form .diag-file-list {margin: .5em 0 0; padding-left: 1.3em;}
+#upgrade-form .diag-note,
+#upgrade-form .side-note,
+#upgrade-form .log-meta,
+#upgrade-form #rollback-subject {
+    font-size: .94em;
+    color: var(--upg-muted);
+}
+#upgrade-form .diag-stale-note {color: var(--upg-warning);}
+
+/* Quelle, Rollback und Hilfe */
+#upgrade-form .kv-grid {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    align-items: baseline;
+    gap: .68em 1.25em;
+    padding-top: .9em;
+    border-top: 1px solid var(--upg-border);
+}
+#upgrade-form dt {color: var(--upg-muted); font-weight: 400;}
+#upgrade-form dd {font-variant-numeric: tabular-nums;}
+#upgrade-form dd code {color: var(--upg-accent); margin-right: .4em;}
+#upgrade-form .branch-list {margin-top: .6em;}
+#upgrade-form .branch-table {font-size: .92em;}
+#upgrade-form .branch-table :is(th,td) {padding: .5em .35em;}
+#upgrade-form .branch-table th {white-space: normal;}
+#upgrade-form #rollback-tag {
+    width: 100%;
+    background-color: var(--upg-alt);
+    font-family: var(--upg-mono);
+    padding: .6em;
+}
+#upgrade-form #rollback-subject {margin-top: .45em;}
+#upgrade-form .btn-rollback {
+    width: 100%;
+    color: var(--upg-warning);
+    border-color: currentColor;
+    padding: .68em 1em;
+    font-size: 1em;
+}
+#upgrade-form .btn-rollback:hover {background: var(--upg-warning-bg);}
+#upgrade-form .help-card {padding-block: 1em;}
+#upgrade-form summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--upg-accent);
+}
+#upgrade-form .help-body p {margin-top: .7em;}
+#upgrade-form .help-body code {color: var(--upg-accent);}
+
+/* Protokoll */
+#upgrade-form .log-head-left {align-items: baseline;}
+#upgrade-form .log-meta span {white-space: nowrap; margin-left: .4em;}
+#upgrade-form .log-head-actions,
+#upgrade-form .log-filters {gap: .4em;}
+#upgrade-form .log-filter-btn {
+    background: transparent;
+    border-color: transparent;
+    color: var(--upg-muted);
+}
+#upgrade-form .log-filter-btn:hover {color: var(--upg-text);}
+#upgrade-form .log-filter-btn.is-active {
+    background: var(--upg-alt);
+    color: var(--upg-accent);
+    border-color: var(--upg-control);
+}
+#upgrade-form #log-search {
+    flex: 1 1 13em;
+    max-width: 21em;
+    font-size: .94em;
+    background: var(--upg-alt);
+}
+#upgrade-form #log-search::placeholder {color: var(--upg-muted); opacity: 1;}
+#upgrade-form .log-box {
+    background: #101622;
+    color: #dce5f2;
+    border-radius: .45em;
+    padding: .9em 1.1em;
+    max-height: clamp(14em, 34vh, 30em);
+    overflow: auto;
+    font: 1em/1.5 var(--upg-mono);
+    white-space: pre-wrap;
+    tab-size: 4;
+}
+#upgrade-form .log-box-expanded {max-height: 75vh;}
+#upgrade-form .log-line-section {color: #87d6ff; font-weight: 700;}
+#upgrade-form .log-line-error {color: #ffacac; background: #49232c; font-weight: 700;}
+#upgrade-form .log-line-warn {color: #ffcf73;}
+#upgrade-form .log-line-success {color: #78e2ae;}
+
+@keyframes upg-spin {
+    to {transform: rotate(360deg);}
+}
+@media (prefers-reduced-motion: no-preference) {
+    #upgrade-form .is-loading::before {
+        content: "";
+        width: 1em;
+        height: 1em;
+        border: 2px solid currentColor;
+        border-right-color: transparent;
+        border-radius: 50%;
+        animation: upg-spin .75s linear infinite;
+    }
+}
+
+@media (min-width: 1101px) and (max-height: 1300px) {
+    #upgrade-form {--upg-pad: 1em; --upg-gap: .85em;}
+    #upgrade-form .card {gap: .75em;}
+    #upgrade-form .diag-table :is(th,td) {padding-block: .45em;}
+    #upgrade-form .log-box {max-height: 29vh;}
+    #upgrade-form .log-box-expanded {max-height: 75vh;}
+}
+@media (max-width: 1100px) {
+    #upgrade-form {
+        grid-template-columns: minmax(0, 1fr);
+        --upg-pad: 1em;
+        --upg-gap: .85em;
+    }
+}
+@media (max-width: 760px) {
+    #upgrade-form {margin-top: 0;}
+    #upgrade-form .cockpit-top {align-items: flex-start;}
+    #upgrade-form .cockpit-status h2 {width: 100%;}
+    #upgrade-form .step-btn,
+    #upgrade-form #log-search {width: 100%; max-width: none;}
+    #upgrade-form .cockpit-actions label {margin-left: 0;}
+    #upgrade-form .log-filters {gap: .25em;}
+    #upgrade-form .log-meta span {display: block; margin: .25em 0 0;}
+    #upgrade-form .log-filter-btn {padding-inline: .5em;}
+    #upgrade-form .kv-grid {column-gap: .7em;}
+}
