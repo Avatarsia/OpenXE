@@ -1,0 +1,58 @@
+#kommunikation-anruf[hidden], #kommunikation-anruf p:empty { display: none !important; }
+#kommunikation-anruf {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: 9999;
+    box-sizing: border-box;
+    width: min(358px, 100vw - 32px);
+    max-height: 65vh;
+    overflow: auto;
+    padding: 16px;
+    background: #f1faf7;
+    color: #162f46;
+    border: 1px solid #9dcfc2;
+    border-left: 4px solid #086958;
+    border-radius: 9px;
+    box-shadow: 0 6px 24px rgb(22 47 70 / 18%);
+    text-align: left;
+    font: 14px/1.45 "Segoe UI", sans-serif;
+    overflow-wrap: anywhere;
+}
+#kommunikation-anruf small { display: block; color: #086958; font: 600 13px/1.4 "Segoe UI", sans-serif; }
+#kommunikation-anruf strong { display: block; margin: 4px 0; color: inherit; font: 650 19px/1.3 "Segoe UI", sans-serif; }
+#kommunikation-anruf p { margin: 0; color: #425870; font: inherit; white-space: pre-line; }
+#kommunikation-anruf div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+#kommunikation-anruf button {
+    background: #086958;
+    color: white;
+    padding: 8px 12px;
+    margin: 0;
+    height: auto;
+    width: auto;
+    font: 600 14px/1.4 "Segoe UI", sans-serif;
+    text-transform: none;
+    white-space: normal;
+    border: 0;
+    border-radius: 6px;
+    box-shadow: none;
+    cursor: pointer;
+}
+#kommunikation-anruf button:last-child { background: transparent; color: #086958; }
+#kommunikation-anruf button:hover { text-decoration: underline; }
+#kommunikation-anruf button:focus-visible { outline: 2px solid #095da6; outline-offset: 2px; }
+html.openXeDarkMode #kommunikation-anruf {
+    color-scheme: dark;
+    background: #183533;
+    color: var(--text-strong, #e6e8ee);
+    border-color: #498b7e;
+    border-left-color: #79dfc7;
+    box-shadow: 0 6px 24px var(--shadow, rgb(0 0 0 / 60%));
+}
+html.openXeDarkMode #kommunikation-anruf :is(small,button:last-child) { color: #79dfc7; }
+html.openXeDarkMode #kommunikation-anruf p { color: var(--text-body, #d5d9e2); }
+html.openXeDarkMode #kommunikation-anruf button:first-child { background: #79dfc7; color: var(--text-on-accent, #0f1620); }
+html.openXeDarkMode #kommunikation-anruf button:focus-visible { outline-color: var(--accent, #63c3d3); }
+@media print {
+    #kommunikation-anruf { display: none !important; }
+}
