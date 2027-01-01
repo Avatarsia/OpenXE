@@ -7,12 +7,15 @@
  */
 
 use Xentral\Components\Logger\Logger;
+use Xentral\Carrier\DhlRest\AdditionalInsurance;
 use Xentral\Carrier\DhlRest\DhlRestApi;
 use Xentral\Carrier\DhlRest\DhlRestApiException;
+use Xentral\Carrier\DhlRest\DhlTrackingApi;
 use Xentral\Modules\ShippingMethod\Model\AddressType;
 use Xentral\Modules\ShippingMethod\Model\CreateShipmentResult;
 use Xentral\Modules\ShippingMethod\Model\Product;
 use Xentral\Modules\ShippingMethod\Model\Service;
+use Xentral\Modules\ShippingMethod\Model\Shipment;
 use Xentral\Modules\ShippingMethod\Model\ShipmentStatus;
 use Xentral\Modules\ShippingMethod\Model\ShipmentType;
 
@@ -29,6 +32,7 @@ require_once dirname(__DIR__) . '/class.versanddienstleister.php';
 class Versandart_dhl_rest extends Versanddienstleister
 {
 
+    private ?DhlTrackingApi $trackingApi = null;
     protected Logger $logger;
 
     public function __construct(ApplicationCore $app, ?int $id)
@@ -55,7 +59,12 @@ class Versandart_dhl_rest extends Versanddienstleister
                                'info' => 'Passwort des DHL Geschäftskunden-Kontos'],
             'api_key'      => ['typ' => 'text', 'bezeichnung' => 'API Key:',
                                'info' => 'API Key aus dem DHL Developer Portal – anlegen unter <a href="https://developer.dhl.com/" target="_blank">https://developer.dhl.com/</a> DHL Paket DE Versenden (Post & Paket Deutschland) / Parcel DE Shipping (Post & Parcel Germany)'],
+            'tracking_api_key' => ['typ' => 'password', 'bezeichnung' => 'Tracking API Key:',
+                                   'info' => 'DHL Shipment Tracking - Unified. Leer verwendet DHL_TRACKING_API_KEY.'],
             'sandbox'      => ['typ' => 'checkbox', 'bezeichnung' => 'Testumgebung (Sandbox):'],
+
+            'profile'     => ['typ' => 'text', 'bezeichnung' => 'Gruppenprofil:',
+                              'info' => 'Gruppenprofil aus dem DHL Geschäftskundenportal, leer = ' . DhlRestApi::DEFAULT_PROFILE],
 
             'ekp'                  => ['typ' => 'text', 'bezeichnung' => 'EKP',
                                        'info' => '10-stellige DHL Kundennummer'],
@@ -94,7 +103,47 @@ class Versandart_dhl_rest extends Versanddienstleister
             'width'   => ['typ' => 'text', 'bezeichnung' => 'Standard Breite:',  'info' => 'in cm'],
             'height'  => ['typ' => 'text', 'bezeichnung' => 'Standard Höhe:',    'info' => 'in cm'],
             'product' => ['typ' => 'text', 'bezeichnung' => 'Standard Produkt:', 'info' => 'z.B. V01PAK'],
+
+            'insurance_articles' => ['typ' => 'text', 'size' => 60, 'bezeichnung' => 'Versicherung nach Artikel:',
+                                     'info' => 'Artikelnummer=Versicherungssumme in EUR, mehrere mit Semikolon trennen, z.B. 700001=2500; 700002=25000. Steht der Artikel im Lieferschein, wird die Versicherungssumme der Paketmarke vorbelegt (kostenpflichtige DHL Transportversicherung, je Paket).'],
         ];
+    }
+
+    public function ValidateSettings(array &$form): array
+    {
+        if (($form['tracking_api_key'] ?? '') === '********') {
+            $form['tracking_api_key'] = $this->settings->tracking_api_key ?? '';
+        }
+        try {
+            AdditionalInsurance::parseArticleAmounts((string)($form['insurance_articles'] ?? ''));
+        } catch (InvalidArgumentException $e) {
+            return [htmlspecialchars($e->getMessage())];
+        }
+        return [];
+    }
+
+    protected function GetShipmentDefaults(int $lieferscheinId): Shipment
+    {
+        $shipment = parent::GetShipmentDefaults($lieferscheinId);
+        try {
+            $amounts = AdditionalInsurance::parseArticleAmounts((string)($this->settings->insurance_articles ?? ''));
+        } catch (InvalidArgumentException $e) {
+            $this->app->Tpl->addMessage('error', htmlspecialchars($e->getMessage()), false, 'PAGE');
+            return $shipment;
+        }
+        if (!empty($amounts)) {
+            $rows = $this->app->DB->SelectArr(
+                "SELECT DISTINCT a.nummer
+                FROM lieferschein_position lp
+                INNER JOIN artikel a ON a.id = lp.artikel
+                WHERE lp.lieferschein = $lieferscheinId AND lp.menge > 0"
+            );
+            $shipment->insuranceValue = AdditionalInsurance::amountForArticles(
+                $amounts,
+                array_column($rows ?: [], 'nummer')
+            );
+        }
+        return $shipment;
     }
 
     protected function CreateShipment(object $json): CreateShipmentResult
@@ -105,7 +154,7 @@ class Versandart_dhl_rest extends Versanddienstleister
             $payload  = $this->buildShipmentPayload($json);
 
             $this->Log(Logger::DEBUG, 'createShipment request', $payload);
-            $response = $api->createShipment($payload);
+            $response = $api->createShipment($payload, trim($this->settings->profile ?? '') ?: DhlRestApi::DEFAULT_PROFILE);
             $this->Log(Logger::DEBUG, 'createShipment response', $response);
 
             if (is_array($response['status'])) {
@@ -153,6 +202,8 @@ class Versandart_dhl_rest extends Versanddienstleister
                         foreach ($item['validationMessages'] ?? [] as $msg) {
                             $ret->Errors[] = $msg['property']." (".$msg['validationState'].") ".$msg['validationMessage'] ?? 'Unbekannter Fehler';
                         }
+                        // Errors are not displayed for created labels, a rejected service would go unnoticed
+                        $ret->AdditionalInfo = implode(' | ', array_filter([$ret->AdditionalInfo, ...$ret->Errors]));
                     }
                 } else {
                     foreach ($item['validationMessages'] ?? [] as $msg) {
@@ -164,7 +215,7 @@ class Versandart_dhl_rest extends Versanddienstleister
                     }
                 }
             }
-        } catch (DhlRestApiException $e) {
+        } catch (DhlRestApiException | InvalidArgumentException $e) {
             $ret->Errors[] = $e->getMessage();
         }
 
@@ -203,9 +254,29 @@ class Versandart_dhl_rest extends Versanddienstleister
         return $result;
     }
 
+    public function trackingClient(): ?DhlTrackingApi
+    {
+        $apiKey = trim($this->settings->tracking_api_key ?? '');
+        if ($apiKey === '') {
+            $apiKey = trim((string) getenv('DHL_TRACKING_API_KEY'));
+        }
+        if ($apiKey === '' || !empty($this->settings->sandbox)) {
+            return null;
+        }
+        return $this->trackingApi ??= new DhlTrackingApi($apiKey);
+    }
+
     public function GetShipmentStatus(string $tracking): ShipmentStatus|null
     {
-        return null;
+        if (trim($tracking) === '') {
+            return null;
+        }
+        try {
+            return $this->trackingClient()?->getStatus(trim($tracking));
+        } catch (RuntimeException $exception) {
+            $this->logger->warning('DHL shipment tracking: ' . $exception->getMessage());
+            return null;
+        }
     }
 
     // ── private helpers ──────────────────────────────────────────────────────
@@ -237,6 +308,11 @@ class Versandart_dhl_rest extends Versanddienstleister
             'consignee'     => $this->buildConsignee($json),
             'details'       => $this->buildDetails($json),
         ];
+
+        $insurance = AdditionalInsurance::toApiValue($json->insuranceValue ?? null);
+        if ($insurance !== null) {
+            $payload['services'] = ['additionalInsurance' => $insurance];
+        }
 
         $customs = $this->buildCustoms($json->customsDeclaration ?? null);
         if ($customs !== null) {
