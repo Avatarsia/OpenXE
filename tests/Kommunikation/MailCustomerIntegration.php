@@ -107,7 +107,8 @@ $proposal = static function (
     return [
         'op' => 'mailCustomer', 'id' => $id, 'name' => $candidate['name'],
         'version' => $candidate['version'], 'enableMail' => true,
-    ] + (empty($candidate['signature']) ? [] : ['signature' => $candidate['signature']]);
+        'signature' => $candidate['signature'] ?? [], 'manual' => [],
+    ];
 };
 $count = static fn(string $peer): int => (int)$db->fetchValue(
     'SELECT COUNT(*) FROM adresse WHERE email = :peer', compact('peer')
@@ -122,6 +123,7 @@ $storedSignature = static fn(int $id) => $db->fetchValue(
 $details = static fn(int $id) => $db->fetchRow(
     'SELECT strasse, plz, ort, land, telefon, mobil FROM adresse WHERE id = :id', compact('id')
 );
+$editable = static fn(array $input) => $tasks()['mail:' . $input['id']]['candidate']['editable'] ?? null;
 $body = "\r\n-- \r\nNora Beispiel\r\nMusterweg 17\r\n01234 Musterstadt\r\nDeutschland"
     . "\r\nTelefon: +49 30 12345678\r\nMobil: 0151 23456789";
 $signature = [
@@ -130,8 +132,12 @@ $signature = [
 ];
 $peer = "new-$token@example.org";
 $new = $proposal($peer, 'open', 0, $body);
+$check($editable($new) === array_keys($signature), 'Auch erkannte Felder sind bearbeitbar');
 $check(($new['signature'] ?? []) == $signature && json_decode($storedSignature($new['id']), true) == $signature
     && !$count($peer), 'Signatur nur als Vorschlag gespeichert');
+$reject(fn() => $dispatch(array_diff_key($new, ['manual' => true])), 'Alter Tab ohne Auswahl');
+$reject(fn() => $dispatch(array_diff_key($new, ['signature' => true])), 'Unvollstaendige Auswahl');
+$check(!$count($peer) && !$linked($new['id']), 'Keine Uebernahme aus einem alten Tab');
 foreach (['fax' => '03012345678', 'strasse' => '<b>Weg 1</b>', 'telefon' => 'keine Nummer'] as $field => $value) {
     $reject(fn() => $dispatch(['signature' => [$field => $value]] + $new), "Ungueltige Signatur $field");
 }
@@ -179,11 +185,49 @@ $check($db->fetchCol(
 $check(($tasks()['mail:' . $new['id']]['type'] ?? '') === 'reply', 'OpenXE-Offen bleibt offen');
 $reject(fn() => $dispatch($new), 'Wiederholung');
 
+$peer = "manual-$token@example.org";
+$manual = $proposal($peer, 'open');
+$check($manual['signature'] === [] && $editable($manual) === array_keys($signature),
+    'Ohne Signatur alle Felder manuell ergaenzbar');
+foreach ([
+    'Format' => 'telefon', 'Fremdfeld' => ['fax' => '03012345678'], 'Typ' => ['plz' => 12345],
+    'HTML' => ['strasse' => '<b>Weg 1</b>'], 'Telefon' => ['telefon' => 'keine Nummer'],
+    'Land' => ['land' => 'ZZ'], 'Land und PLZ' => ['land' => 'DE', 'plz' => '1234'],
+] as $case => $invalid) {
+    $reject(fn() => $dispatch(['manual' => $invalid] + $manual), "Ungueltige manuelle Eingabe: $case");
+}
+$check(!$count($peer) && !$linked($manual['id']), 'Keine Teilanlage bei ungueltigen manuellen Feldern');
+$manual['manual'] = $signature;
+$result = $dispatch($manual);
+$check($details($result['address']) === $signature && $linked($manual['id']) === $result['address'],
+    'Manuelle Anschrift und Rufnummern ohne Signatur gespeichert');
+
+$peer = "mixed-$token@example.org";
+$mixed = $proposal($peer, 'open', 0, "\r\n--\r\nTestweg 4\r\n1234 Testort");
+$check(($mixed['signature']['plz'] ?? '') === '1234' && isset($mixed['signature']['strasse'])
+    && !isset($mixed['signature']['land']), 'Anschrift ohne Land vorgeschlagen');
+unset($mixed['signature']['strasse']);
+foreach (['strasse' => 'Testweg 5', 'plz' => '2345', 'land' => 'DE'] as $field => $value) {
+    $reject(fn() => $dispatch(['manual' => [$field => $value]] + $mixed), "Signatur nicht umgehen: $field");
+}
+$check(!$count($peer) && !$linked($mixed['id']), 'Gemischte Fehler ohne Teilanlage');
+$mixed['manual'] = ['land' => 'AT', 'telefon' => $signature['telefon']];
+$result = $dispatch($mixed);
+$row = $details($result['address']);
+$check((string)$row['strasse'] === '' && $row['plz'] === '1234' && $row['ort'] === 'Testort'
+    && $row['land'] === 'AT' && $row['telefon'] === $signature['telefon'] && (string)$row['mobil'] === '',
+    'Nur ausgewaehlte Vorschlaege und manuelle Ergaenzungen gespeichert');
+
 $peer = "existing-$token@example.org";
 $existing = $insertContact($peer);
 $db->perform("UPDATE adresse SET ort = 'Anderswo', mobil = '01510000000' WHERE id = :existing", compact('existing'));
 $before = $details($existing);
 $archive = $proposal($peer, 'archive', $existing, $body);
+$check($editable($archive) === ['strasse', 'plz', 'land', 'telefon'], 'Nur leere Bestandsfelder bearbeitbar');
+foreach (['ort', 'mobil'] as $field) {
+    $reject(fn() => $dispatch(['manual' => [$field => $signature[$field]]] + $archive),
+        "Manuell kein Ueberschreiben von $field");
+}
 $check(($archive['signature'] ?? []) === ['telefon' => $signature['telefon']],
     'Widerspruechliche Anschrift und belegte Mobilnummer ausgeschlossen');
 $reject(fn() => $dispatch(['signature' => $signature] + $archive), 'Nicht angebotene Felder im Bestand');
@@ -200,13 +244,16 @@ $check($result['address'] === $existing && $result['number'] !== '' && $count($p
 $check(!isset($tasks()['mail:' . $archive['id']]), 'OpenXE bleibt archiviert');
 
 $out = $proposal("out-$token@example.org", 'archive', 0, $body, 'out');
-$check(!isset($out['signature']) && $storedSignature($out['id']) === null, 'Keine eigene Signatur im Ausgang');
+$check($out['signature'] === [] && $storedSignature($out['id']) === null, 'Keine eigene Signatur im Ausgang');
 $reject(fn() => $dispatch(['signature' => $signature] + $out), 'Keine Signatur nachreichen');
+$check($editable($out) === array_keys($signature), 'Manuelle Eingabe im Ausgang moeglich');
+$result = $dispatch(['manual' => ['mobil' => $signature['mobil']]] + $out);
+$check($details($result['address'])['mobil'] === $signature['mobil'], 'Manuelle Mobilnummer im Ausgang');
 
 $peer = "changed-$token@example.org";
 $id = $insertContact($peer);
 $changed = $proposal($peer, 'open', $id, $body);
-unset($changed['signature']);
+$changed['signature'] = [];
 $db->perform("UPDATE adresse SET telefon = '0300000000' WHERE id = :id", compact('id'));
 $reject(fn() => $dispatch($changed), 'Kontaktdaten seit Vorschlag geaendert');
 $check(!$linked($changed['id']) && $details($id)['telefon'] === '0300000000', 'Neue Telefonnummer geschuetzt');
@@ -226,6 +273,11 @@ foreach (['phone', 'wa'] as $channel) {
          VALUES (:id, :channel, :hash, 1, 710, NOW())', compact('id', 'channel', 'hash')
     );
     $protected = $proposal($peer, 'open', $id, $body);
+    $check($editable($protected) === ['strasse', 'plz', 'ort'], "Nur Anschrift ohne Land bei $channel");
+    foreach (['land', 'telefon', 'mobil'] as $field) {
+        $reject(fn() => $dispatch(['manual' => [$field => $signature[$field]]] + $protected),
+            "Manueller Zugriff auf $field bei $channel gesperrt");
+    }
     $check(!array_intersect_key($protected['signature'] ?? [], array_flip(['land', 'telefon', 'mobil'])),
         "Kontaktfelder bei $channel ausgeschlossen");
     $dispatch($protected);
@@ -240,7 +292,14 @@ $id = $insertContact($peer);
 $db->perform("UPDATE adresse SET land = 'DE' WHERE id = :id", compact('id'));
 $conflict = $proposal($peer, 'open', $id, "\r\n--\r\nTestweg 4\r\n1234 Testort");
 $check((json_decode($storedSignature($conflict['id']), true)['plz'] ?? '') === '1234'
-    && !isset($conflict['signature']), 'Vierstellige PLZ bei bestehendem DE sperrt den Adressblock');
+    && $conflict['signature'] === [], 'Vierstellige PLZ bei bestehendem DE sperrt den Adressblock');
+$check($editable($conflict) === ['strasse', 'plz', 'ort', 'telefon', 'mobil'],
+    'Leere Felder trotz widerspruechlicher Signatur bearbeitbar');
+$reject(fn() => $dispatch(['manual' => ['plz' => '1234']] + $conflict), 'Manuelle PLZ widerspricht Bestand');
+$dispatch(['manual' => ['plz' => '01234', 'ort' => 'Musterstadt']] + $conflict);
+$row = $details($id);
+$check($row['land'] === 'DE' && $row['plz'] === '01234' && $row['ort'] === 'Musterstadt'
+    && (string)$row['strasse'] === '', 'Bestand ohne widerspruechliche Signatur ergaenzt');
 
 foreach (['plz' => '1234', 'land' => 'AT'] as $field => $invalid) {
     $peer = "correct-$field-$token@example.org";

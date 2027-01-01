@@ -40,19 +40,22 @@ def setup(page, dark):
             search: [customer]
         };
         const candidate = {peer: 'test@example.org', name: 'Testbetrieb', version: 'v1', project: 7,
-            choices: {7: 'Testprojekt'}};
+            choices: {7: 'Testprojekt'}, editable: ['strasse', 'plz', 'ort', 'land', 'telefon', 'mobil']};
         window.candidate = {...candidate, signature: {strasse: 'Musterweg 14', plz: '01234', ort: 'Testort',
-            land: 'DE', telefon: '030 23125 001', mobil: '0152 28817386', fax: 'unbekannt'}};
-        for (const [i, proposal] of [window.candidate, {...candidate, existing: true, signature: {mobil: '0152 28817387'}},
-                candidate].entries()) {
+            land: 'DE', telefon: '030 23125 001', fax: 'unbekannt'}};
+        for (const [i, proposal] of [window.candidate,
+                {...candidate, existing: true, editable: ['mobil', 'telefon'],
+                    signature: {mobil: '0152 28817387', ort: 'Geschuetzt'}},
+                candidate, {...candidate, existing: true, editable: []}].entries()) {
             Object.assign(responses.day.tasks[i + 1], {address: 0, type: 'assign', candidate: proposal,
                 text: 'test@example.org\nAnfrage\nViele Gruesse\nTestbetrieb\nMusterweg 14\n01234 Testort'});
         }
         window.submissions = [];
+        window.tasks = responses.day.tasks;
         window.fetch = async (_, options) => {
             const payload = JSON.parse(options.body);
             const {op} = payload;
-            if (op === 'mailCustomer') {
+            if (op === 'mailCustomer' || op === 'answer') {
                 window.submissions.push(payload);
                 return Response.json({ok: false, error: 'Testfehler'});
             }
@@ -69,6 +72,7 @@ def check_layout(page, width, state):
     )].filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName)""")
     assert not overflow, (width, state, overflow)
     if state == "signature":
+        assert root.locator(".kz-signature thead th").nth(1).bounding_box()["width"] <= 175
         return
     record = root.locator(".kz-record").bounding_box()
     panel = root.locator(".kz-panel").bounding_box()
@@ -109,44 +113,107 @@ def check_layout(page, width, state):
 def check_signature(page, width):
     tasks = page.locator(".kz-items .kz-item")
     work = page.locator(".kz-work")
-    fields = work.locator(".kz-signature")
+    fields = work.locator("table.kz-signature")
+    rows = fields.locator("tbody tr[data-key]")
+    header = fields.locator("thead input[type=checkbox]")
+    checked = fields.locator("tbody input[type=checkbox]:checked")
+    submit = work.locator(".kz-primary")
+
+    def value(key):
+        return fields.locator(f"tbody tr[data-key={key}]").locator("input:not([type=checkbox]), select")
+
+    def checkbox(key):
+        return fields.locator(f"tbody tr[data-key={key}] input[type=checkbox]")
+
     tasks.nth(1).click()
-    expect(work.get_by_text("Aus der Signatur")).to_be_visible()
-    expect(fields.locator(".kz-field")).to_have_count(6)
+    expect(rows).to_have_count(6)
+    expect(checked).to_have_count(0)
+    expect(submit).to_have_count(1)
+    expect(submit).to_contain_text("E-Mail freigeben")
     check_layout(page, width, "signature")
-    expect(fields.get_by_label("PLZ")).to_have_value("01234")
-    expect(fields.get_by_label("Telefon")).to_have_attribute("maxlength", "64")
-    expect(fields.get_by_label("Hausnummer")).to_have_attribute("maxlength", "255")
-    fields.get_by_label("Telefon").fill("")
-    fields.get_by_label("Ort").fill(" Teststadt ")
-    fields.get_by_label("Land").select_option("AT")
+    expect(value("plz")).to_have_value("01234")
+    expect(fields.locator("tr[data-key=ort] small")).to_have_text("Signatur")
+    expect(fields.get_by_role("checkbox", name="Telefon \u00fcbernehmen", exact=True)).to_be_visible()
+    expect(checkbox("mobil")).to_be_disabled()
+    expect(value("telefon")).to_have_attribute("maxlength", "64")
+    expect(value("strasse")).to_have_attribute("maxlength", "255")
+    header.check()
+    expect(checked).to_have_count(5)
+    expect(checkbox("mobil")).not_to_be_checked()
+    header.uncheck()
+    expect(checked).to_have_count(0)
+    expect(value("plz")).to_have_value("01234")
+    checkbox("plz").check()
+    expect(header).to_have_js_property("indeterminate", True)
+    value("telefon").fill("030 00000")
+    expect(checkbox("telefon")).to_be_checked()
+    value("telefon").fill("")
+    expect(checkbox("telefon")).not_to_be_checked()
+    expect(checkbox("telefon")).to_be_disabled()
+    value("ort").fill(" Teststadt ")
+    value("land").select_option("AT")
+    value("mobil").fill("0152 28817386")
+    expect(checked).to_have_count(4)
     tasks.nth(2).click()
-    expect(fields.locator(".kz-field")).to_have_count(1)
-    expect(fields.get_by_label("Mobil")).to_have_value("0152 28817387")
-    work.get_by_text("Alle weglassen").click()
+    expect(rows).to_have_count(2)
+    expect(checked).to_have_count(0)
+    expect(value("mobil")).to_have_value("0152 28817387")
+    value("telefon").fill("030 12345")
     tasks.nth(3).click()
+    expect(rows).to_have_count(6)
+    expect(checked).to_have_count(0)
+    value("strasse").fill("Testweg 1")
+    value("telefon").fill("030 22222")
+    checkbox("telefon").uncheck()
+    tasks.nth(4).click()
     expect(fields).to_have_count(0)
-    expect(work.get_by_text("Alle weglassen")).to_have_count(0)
+    expect(submit).to_contain_text("E-Mail freigeben")
     tasks.nth(1).click()
-    expect(fields.get_by_label("Telefon")).to_have_value("")
-    expect(fields.get_by_label("Land")).to_have_value("AT")
-    work.locator(".kz-primary").click()
+    expect(value("telefon")).to_have_value("")
+    expect(value("land")).to_have_value("AT")
+    expect(fields.locator("tr[data-key=ort] small")).to_have_text("Bearbeitet")
+    expect(fields.locator("tr[data-key=mobil] small")).to_have_text("Manuell")
+    expect(checked).to_have_count(4)
+    assert page.evaluate("window.submissions") == []
+    submit.click()
     expect(page.locator(".kz-status")).to_have_text("Testfehler")
     assert page.evaluate("window.submissions") == [{
         "op": "mailCustomer", "address": 0, "id": 2, "name": "Testbetrieb", "version": "v1",
-        "project": 7, "enableMail": True, "signature": {"strasse": "Musterweg 14", "plz": "01234",
-            "ort": "Teststadt", "land": "AT", "mobil": "0152 28817386"}
+        "project": 7, "enableMail": True, "signature": {"plz": "01234", "ort": "Teststadt", "land": "AT"},
+        "manual": {"mobil": "0152 28817386"}
     }]
     tasks.nth(2).click()
-    expect(fields.get_by_label("Mobil")).to_have_value("")
-    work.locator(".kz-primary").click()
+    expect(value("telefon")).to_have_value("030 12345")
+    expect(checkbox("telefon")).to_be_checked()
+    submit.click()
     expect(page.locator(".kz-status")).to_have_text("Testfehler")
     assert page.evaluate("window.submissions[1].signature") == {}
+    assert page.evaluate("window.submissions[1].manual") == {"telefon": "030 12345"}
+    tasks.nth(3).click()
+    expect(value("telefon")).to_have_value("030 22222")
+    expect(checkbox("telefon")).not_to_be_checked()
+    submit.click()
+    expect(page.locator(".kz-status")).to_have_text("Testfehler")
+    assert page.evaluate("window.submissions[2].signature") == {}
+    assert page.evaluate("window.submissions[2].manual") == {"strasse": "Testweg 1"}
     tasks.nth(1).click()
     page.evaluate("window.candidate.version = 'v2'")
     page.get_by_text("Aktualisieren", exact=True).click()
-    expect(fields.get_by_label("Telefon")).to_have_value("030 23125 001")
-    expect(fields.get_by_label("Land")).to_have_value("DE")
+    expect(value("telefon")).to_have_value("030 23125 001")
+    expect(value("land")).to_have_value("DE")
+    expect(value("mobil")).to_have_value("")
+    expect(checked).to_have_count(0)
+    # The server saved a customer but the client did not receive the response.
+    checkbox("plz").check()
+    submit.click()
+    expect(page.locator(".kz-status")).to_have_text("Testfehler")
+    page.evaluate("Object.assign(window.tasks[1], {address: 42, type: 'reply', candidate: null})")
+    page.get_by_text("Aktualisieren", exact=True).click()
+    page.get_by_role("button", name="Als beantwortet markieren").click()
+    expect(page.locator(".kz-status")).to_have_text("Testfehler")
+    assert page.evaluate("window.submissions.at(-1).op") == "answer"
+    tasks.nth(3).click()
+    expect(value("strasse")).to_have_value("Testweg 1")
 
 
 def run():

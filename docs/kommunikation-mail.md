@@ -220,12 +220,18 @@ in die betriebliche Datenpflege einbeziehen.
    ändern. OpenXE bereinigt den Anzeigenamen aus `From` im Eingang oder
    `To` in Gesendet. Die E-Mail-Adresse steht fest. Fehlt ein gültiges Standardprojekt, ein freigegebenes
    Projekt auswählen.
-3. Unter **Aus der Signatur** die vorgeschlagene Anschrift und die erkannten
-   Festnetz- und Mobilnummern prüfen. Angaben bei Bedarf korrigieren, einzelne
-   Felder leeren oder **Alle weglassen** wählen.
+3. In der Tabelle **Anschrift und Telefon** die gewünschten Zeilen anhaken.
+   Vorschläge aus der Signatur sind anfangs abgewählt. Das Kästchen in der
+   Kopfzeile wählt alle ausgefüllten Felder aus oder ab. Fehlende Angaben
+   kannst du auch ohne erkannte Signatur direkt eintragen. Beim Ergänzen oder
+   Korrigieren setzt OpenXE den Haken für diese Zeile. Abwählen lässt den Text
+   stehen, Leeren entfernt den Haken. Beim Wechsel der Aufgabe in derselben
+   Ansicht bleiben Eingaben und Auswahl für den jeweiligen Vorschlag erhalten.
+   Als Land stehen DE, AT und CH zur Wahl. Die PLZ hat für DE fünf Stellen,
+   für AT und CH vier.
 4. Mit einem Klick auf den Button, der die **E-Mail-Freigabe** ausdrücklich
    nennt, bestätigen. Erst jetzt vergibt OpenXE Kundennummer und Kundenrolle,
-   übernimmt die bestätigten Angaben, erteilt die E-Mail-Freigabe und ordnet
+   übernimmt aus der Tabelle nur angehakte Werte, erteilt die E-Mail-Freigabe und ordnet
    die gewählte Mail zu. Die Freigaben für Telefon und WhatsApp bleiben unverändert.
 
 **Signaturen** – Die Erkennung läuft lokal beim Import einer neu markierten

@@ -12,6 +12,7 @@ use Xentral\Components\Database\Database;
 final class MailCustomer
 {
     private const STALE = 'Vorschlag nicht mehr verfügbar. Bitte die Arbeitsliste aktualisieren.';
+    private const CONTACT_FIELDS = ['strasse', 'plz', 'ort', 'land', 'telefon', 'mobil'];
 
     public function __construct(
         private readonly Database $db,
@@ -114,11 +115,12 @@ final class MailCustomer
             $project = 0;
         }
         $peer = $mail['peer'];
-        $version = hash('sha256', serialize([$user, $company, $mail, $row, $project, $choices]));
-        $candidate = compact('existing', 'peer', 'name', 'project', 'choices', 'version');
+        $editable = self::editableFields($row);
+        $version = hash('sha256', serialize([$user, $company, $mail, $row, $project, $choices, $editable]));
+        $candidate = compact('existing', 'peer', 'name', 'project', 'choices', 'version', 'editable');
         if ($mail['direction'] === 'in' && $mail['signature_fields']) {
             $fields = json_decode($mail['signature_fields'], true);
-            $signature = is_array($fields) ? self::missingFields($fields, $row) : [];
+            $signature = is_array($fields) ? self::suggestedFields($fields, $row, $editable) : [];
             if ($signature) {
                 $candidate['signature'] = $signature;
             }
@@ -137,7 +139,17 @@ final class MailCustomer
         };
     }
 
-    private static function missingFields(array $fields, array $row): array
+    private static function editableFields(array $row): array
+    {
+        $fields = self::CONTACT_FIELDS;
+        if (!empty($row['protected'])) {
+            // These three fields together determine both phone and WhatsApp consent.
+            $fields = array_diff($fields, ['land', 'telefon', 'mobil']);
+        }
+        return array_values(array_filter($fields, static fn($key) => trim((string)($row[$key] ?? '')) === ''));
+    }
+
+    private static function suggestedFields(array $fields, array $row, array $editable): array
     {
         $address = ['strasse', 'plz', 'ort', 'land'];
         if (!self::validPostalCode($fields, $row)) {
@@ -151,27 +163,26 @@ final class MailCustomer
                 break;
             }
         }
-        if (!empty($row['protected'])) {
-            // These three fields together determine both phone and WhatsApp consent.
-            unset($fields['land'], $fields['telefon'], $fields['mobil']);
-        }
-        foreach ($fields as $key => $value) {
-            if (trim((string)($row[$key] ?? '')) !== '') {
-                unset($fields[$key]);
-            }
-        }
-        return $fields;
+        return array_intersect_key($fields, array_flip($editable));
     }
 
-    private static function confirmedFields(mixed $input, array $offered, array $row): array
+    private static function confirmedFields(array $input, array $candidate, array $row): array
     {
-        if (!is_array($input) || array_diff_key($input, $offered)) {
+        // Derive both sets from the locked records, never from the browser's field list.
+        $offered = $candidate['signature'] ?? [];
+        $manual = array_diff_key(array_flip($candidate['editable']), $offered);
+        // A tab opened before field selection sent all suggestions without asking.
+        if (!isset($input['signature'], $input['manual'])) {
+            throw new DomainException('Bitte die Seite neu laden und die gewünschten Kontaktdaten auswählen.');
+        }
+        if (!is_array($input['signature']) || array_diff_key($input['signature'], $offered)
+            || !is_array($input['manual']) || array_diff_key($input['manual'], $manual)) {
             throw new DomainException(self::STALE);
         }
         $fields = [];
-        foreach ($input as $key => $value) {
+        foreach ($input['signature'] + $input['manual'] as $key => $value) {
             if (!is_string($value) || preg_match('/[\p{C}<>{}\x{10000}-\x{10ffff}]/u', $value)) {
-                throw new DomainException('Bitte die Angaben aus der Signatur prüfen.');
+                throw new DomainException('Bitte die ausgewählten Kontaktdaten prüfen.');
             }
             $value = trim($value);
             if ($value === '') {
@@ -187,7 +198,7 @@ final class MailCustomer
                 default => false,
             };
             if (!$valid) {
-                throw new DomainException('Bitte Anschrift und Rufnummern aus der Signatur prüfen.');
+                throw new DomainException('Bitte Anschrift und Rufnummern prüfen.');
             }
             $fields[$key] = $value;
         }
@@ -278,7 +289,7 @@ final class MailCustomer
             throw new DomainException(self::STALE);
         }
         self::requireReferences($this->db, $this->access, $mail['subject']);
-        $fields = self::confirmedFields($input['signature'] ?? [], $candidate['signature'] ?? [], $current);
+        $fields = self::confirmedFields($input, $candidate, $current);
         $address = $existing ?: $this->create($input['name'] ?? null, $peer, $project, $fields);
         $this->access->requireAddress($address);
         if ($existing && $fields) {
@@ -327,7 +338,7 @@ final class MailCustomer
         return compact('address', 'number');
     }
 
-    private function create(mixed $name, string $peer, int $project, array $signature): int
+    private function create(mixed $name, string $peer, int $project, array $contact): int
     {
         if (!is_string($name) || !preg_match('/\p{L}/u', $name) || mb_strlen($name) > 100
             || preg_match('/[\p{C}<>\x{10000}-\x{10ffff}]/u', $name)) {
@@ -338,7 +349,7 @@ final class MailCustomer
             'zahlungsweise' => (string)$this->app->erp->StandardZahlungsweise($project),
             'zahlungsweiselieferant' => (string)$this->app->erp->StandardZahlungsweiseLieferant($project),
             'versandart' => (string)$this->app->erp->StandardVersandart($project),
-        ] + $signature;
+        ] + $contact;
         // Match CreateAdresse defaults on the same connection as the role and mail.
         // Core versions differ in which legacy columns lack a default under STRICT.
         foreach ($this->db->fetchAll(

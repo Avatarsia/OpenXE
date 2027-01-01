@@ -235,6 +235,11 @@
                 const data = await api('day');
                 if (version !== revision) return;
                 day = data;
+                // A saved assignment can become a reply even if the HTTP response was lost.
+                for (const t of day.tasks) {
+                    if (t.type === 'reply' && drafts.get(t.id)?.type === 'assign') drafts.delete(t.id);
+                }
+                draftCount();
                 let next = day.tasks.find(t => t.id === options.id);
                 if (!options.id && !options.address) next = day.tasks[0];
                 if (options.id && !next && !options.message) options.message = 'Aufgabe nicht mehr offen.';
@@ -494,13 +499,29 @@
             const warning = el('div', 'error');
             const action = c.existing ? 'Als Kunde übernehmen' : 'Kunde anlegen';
             const inputs = new Map();
-            function signatureValues(keepEmpty) {
-                const values = {};
-                for (const [key, input] of inputs) {
-                    if (keepEmpty || input.value.trim()) values[key] = keepEmpty ? input.value : input.value.trim();
-                }
-                return values;
+            function checkbox(label) {
+                const node = el('input');
+                node.type = 'checkbox';
+                node.setAttribute('aria-label', label);
+                node.title = label;
+                return node;
             }
+            const all = checkbox('Alle ausgefüllten Felder übernehmen');
+            function updateSelection() {
+                let available = 0, selected = 0;
+                for (const {input, take} of inputs.values()) {
+                    take.disabled = !input.value.trim();
+                    if (!take.disabled) available++;
+                    if (take.checked) selected++;
+                }
+                all.disabled = !available;
+                all.checked = available > 0 && selected === available;
+                all.indeterminate = selected > 0 && selected < available;
+            }
+            all.onchange = () => {
+                for (const {take} of inputs.values()) take.checked = !take.disabled && all.checked;
+                remember();
+            };
             const submit = button(action + ' und E-Mail freigeben', () => {
                 if (!c.existing && !name.value.trim()) {
                     warning.textContent = 'Bitte den Namen prüfen.';
@@ -510,13 +531,22 @@
                     warning.textContent = 'Bitte das Projekt auswählen.';
                     return project.focus();
                 }
+                const signature = {}, manual = {};
+                for (const [key, {input, take, suggested}] of inputs) {
+                    const value = input.value.trim();
+                    if (take.checked && value) (suggested ? signature : manual)[key] = value;
+                }
                 write('mailCustomer', {id, name: name.value.trim(), project: Number(project.value),
-                    version: c.version, enableMail: true, signature: signatureValues(false)}, 'E-Mail zugeordnet.', key);
+                    version: c.version, enableMail: true, signature, manual}, 'E-Mail zugeordnet.', key);
             }, 'primary');
             function remember() {
                 warning.textContent = '';
-                drafts.set(key, {task: key, type: 'assign', address: 0, label: action,
-                    signature: signatureValues(true),
+                updateSelection();
+                const fields = {};
+                for (const [key, {input, take}] of inputs) {
+                    fields[key] = {value: input.value, checked: take.checked};
+                }
+                drafts.set(key, {task: key, type: 'assign', address: 0, label: action, fields,
                     text: name.value + ' · ' + c.peer, name: name.value, version: c.version, project: Number(project.value)});
                 draftCount();
             }
@@ -530,32 +560,48 @@
             box.append(field('Projekt', project));
             const labels = {strasse: 'Straße und Hausnummer', plz: 'PLZ', ort: 'Ort', land: 'Land',
                 telefon: 'Telefon', mobil: 'Mobil'};
-            const fields = el('div', 'signature');
+            const body = el('tbody');
             for (const [key, label] of Object.entries(labels)) {
+                if (!c.editable?.includes(key)) continue;
                 const suggestion = c.signature?.[key];
-                if (typeof suggestion !== 'string' || !suggestion.trim()) continue;
-                const value = previous?.signature?.[key] ?? suggestion;
+                const suggested = typeof suggestion === 'string' && !!suggestion.trim();
+                const saved = previous?.fields?.[key];
+                const value = saved?.value ?? (suggested ? suggestion : '');
+                const take = checkbox(label + ' übernehmen');
                 let input;
                 if (key === 'land') {
-                    input = select([['', '–'], ['DE', 'DE'], ['AT', 'AT'], ['CH', 'CH']], value, remember);
+                    input = select([['', '–'], ['DE', 'DE'], ['AT', 'AT'], ['CH', 'CH']], value);
                 } else {
                     input = el('input');
                     input.type = key === 'telefon' || key === 'mobil' ? 'tel' : 'text';
                     input.maxLength = key === 'strasse' ? 255 : 64;
                     input.value = value;
-                    input.oninput = remember;
                 }
                 input.autocomplete = 'off';
-                inputs.set(key, input);
-                const row = field(label, input);
+                input.setAttribute('aria-label', label);
+                take.checked = !!saved?.checked && !!input.value.trim();
+                take.onchange = remember;
+                const source = el('small');
+                const origin = () => suggested ? (input.value === suggestion ? 'Signatur' : 'Bearbeitet') : 'Manuell';
+                source.textContent = origin();
+                input.oninput = () => {
+                    take.checked = !!input.value.trim();
+                    source.textContent = origin();
+                    remember();
+                };
+                inputs.set(key, {input, take, suggested});
+                const title = el('th', '', label, source);
+                title.scope = 'row';
+                const row = el('tr', '', el('td', '', take), title, el('td', '', input));
                 row.dataset.key = key;
-                fields.append(row);
+                body.append(row);
             }
             if (inputs.size) {
-                box.append(el('div', 'line', el('b', '', 'Aus der Signatur'), button('Alle weglassen', () => {
-                    for (const input of inputs.values()) input.value = '';
-                    remember();
-                }, 'plain')), el('small', '', 'Vorschläge prüfen. Leere Felder werden nicht übernommen.'), fields);
+                updateSelection();
+                const header = el('tr', '', el('th', '', all), el('th', '', 'Feld'), el('th', '', 'Wert'));
+                box.append(el('table', 'signature', el('caption', '', 'Anschrift und Telefon',
+                    el('small', '', 'Nur angehakte Werte werden übernommen. Eigene Eingaben setzen den Haken automatisch.')),
+                    el('thead', '', header), body));
             }
             box.append(el('small', '',
                 'Diese Mail wird zugeordnet. Künftige direkte E-Mails mit ' + c.peer +
@@ -618,7 +664,7 @@
             if (type === 'reply' && rights.mail) {
                 box.append(el('p', '', 'Antworte in eM Client. OpenXE sendet keine Nachricht.'),
                     button('Als beantwortet markieren', () => {
-                        if (drafts.has(task.id)) {
+                        if (drafts.get(task.id)?.type === 'reply') {
                             status.textContent = 'Bitte zuerst den Vorgang verknüpfen oder „Nur zur Kundenakte“ wählen.';
                             return;
                         }
