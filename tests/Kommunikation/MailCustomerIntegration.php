@@ -88,11 +88,15 @@ $insertContact = static function (string $peer, int $project = 701) use ($db): i
         $db->perform('SET SESSION sql_mode = :mode', compact('mode'));
     }
 };
-$proposal = static function (string $peer, string $label, int $existing = 0) use ($db, $tasks, $check): array {
+$proposal = static function (
+    string $peer, string $label, int $existing = 0, string $body = '', string $direction = 'in'
+) use ($db, $tasks, $check): array {
     $mailbox = 'desk@example.org';
-    $raw = "Message-ID: <$peer>\r\nFrom: Test Vorschlag <$peer>\r\nTo: $mailbox\r\nSubject: Test\r\n\r\nTest";
+    $contact = "Test Vorschlag <$peer>";
+    [$from, $to] = $direction === 'in' ? [$contact, $mailbox] : [$mailbox, $contact];
+    $raw = "Message-ID: <$peer>\r\nFrom: $from\r\nTo: $to\r\nSubject: Test\r\n\r\nTest$body";
     $at = (new DateTimeImmutable('now', new DateTimeZone('Europe/Berlin')))->format('Y-m-d H:i:s');
-    $check(MailImport::store($db, 710, $mailbox, 'in', $raw, $at, $label), "Import $label");
+    $check(MailImport::store($db, 710, $mailbox, $direction, $raw, $at, $label), "Import $label");
     $id = (int)$db->fetchValue('SELECT id FROM kommunikation_mail WHERE user_id = 710 AND peer = :peer', compact('peer'));
     $task = $tasks()["mail:$id"] ?? [];
     $candidate = $task['candidate'] ?? [];
@@ -103,7 +107,7 @@ $proposal = static function (string $peer, string $label, int $existing = 0) use
     return [
         'op' => 'mailCustomer', 'id' => $id, 'name' => $candidate['name'],
         'version' => $candidate['version'], 'enableMail' => true,
-    ];
+    ] + (empty($candidate['signature']) ? [] : ['signature' => $candidate['signature']]);
 };
 $count = static fn(string $peer): int => (int)$db->fetchValue(
     'SELECT COUNT(*) FROM adresse WHERE email = :peer', compact('peer')
@@ -112,8 +116,28 @@ $linked = static fn(int $id): int => (int)$db->fetchValue(
     'SELECT address_id FROM kommunikation_mail WHERE id = :id AND user_id = 710', compact('id')
 );
 
+$storedSignature = static fn(int $id) => $db->fetchValue(
+    'SELECT signature_fields FROM kommunikation_mail WHERE id = :id', compact('id')
+);
+$details = static fn(int $id) => $db->fetchRow(
+    'SELECT strasse, plz, ort, land, telefon, mobil FROM adresse WHERE id = :id', compact('id')
+);
+$body = "\r\n-- \r\nNora Beispiel\r\nMusterweg 17\r\n01234 Musterstadt\r\nDeutschland"
+    . "\r\nTelefon: +49 30 12345678\r\nMobil: 0151 23456789";
+$signature = [
+    'strasse' => 'Musterweg 17', 'plz' => '01234', 'ort' => 'Musterstadt', 'land' => 'DE',
+    'telefon' => '+49 30 12345678', 'mobil' => '0151 23456789',
+];
 $peer = "new-$token@example.org";
-$new = $proposal($peer, 'open');
+$new = $proposal($peer, 'open', 0, $body);
+$check(($new['signature'] ?? []) == $signature && json_decode($storedSignature($new['id']), true) == $signature
+    && !$count($peer), 'Signatur nur als Vorschlag gespeichert');
+foreach (['fax' => '03012345678', 'strasse' => '<b>Weg 1</b>', 'telefon' => 'keine Nummer'] as $field => $value) {
+    $reject(fn() => $dispatch(['signature' => [$field => $value]] + $new), "Ungueltige Signatur $field");
+}
+$new['signature']['strasse'] = 'Musterweg 18';
+$new['signature']['mobil'] = '';
+unset($new['signature']['telefon']);
 $new['name'] = "Test O'Neil";
 foreach (['kommunikation/mail', 'kommunikation/consent', 'adresse/list', 'adresse/brief', 'adresse/create',
           'adresse/rollen'] as $right) {
@@ -134,6 +158,10 @@ $check(is_int($id) && $id > 0 && $count($peer) === 1 && $linked($new['id']) === 
 $row = $db->fetchRow('SELECT name, kundennummer, projekt, email FROM adresse WHERE id = :id', compact('id'));
 $check($row['name'] === $new['name'] && $row['email'] === $peer && (int)$row['projekt'] === 701
     && $row['kundennummer'] === $result['number'] && $result['number'] !== '', 'Stammdaten und Nummer');
+$row = $details($id);
+$check($row['strasse'] === 'Musterweg 18' && $row['plz'] === '01234' && $row['ort'] === 'Musterstadt'
+    && $row['land'] === 'DE' && (string)$row['telefon'] === '' && (string)$row['mobil'] === ''
+    && $storedSignature($new['id']) === null, 'Nur bestaetigte Signaturfelder, Vorschlag entfernt');
 $check((int)$db->fetchValue(
     "SELECT COUNT(*) FROM objekt_protokoll WHERE objekt = 'adresse' AND objektid = :id
      AND action_long = 'adresse_next_kundennummer'", compact('id')
@@ -153,12 +181,78 @@ $reject(fn() => $dispatch($new), 'Wiederholung');
 
 $peer = "existing-$token@example.org";
 $existing = $insertContact($peer);
-$archive = $proposal($peer, 'archive', $existing);
+$db->perform("UPDATE adresse SET ort = 'Anderswo', mobil = '01510000000' WHERE id = :existing", compact('existing'));
+$before = $details($existing);
+$archive = $proposal($peer, 'archive', $existing, $body);
+$check(($archive['signature'] ?? []) === ['telefon' => $signature['telefon']],
+    'Widerspruechliche Anschrift und belegte Mobilnummer ausgeschlossen');
+$reject(fn() => $dispatch(['signature' => $signature] + $archive), 'Nicht angebotene Felder im Bestand');
 $reject(fn() => $dispatch($archive, 'adresse/edit'), 'Bearbeitungsrecht fuer Bestand');
+$reject(fn() => $dispatch($archive, '', 710, true), 'Fehlende Kundennummer im Bestand');
+$check($details($existing) === $before && !$linked($archive['id']) && $storedSignature($archive['id']) !== null,
+    'Rollback erhaelt Bestand und Vorschlag');
+$archive['signature']['telefon'] = '+493012345679';
 $result = $dispatch($archive);
+$check($details($existing) === array_replace($before, $archive['signature']) && $storedSignature($archive['id']) === null,
+    'Nur korrigierte Telefonnummer im Bestand ergaenzt');
 $check($result['address'] === $existing && $result['number'] !== '' && $count($peer) === 1
     && $linked($archive['id']) === $existing, 'Bestandsadresse uebernommen');
 $check(!isset($tasks()['mail:' . $archive['id']]), 'OpenXE bleibt archiviert');
+
+$out = $proposal("out-$token@example.org", 'archive', 0, $body, 'out');
+$check(!isset($out['signature']) && $storedSignature($out['id']) === null, 'Keine eigene Signatur im Ausgang');
+$reject(fn() => $dispatch(['signature' => $signature] + $out), 'Keine Signatur nachreichen');
+
+$peer = "changed-$token@example.org";
+$id = $insertContact($peer);
+$changed = $proposal($peer, 'open', $id, $body);
+unset($changed['signature']);
+$db->perform("UPDATE adresse SET telefon = '0300000000' WHERE id = :id", compact('id'));
+$reject(fn() => $dispatch($changed), 'Kontaktdaten seit Vorschlag geaendert');
+$check(!$linked($changed['id']) && $details($id)['telefon'] === '0300000000', 'Neue Telefonnummer geschuetzt');
+$changed['version'] = $tasks()['mail:' . $changed['id']]['candidate']['version'];
+$before = $details($id);
+$dispatch($changed);
+$check($details($id) === $before && $storedSignature($changed['id']) === null,
+    'Ohne bestaetigte Signatur bleiben Kontaktdaten unveraendert');
+
+foreach (['phone', 'wa'] as $channel) {
+    $peer = "$channel-$token@example.org";
+    $id = $insertContact($peer);
+    $db->perform("UPDATE adresse SET mobil = '+491510000000' WHERE id = :id", compact('id'));
+    $hash = hash('sha256', "\n\n+491510000000");
+    $db->perform(
+        'INSERT INTO kommunikation_consent (address_id, channel, contact_hash, enabled, changed_by, changed_at)
+         VALUES (:id, :channel, :hash, 1, 710, NOW())', compact('id', 'channel', 'hash')
+    );
+    $protected = $proposal($peer, 'open', $id, $body);
+    $check(!array_intersect_key($protected['signature'] ?? [], array_flip(['land', 'telefon', 'mobil'])),
+        "Kontaktfelder bei $channel ausgeschlossen");
+    $dispatch($protected);
+    $row = $details($id);
+    $check($row['land'] === '' && (string)$row['telefon'] === '' && $row['mobil'] === '+491510000000'
+        && $db->fetchValue('SELECT enabled FROM kommunikation_consent WHERE address_id = :id AND channel = :channel
+            AND contact_hash = :hash', compact('id', 'channel', 'hash')), "Freigabe $channel unveraendert");
+}
+
+$peer = "conflict-$token@example.org";
+$id = $insertContact($peer);
+$db->perform("UPDATE adresse SET land = 'DE' WHERE id = :id", compact('id'));
+$conflict = $proposal($peer, 'open', $id, "\r\n--\r\nTestweg 4\r\n1234 Testort");
+$check((json_decode($storedSignature($conflict['id']), true)['plz'] ?? '') === '1234'
+    && !isset($conflict['signature']), 'Vierstellige PLZ bei bestehendem DE sperrt den Adressblock');
+
+foreach (['plz' => '1234', 'land' => 'AT'] as $field => $invalid) {
+    $peer = "correct-$field-$token@example.org";
+    $id = $insertContact($peer);
+    $db->perform('UPDATE adresse SET land = :land, plz = :plz WHERE id = :id', [
+        'id' => $id, 'land' => $field === 'plz' ? 'DE' : '', 'plz' => $field === 'land' ? '01234' : '',
+    ]);
+    $correction = $proposal($peer, 'open', $id, $body);
+    $check(($correction['signature'][$field] ?? '') === $signature[$field], "Passender Vorschlag fuer $field");
+    $correction['signature'][$field] = $invalid;
+    $reject(fn() => $dispatch($correction), "Korrektur von $field widerspricht dem Bestand");
+}
 
 $peer = "stale-$token@example.org";
 $stale = $proposal($peer, 'open');

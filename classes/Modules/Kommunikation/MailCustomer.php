@@ -48,7 +48,8 @@ final class MailCustomer
     private function pending(int $id, bool $lock = false): array
     {
         return $this->db->fetchRow(
-            "SELECT id, mailbox, message_id, peer, peer_name, candidate_id, subject, reply_to, archive_only
+            "SELECT id, mailbox, message_id, peer, peer_name, candidate_id, subject, reply_to, archive_only,
+                    direction, signature_fields
              FROM kommunikation_mail WHERE id = :id AND user_id = :user AND address_id = 0
                AND candidate_id IS NOT NULL AND job = '' AND link_source = 'review' AND answered_at IS NULL"
             . ($lock ? ' FOR UPDATE' : ''),
@@ -74,10 +75,14 @@ final class MailCustomer
         $company = (int)$this->app->User->GetFirma();
         $name = $mail['peer_name'];
         $fixed = 0;
+        $row = [];
         if ($existing) {
             $row = $this->db->fetchRow(
-                'SELECT name, projekt FROM adresse WHERE id = :existing AND firma IN (0, :company)
-                 AND geloescht = 0 AND BINARY LOWER(TRIM(email)) = :peer',
+                "SELECT name, projekt, strasse, plz, ort, land, telefon, mobil,
+                        EXISTS (SELECT 1 FROM kommunikation_consent
+                                WHERE address_id = :existing AND channel IN ('phone', 'wa') AND enabled = 1) AS protected
+                 FROM adresse WHERE id = :existing AND firma IN (0, :company)
+                 AND geloescht = 0 AND BINARY LOWER(TRIM(email)) = :peer",
                 compact('existing', 'company') + ['peer' => $mail['peer']]
             );
             if (!$row) {
@@ -109,8 +114,87 @@ final class MailCustomer
             $project = 0;
         }
         $peer = $mail['peer'];
-        $version = hash('sha256', serialize([$user, $company, $mail, $name, $project, $choices]));
-        return compact('existing', 'peer', 'name', 'project', 'choices', 'version');
+        $version = hash('sha256', serialize([$user, $company, $mail, $row, $project, $choices]));
+        $candidate = compact('existing', 'peer', 'name', 'project', 'choices', 'version');
+        if ($mail['direction'] === 'in' && $mail['signature_fields']) {
+            $fields = json_decode($mail['signature_fields'], true);
+            $signature = is_array($fields) ? self::missingFields($fields, $row) : [];
+            if ($signature) {
+                $candidate['signature'] = $signature;
+            }
+        }
+        return $candidate;
+    }
+
+    private static function validPostalCode(array $fields, array $row): bool
+    {
+        $country = strtoupper(trim((string)($fields['land'] ?? $row['land'] ?? '')));
+        $code = trim((string)($fields['plz'] ?? $row['plz'] ?? ''));
+        return $country === '' || $code === '' || match ($country) {
+            'DE' => strlen($code) === 5,
+            'AT', 'CH' => strlen($code) === 4,
+            default => false,
+        };
+    }
+
+    private static function missingFields(array $fields, array $row): array
+    {
+        $address = ['strasse', 'plz', 'ort', 'land'];
+        if (!self::validPostalCode($fields, $row)) {
+            $fields = array_diff_key($fields, array_flip($address));
+        }
+        foreach ($address as $key) {
+            $current = trim((string)($row[$key] ?? ''));
+            if ($current !== '' && isset($fields[$key]) && mb_strtolower($current) !== mb_strtolower($fields[$key])) {
+                // Never combine two different addresses.
+                $fields = array_diff_key($fields, array_flip($address));
+                break;
+            }
+        }
+        if (!empty($row['protected'])) {
+            // These three fields together determine both phone and WhatsApp consent.
+            unset($fields['land'], $fields['telefon'], $fields['mobil']);
+        }
+        foreach ($fields as $key => $value) {
+            if (trim((string)($row[$key] ?? '')) !== '') {
+                unset($fields[$key]);
+            }
+        }
+        return $fields;
+    }
+
+    private static function confirmedFields(mixed $input, array $offered, array $row): array
+    {
+        if (!is_array($input) || array_diff_key($input, $offered)) {
+            throw new DomainException(self::STALE);
+        }
+        $fields = [];
+        foreach ($input as $key => $value) {
+            if (!is_string($value) || preg_match('/[\p{C}<>{}\x{10000}-\x{10ffff}]/u', $value)) {
+                throw new DomainException('Bitte die Angaben aus der Signatur prüfen.');
+            }
+            $value = trim($value);
+            if ($value === '') {
+                continue;
+            }
+            // Only these column names may reach the INSERT/UPDATE.
+            $valid = match ($key) {
+                'strasse', 'ort' => mb_strlen($value) <= ($key === 'strasse' ? 255 : 64)
+                    && preg_match('/\p{L}/u', $value),
+                'plz' => preg_match('/^[0-9]{4,5}$/D', $value),
+                'land' => in_array($value, ['DE', 'AT', 'CH'], true),
+                'telefon', 'mobil' => MailSignature::validPhone($value),
+                default => false,
+            };
+            if (!$valid) {
+                throw new DomainException('Bitte Anschrift und Rufnummern aus der Signatur prüfen.');
+            }
+            $fields[$key] = $value;
+        }
+        if ((isset($fields['plz']) || isset($fields['land'])) && !self::validPostalCode($fields, $row)) {
+            throw new DomainException('Die Postleitzahl passt nicht zum Land.');
+        }
+        return $fields;
     }
 
     public function confirm(array $input): array
@@ -164,9 +248,13 @@ final class MailCustomer
         // Lock the indexed email range before the first consistent read. The separate
         // normalized lookup also detects whitespace and duplicates in hidden projects.
         $this->db->fetchCol('SELECT id FROM adresse WHERE email = :peer FOR UPDATE', compact('peer'));
+        $current = [];
         if ($existing) {
-            $this->db->fetchValue('SELECT id FROM adresse WHERE id = :existing FOR UPDATE', compact('existing'));
+            $current = $this->db->fetchRow('SELECT plz, land FROM adresse WHERE id = :existing FOR UPDATE', compact('existing'));
             $this->db->fetchCol('SELECT id FROM adresse_rolle WHERE adresse = :existing FOR UPDATE', compact('existing'));
+            $this->db->fetchCol(
+                'SELECT channel FROM kommunikation_consent WHERE address_id = :existing FOR UPDATE', compact('existing')
+            );
         }
         if ((MailImport::contacts($this->db, [$peer])[$peer] ?? []) !== ($existing ? [$existing] : [])) {
             throw new DomainException(self::STALE);
@@ -190,8 +278,14 @@ final class MailCustomer
             throw new DomainException(self::STALE);
         }
         self::requireReferences($this->db, $this->access, $mail['subject']);
-        $address = $existing ?: $this->create($input['name'] ?? null, $peer, $project);
+        $fields = self::confirmedFields($input['signature'] ?? [], $candidate['signature'] ?? [], $current);
+        $address = $existing ?: $this->create($input['name'] ?? null, $peer, $project, $fields);
         $this->access->requireAddress($address);
+        if ($existing && $fields) {
+            $set = array_map(static fn($field) => "$field = :$field", array_keys($fields));
+            $this->db->perform('UPDATE adresse SET ' . implode(', ', $set) . ' WHERE id = :address',
+                $fields + compact('address'));
+        }
         $this->db->perform(
             "INSERT INTO adresse_rolle (adresse, projekt, subjekt, praedikat, objekt, parameter, von, bis)
              VALUES (:address, :project, 'Kunde', 'von', 'Projekt', :project, CURDATE(), '0000-00-00')",
@@ -223,7 +317,8 @@ final class MailCustomer
         );
         if ($this->db->fetchAffected(
             "UPDATE kommunikation_mail SET address_id = :address, link_source = 'manual',
-             candidate_id = NULL, peer_name = '' WHERE id = :id AND user_id = :user AND address_id = 0",
+             candidate_id = NULL, peer_name = '', signature_fields = NULL
+             WHERE id = :id AND user_id = :user AND address_id = 0",
             compact('address', 'id', 'user')
         ) !== 1) {
             throw new DomainException(self::STALE);
@@ -232,7 +327,7 @@ final class MailCustomer
         return compact('address', 'number');
     }
 
-    private function create(mixed $name, string $peer, int $project): int
+    private function create(mixed $name, string $peer, int $project, array $signature): int
     {
         if (!is_string($name) || !preg_match('/\p{L}/u', $name) || mb_strlen($name) > 100
             || preg_match('/[\p{C}<>\x{10000}-\x{10ffff}]/u', $name)) {
@@ -243,7 +338,7 @@ final class MailCustomer
             'zahlungsweise' => (string)$this->app->erp->StandardZahlungsweise($project),
             'zahlungsweiselieferant' => (string)$this->app->erp->StandardZahlungsweiseLieferant($project),
             'versandart' => (string)$this->app->erp->StandardVersandart($project),
-        ];
+        ] + $signature;
         // Match CreateAdresse defaults on the same connection as the role and mail.
         // Core versions differ in which legacy columns lack a default under STRICT.
         foreach ($this->db->fetchAll(

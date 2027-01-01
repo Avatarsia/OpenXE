@@ -153,6 +153,10 @@
 #kommunikation .kz-message { white-space: pre-wrap; max-height: 22em; overflow-y: auto; }
 #kommunikation .kz-work .kz-message { background: var(--kz-surface); border-left: 3px solid var(--kz-line); padding: 10px 12px; }
 #kommunikation .kz-dates { display: grid; gap: 10px; }
+#kommunikation .kz-signature { display: flex; flex-wrap: wrap; gap: 10px; }
+#kommunikation .kz-signature .kz-field { flex: 1 1 150px; }
+#kommunikation .kz-signature [data-key=strasse] { flex-basis: 100%; }
+#kommunikation .kz-signature :is([data-key=plz],[data-key=land]) { flex: 1 1 80px; }
 #kommunikation .kz-record { grid-area: 1 / 1; }
 #kommunikation .kz-job { padding: 12px 0; border-bottom: 1px solid var(--kz-line); }
 #kommunikation .kz-job p { margin: 4px 0; color: var(--kz-muted); font-size: 13px; }

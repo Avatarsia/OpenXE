@@ -218,13 +218,30 @@ in die betriebliche Datenpflege einbeziehen.
    die Mail öffnen. Die Markierung allein legt keinen Kunden an.
 2. Bei einer neuen Adresse den vorgeschlagenen Namen prüfen und bei Bedarf
    ändern. OpenXE bereinigt den Anzeigenamen aus `From` im Eingang oder
-   `To` in Gesendet. Die E-Mail-Adresse steht fest. OpenXE wertet keine
-   Signatur aus. Fehlt ein gültiges Standardprojekt, ein freigegebenes
+   `To` in Gesendet. Die E-Mail-Adresse steht fest. Fehlt ein gültiges Standardprojekt, ein freigegebenes
    Projekt auswählen.
-3. Mit einem Klick auf den Button, der die **E-Mail-Freigabe** ausdrücklich
+3. Unter **Aus der Signatur** die vorgeschlagene Anschrift und die erkannten
+   Festnetz- und Mobilnummern prüfen. Angaben bei Bedarf korrigieren, einzelne
+   Felder leeren oder **Alle weglassen** wählen.
+4. Mit einem Klick auf den Button, der die **E-Mail-Freigabe** ausdrücklich
    nennt, bestätigen. Erst jetzt vergibt OpenXE Kundennummer und Kundenrolle,
-   erteilt die E-Mail-Freigabe und ordnet die gewählte Mail zu.
-   Telefon und WhatsApp bleiben unverändert.
+   übernimmt die bestätigten Angaben, erteilt die E-Mail-Freigabe und ordnet
+   die gewählte Mail zu. Die Freigaben für Telefon und WhatsApp bleiben unverändert.
+
+**Signaturen** – Die Erkennung läuft lokal beim Import einer neu markierten
+eingehenden Direktmail. Sie sucht in Text oder HTML nach Kontaktblöcken,
+deutschsprachigen Anschriften und beschrifteten Rufnummern. Sie überspringt
+erkennbare Zitate, Anhänge, Bildsignaturen und Nachrichten ab der Abrufgrenze
+von 64 KiB. Bei uneindeutigen Angaben können Felder fehlen. Der Absender
+kann fremde Kontaktdaten eingefügt haben. Bitte jeden Vorschlag prüfen.
+Gesendete Mails und bereits importierte Mails liefern keine neuen Vorschläge.
+Zusätzlich zum üblichen Mailausschnitt speichert OpenXE die erkannten Felder
+bis zur Zuordnung. Der Installer ergänzt dafür die Spalte `signature_fields`.
+
+Bei vorhandenen Adressen ohne Kundennummer bietet OpenXE nur leere Felder
+an. Widerspricht ein Teil der Anschrift dem Bestand, entfällt der gesamte
+Anschriftvorschlag. Besteht eine Freigabe für Telefon oder WhatsApp, bleiben
+Land und beide Rufnummern geschützt.
 
 **Dublettenprüfung** – Gibt es genau eine passende Adresse ohne Kundennummer,
 verwendet OpenXE sie und erhält die Stammdaten. Das geht nur ohne frühere

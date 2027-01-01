@@ -94,7 +94,7 @@ $db->exec(<<<'SQL'
     CREATE TABLE kommunikation_mail(id INTEGER PRIMARY KEY, user_id INTEGER, mailbox, message_id, reply_to,
         peer, direction, occurred_at, subject, snippet, address_id INTEGER, job, link_source, answered_at,
         answer_source, urgent INTEGER NOT NULL DEFAULT 0, archive_only INTEGER NOT NULL DEFAULT 0,
-        local_label VARCHAR(7) NOT NULL DEFAULT '', candidate_id INTEGER, peer_name TEXT DEFAULT '',
+        local_label VARCHAR(7) NOT NULL DEFAULT '', candidate_id INTEGER, peer_name TEXT DEFAULT '', signature_fields TEXT,
         UNIQUE(user_id, mailbox, message_id));
     SQL);
 $db->sqliteCreateFunction('CURDATE', static fn() => '2026-12-30');
@@ -369,6 +369,18 @@ $deny(fn() => $import('blocked', 'Ohne Label', peer: $unknown, local: true));
 $deny(fn() => $import('blocked', 'Falsches Label', peer: $unknown, label: 'other', local: true));
 $deny(fn() => $import('blocked', 'Ausgang', sent: true, peer: $unknown, label: 'open', local: true));
 $check(!$message('blocked'), 'Kein Eintrag bei abgelehnter lokaler Markierung');
+$db->beginTransaction();
+$footer = "Hallo\r\n-- \r\nMusterweg 17\r\n01234 Musterstadt\r\nTel.: +49 30 23125 001";
+foreach (['known' => 'nora@example.org', 'proposed' => $unknown] as $id => $peer) {
+    $raw = $header($id, 'Signatur', peer: $peer);
+    $store = static fn(string $text) => MailImport::store(
+        $db, 7, 'office@example.org', 'in', $raw . $text, '2026-12-30 11:00:00', 'archive'
+    );
+    $check($store($footer) && !$store('Geaendert'), 'Signatur bleibt bei erneutem Abruf unveraendert');
+}
+$check($message('known')['signature_fields'] === null, 'Kein Signaturvorschlag fuer freigegebene Kunden');
+$check(json_decode($message('proposed')['signature_fields'], true)['plz'] === '01234', 'Serverlabel mit Signatur');
+$db->rollBack();
 MailImport::requireEligible($db, 7, $unknown, 'archive');
 $check($import('archived', 'AN-071', peer: $unknown, label: 'archive')
     && !$import('archived', 'AN-071', peer: $unknown, label: 'open'), 'Archivlabel bei Duplikat erhalten');
@@ -406,7 +418,9 @@ $check(!$message('local')['address_id'], 'Abgelehnte Zuordnung aendert die Mail 
 $db->exec("UPDATE adresse SET kundennummer = 'K123' WHERE id = 3");
 $check(($inbox($localHeader)[0]['task'] ?? '') === $localTask
     && in_array($localTask, array_column($mail->tasks(), 'id'), true), 'Zuordnung mit Kundennummer wieder sichtbar');
+$db->exec("UPDATE kommunikation_mail SET signature_fields = '{}' WHERE message_id = '<archived@example.org>'");
 $mail->assign($archive);
+$check($message('archived')['signature_fields'] === null, 'Vorschlag nach manueller Zuordnung entfernt');
 $deny(fn() => $mail->answer($archive));
 $check(!$message('archived')['answered_at'] && $mail->history(3)[0]['title'] === 'E-Mail · Archiviert',
     'Archiv ohne kuenstliche Antwort');

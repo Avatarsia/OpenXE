@@ -70,6 +70,40 @@ $html = "Content-Type: text/html\r\n\r\n<p>Ja &amp; nein</p><script>hidden</scri
 checkMail($parse(strstr($raw, 'Content-Type:', true) . $html)['snippet'] === 'Ja & nein', 'Nur Text');
 checkMail(mb_strlen($parse($sent . str_repeat('x', 800), 'out')['snippet']) === 500, 'Begrenzte Vorschau');
 
+$signed = static fn(string $body, string $mime = 'text/plain') => MailMessage::parse(
+    'office@example.org', 'in', strstr($raw, 'Content-Type:', true) . "Content-Type: $mime\r\n\r\n$body",
+    withSignature: true
+);
+$footer = "-- \r\nNora Beispiel\r\nMusterweg 17\r\n01234 Musterstadt\r\nTel.: +49 (0)30 12345678";
+$contact = ['strasse' => 'Musterweg 17', 'plz' => '01234', 'ort' => 'Musterstadt',
+    'land' => 'DE', 'telefon' => '+49 (0)30 12345678'];
+$signedText = "Frage\r\n$footer";
+$signedHtml = "<div>Frage</div><div>-- <br>Nora Beispiel</div><table><tr><td>Musterweg&nbsp;17</td>"
+    . "<td>01234 Musterstadt</td></tr></table><p>Tel.: <a>+49 (0)30 12345678</a></p>";
+checkMail($signed($signedText)['signature'] == $contact && $signed($signedText)['snippet'] === 'Frage',
+    'Getrennte Vorschau trotz CRLF');
+checkMail($signed(str_repeat('x', 900) . $signedText)['signature'] == $contact, 'Nach dem Vorschauende');
+checkMail($signed(quoted_printable_encode($signedText),
+    "text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable")['signature'] == $contact,
+    'Signatur in Quoted Printable');
+checkMail($signed(base64_encode($signedHtml),
+    "text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64")['signature'] == $contact,
+    'HTML-Tabelle und Base64');
+checkMail($signed('<p>MfG</p><table><tr><td>Tel:</td><td>0301234567</td></tr></table>', 'text/html')
+    ['signature'] === ['telefon' => '0301234567'], 'Telefon in zwei HTML-Zellen');
+checkMail($signed($signedHtml . '<blockquote>' . $signedHtml . 'office@example.org</blockquote>', 'text/html')
+    ['signature'] == $contact, 'Eigene Antwort aus HTML-Zitat ignoriert');
+foreach (['<blockquote>', '<div class="gmail_quote">', '<div id="divRplyFwdMsg">', '<div style="display:none">'] as $tag) {
+    checkMail(!$signed("Danke$tag$signedHtml", 'text/html')['signature'], 'Kein fremder oder unsichtbarer HTML-Inhalt');
+}
+checkMail(!$signed($signedText, "text/plain\r\nContent-Disposition: attachment")['signature'], 'Keine Anhangssignatur');
+checkMail(!$signed($signedText . "\r\n" . str_repeat('x', MailMessage::MAX_BYTES))['signature'],
+    'Keine Vorschlaege aus abgeschnittenen Mails');
+checkMail(!MailMessage::parse('office@example.org', 'out', $sent . "\r\n$footer", withSignature: true)['signature'],
+    'Keine Signatur aus Gesendet');
+checkMail(!MailMessage::parse('office@example.org', 'in', $raw . "\r\n$footer", true, true)['signature'],
+    'Keine Signatur aus Kopfzeilen');
+
 foreach ([
     [$raw, 'out'], [$sent, 'in'], [$raw, 'other'], [str_replace('office@', 'private@', $raw), 'in'],
     ["From: other@example.org\r\n" . $raw, 'in'], [str_replace('Message-ID:', 'X-ID:', $raw), 'in'],

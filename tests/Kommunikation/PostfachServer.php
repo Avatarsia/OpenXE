@@ -123,6 +123,10 @@ function postfachSession($socket, string $password, int $until): int
                 $seq = $sent ? 1 : $uid;
                 $section = $fetch[3] ?? '';
                 $raw = $mail['header'] . ($section === '' ? "Nachricht $uid\r\n" : '');
+                if ($section === '' && in_array($uid, [22, 29, 31], true)) {
+                    $raw .= "-- \r\nNora Beispiel\r\nMusterweg 17\r\n01234 Musterstadt\r\n"
+                        . "Tel.: +49 30 23125 001\r\nMobil: 0152 28817386\r\n";
+                }
                 $date = empty($fetch[2]) ? '' : ' INTERNALDATE "' . $mail['date'] . '"';
                 $reply .= "* $seq FETCH (UID $uid FLAGS ()$date BODY[$section]<0> {" . strlen($raw) . "}\r\n$raw)\r\n";
             }

@@ -71,8 +71,9 @@ final class MailMessage
         }
     }
 
-    public static function parse(string $mailbox, string $direction, string $raw, bool $headerOnly = false): array
-    {
+    public static function parse(
+        string $mailbox, string $direction, string $raw, bool $headerOnly = false, bool $withSignature = false
+    ): array {
         if (!in_array($direction, ['in', 'out'], true) || !filter_var($mailbox, FILTER_VALIDATE_EMAIL)) {
             throw new DomainException('Ungueltiges Postfach oder ungueltige Richtung.');
         }
@@ -91,8 +92,13 @@ final class MailMessage
                 throw new DomainException('Keine eindeutige Message-ID.');
             }
             $reply = self::id(self::header($mail, 'In-Reply-To'));
+            $signature = [];
             try {
-                $snippet = $headerOnly ? '' : self::snippet($mail);
+                [$text, $html] = $headerOnly ? ['', false] : self::body($mail);
+                $snippet = self::snippet($text, $html);
+                if ($withSignature && $direction === 'in' && $text !== '' && strlen($raw) < self::MAX_BYTES) {
+                    $signature = MailSignature::extract($html ? self::htmlText($text) : $text, $peer, $mailbox);
+                }
             } catch (MimeException $e) {
                 // The bounded IMAP read can omit the closing multipart boundary.
                 if (strlen($raw) < self::MAX_BYTES) {
@@ -112,7 +118,7 @@ final class MailMessage
                 ),
                 'subject' => self::plain(self::header($mail, 'Subject'), 255),
                 'snippet' => $snippet,
-            ];
+            ] + ($withSignature ? ['signature' => $signature] : []);
         } catch (MailException | MimeException | \ValueError $e) {
             throw new DomainException('Die Mail konnte nicht dekodiert werden.', 0, $e);
         }
@@ -151,24 +157,25 @@ final class MailMessage
         return mb_substr(trim($text), 0, $max, 'UTF-8');
     }
 
-    private static function snippet(Part $part, int $depth = 0): string
+    /** @return array{string, bool} Decoded body before preview truncation, and HTML flag. */
+    private static function body(Part $part, int $depth = 0): array
     {
         if ($depth > 5 || preg_match('/attachment|filename\s*=/i', self::header($part, 'Content-Disposition'))) {
-            return '';
+            return ['', false];
         }
         $type = strtolower(self::header($part, 'Content-Type'));
         if (str_starts_with($type, 'multipart/')) {
             for ($n = 1; $n <= min(20, $part->countParts()); ++$n) {
-                $text = self::snippet($part->getPart($n), $depth + 1);
-                if ($text !== '') {
-                    return $text;
+                $body = self::body($part->getPart($n), $depth + 1);
+                if ($body[0] !== '' && self::snippet(...$body) !== '') {
+                    return $body;
                 }
             }
-            return '';
+            return ['', false];
         }
         if ($type !== '' && (!preg_match('~^text/(?:plain|html)(?:;|$)~', $type)
             || preg_match('/;\s*name\s*=/', $type))) {
-            return '';
+            return ['', false];
         }
         $text = $part->getContent();
         $text = match (strtolower(self::header($part, 'Content-Transfer-Encoding'))) {
@@ -180,12 +187,68 @@ final class MailMessage
         if ($charset) {
             $text = mb_convert_encoding($text, 'UTF-8', $charset);
         }
-        if (str_starts_with($type, 'text/html')) {
+        return [$text, str_starts_with($type, 'text/html')];
+    }
+
+    private static function snippet(string $text, bool $html): string
+    {
+        if ($html) {
             $text = preg_replace('~<(script|style|blockquote)\b[^>]*>.*?</\1\s*>~is', '', $text);
             $text = html_entity_decode(strip_tags(preg_replace('~<[^>]+>~', ' ', $text)), ENT_QUOTES | ENT_HTML5, 'UTF-8');
         }
-        $text = preg_split('/^\s*(?:>|-- $|-----Original Message-----)/m', $text, 2)[0];
+        $text = preg_split('/^\s*(?:>|--[ \t]*\r?$|-----Original Message-----)/m', $text, 2)[0];
 
         return self::plain($text, 500);
+    }
+
+    /** Keep line and table boundaries. Stop at quoted replies, including webmail wrappers. */
+    private static function htmlText(string $html): string
+    {
+        if (!class_exists(\DOMDocument::class)) {
+            return '';
+        }
+        $doc = new \DOMDocument();
+        if (!$doc->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING)) {
+            return '';
+        }
+        $text = '';
+        self::appendText($doc, $text);
+        return $text;
+    }
+
+    private static function appendText(\DOMNode $node, string &$text): bool
+    {
+        if ($node instanceof \DOMText) {
+            $text .= $node->data;
+            return true;
+        }
+        $break = false;
+        if ($node instanceof \DOMElement) {
+            $tag = strtolower($node->tagName);
+            $marker = $node->getAttribute('class') . ' ' . $node->getAttribute('id');
+            if ($tag === 'blockquote' || preg_match(
+                '/gmail_quote|yahoo_quoted|moz-cite-prefix|divRplyFwdMsg|OutlookMessageHeader|replyForward/i', $marker
+            )) {
+                return false;
+            }
+            if (in_array($tag, ['head', 'script', 'style', 'template', 'noscript', 'form', 'svg'], true)
+                || $node->hasAttribute('hidden') || preg_match('/display\s*:\s*none|visibility\s*:\s*hidden/i',
+                    $node->getAttribute('style'))) {
+                return true;
+            }
+            $break = in_array($tag, ['p', 'div', 'br', 'li', 'td', 'tr', 'hr', 'section', 'footer'], true);
+            if ($break) {
+                $text .= "\n";
+            }
+        }
+        foreach ($node->childNodes as $child) {
+            if (!self::appendText($child, $text)) {
+                return false;
+            }
+        }
+        if ($break && !str_ends_with($text, "\n")) {
+            $text .= "\n";
+        }
+        return true;
     }
 }

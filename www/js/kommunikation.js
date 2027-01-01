@@ -493,6 +493,14 @@
             const project = select(choices, String(previous?.project ?? c.project));
             const warning = el('div', 'error');
             const action = c.existing ? 'Als Kunde übernehmen' : 'Kunde anlegen';
+            const inputs = new Map();
+            function signatureValues(keepEmpty) {
+                const values = {};
+                for (const [key, input] of inputs) {
+                    if (keepEmpty || input.value.trim()) values[key] = keepEmpty ? input.value : input.value.trim();
+                }
+                return values;
+            }
             const submit = button(action + ' und E-Mail freigeben', () => {
                 if (!c.existing && !name.value.trim()) {
                     warning.textContent = 'Bitte den Namen prüfen.';
@@ -503,23 +511,56 @@
                     return project.focus();
                 }
                 write('mailCustomer', {id, name: name.value.trim(), project: Number(project.value),
-                    version: c.version, enableMail: true}, 'E-Mail zugeordnet.', key);
+                    version: c.version, enableMail: true, signature: signatureValues(false)}, 'E-Mail zugeordnet.', key);
             }, 'primary');
-            name.oninput = project.onchange = () => {
+            function remember() {
                 warning.textContent = '';
                 drafts.set(key, {task: key, type: 'assign', address: 0, label: action,
+                    signature: signatureValues(true),
                     text: name.value + ' · ' + c.peer, name: name.value, version: c.version, project: Number(project.value)});
                 draftCount();
-            };
+            }
+            name.oninput = project.onchange = remember;
             if (c.existing) {
                 box.append(el('b', '', 'Vorhandene Adresse · ' + c.name),
                     el('small', '', 'Die Adresse erhält eine Kundenrolle und Kundennummer. Die Stammdaten bleiben erhalten.'));
             } else {
                 box.append(el('b', '', 'Neuer Kunde'), field('Name oder Firma', name));
             }
-            box.append(field('Projekt', project), el('small', '',
+            box.append(field('Projekt', project));
+            const labels = {strasse: 'Straße und Hausnummer', plz: 'PLZ', ort: 'Ort', land: 'Land',
+                telefon: 'Telefon', mobil: 'Mobil'};
+            const fields = el('div', 'signature');
+            for (const [key, label] of Object.entries(labels)) {
+                const suggestion = c.signature?.[key];
+                if (typeof suggestion !== 'string' || !suggestion.trim()) continue;
+                const value = previous?.signature?.[key] ?? suggestion;
+                let input;
+                if (key === 'land') {
+                    input = select([['', '–'], ['DE', 'DE'], ['AT', 'AT'], ['CH', 'CH']], value, remember);
+                } else {
+                    input = el('input');
+                    input.type = key === 'telefon' || key === 'mobil' ? 'tel' : 'text';
+                    input.maxLength = key === 'strasse' ? 255 : 64;
+                    input.value = value;
+                    input.oninput = remember;
+                }
+                input.autocomplete = 'off';
+                inputs.set(key, input);
+                const row = field(label, input);
+                row.dataset.key = key;
+                fields.append(row);
+            }
+            if (inputs.size) {
+                box.append(el('div', 'line', el('b', '', 'Aus der Signatur'), button('Alle weglassen', () => {
+                    for (const input of inputs.values()) input.value = '';
+                    remember();
+                }, 'plain')), el('small', '', 'Vorschläge prüfen. Leere Felder werden nicht übernommen.'), fields);
+            }
+            box.append(el('small', '',
                 'Diese Mail wird zugeordnet. Künftige direkte E-Mails mit ' + c.peer +
-                ' werden automatisch in der Kundenakte abgelegt. Telefon und WhatsApp bleiben unverändert.'), warning, submit);
+                ' werden automatisch in der Kundenakte abgelegt. ' + (inputs.size ? 'Freigaben für ' : '') +
+                'Telefon und WhatsApp bleiben unverändert.'), warning, submit);
         }
 
         function workspace() {

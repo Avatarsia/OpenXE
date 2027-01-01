@@ -39,6 +39,7 @@ final class Mail
             local_label VARCHAR(7) CHARACTER SET ascii NOT NULL DEFAULT '',
             candidate_id INT NULL,
             peer_name VARCHAR(100) NOT NULL DEFAULT '',
+            signature_fields TEXT NULL,
             occurred_at DATETIME NOT NULL,
             subject VARCHAR(255) NOT NULL,
             snippet VARCHAR(500) NOT NULL,
@@ -58,6 +59,7 @@ final class Mail
             'local_label' => "VARCHAR(7) CHARACTER SET ascii NOT NULL DEFAULT ''",
             'candidate_id' => 'INT NULL',
             'peer_name' => "VARCHAR(100) NOT NULL DEFAULT ''",
+            'signature_fields' => 'TEXT NULL',
         ] as $column => $definition) {
             if (!$db->fetchValue(
                 "SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE()
@@ -243,7 +245,7 @@ final class Mail
                 "UPDATE kommunikation_mail m JOIN adresse a ON a.id = :address AND BINARY LOWER(TRIM(a.email)) = m.peer
                  $children
                  SET m.address_id = :address, m.job = :job, m.link_source = 'manual',
-                     m.candidate_id = NULL, m.peer_name = ''
+                     m.candidate_id = NULL, m.peer_name = '', m.signature_fields = NULL
                  WHERE m.id = :id AND m.user_id = :user AND $guard AND a.geloescht = 0 AND TRIM(a.kundennummer) <> ''",
                 compact('user', 'id', 'address', 'job')
             ) !== 1) {

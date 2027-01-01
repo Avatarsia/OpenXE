@@ -51,7 +51,9 @@ final class MailImport
         if ($user <= 0 || !$date || $date->format('Y-m-d H:i:s') !== $at || $date->format('Y') < 1000) {
             throw new DomainException('Ungueltiger Mailimport.');
         }
-        $mail = MailMessage::parse($mailbox, $direction, $raw);
+        $mail = MailMessage::parse($mailbox, $direction, $raw, withSignature: $label !== '' && $direction === 'in');
+        $signature = $mail['signature'] ?? [];
+        unset($mail['signature']);
         $contact = self::requireEligible($db, $user, $mail['peer'], $label);
         if ($expectedAddress !== null && $contact !== $expectedAddress) {
             throw new DomainException('Kundenkontakt hat sich geaendert.');
@@ -72,6 +74,8 @@ final class MailImport
         if ($candidate !== 0) {
             $mail['peer_name'] = '';
         }
+        // Retain only the proposed fields while a labelled customer decision is pending.
+        $signature = $candidate !== null && $signature ? json_encode($signature, JSON_THROW_ON_ERROR) : null;
         $address = 0;
         $job = '';
         $source = 'review';
@@ -90,11 +94,11 @@ final class MailImport
         $inserted = $db->fetchAffected(
             'INSERT INTO kommunikation_mail
                 (user_id, mailbox, message_id, reply_to, peer, direction, occurred_at, subject, snippet,
-                 address_id, job, link_source, urgent, archive_only, local_label, candidate_id, peer_name)
+                 address_id, job, link_source, urgent, archive_only, local_label, candidate_id, peer_name, signature_fields)
              VALUES (:user, :mailbox, :message_id, :reply_to, :peer, :direction, :at, :subject, :snippet,
-                     :address, :job, :source, :urgent, :archive, :localLabel, :candidate, :peer_name)
+                     :address, :job, :source, :urgent, :archive, :localLabel, :candidate, :peer_name, :signature)
              ON DUPLICATE KEY UPDATE id = id',
-            $mail + compact('user', 'at', 'address', 'job', 'source', 'archive', 'localLabel', 'candidate')
+            $mail + compact('user', 'at', 'address', 'job', 'source', 'archive', 'localLabel', 'candidate', 'signature')
         );
         if ($source !== 'review') {
             self::threads($db, $user, $mail['mailbox'], $mail['peer'], $contact);

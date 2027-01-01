@@ -167,6 +167,12 @@ def exercise(desk, base):
         tasks = [t for t in api(page, "day")["tasks"] if f"interessent{uid}@example.org" in t["text"]]
         if [(t["id"], t["type"], t["archive"]) for t in tasks] != [(updated["task"], "assign", label == "archive")]:
             raise AssertionError(f"Genau eine passende Zuordnung fuer UID {uid} erwartet")
+        signature = tasks[0].get("candidate", {}).get("signature")
+        if uid == 29 and tasks[0].get("candidate"):
+            assert signature == {"strasse": "Musterweg 17", "plz": "01234", "ort": "Musterstadt",
+                                 "land": "DE", "telefon": "+49 30 23125 001", "mobil": "0152 28817386"}
+        else:
+            assert not signature
 
     expect(items).to_have_count(25)
     expect(root.locator('[data-direction="in"]')).to_have_text("Eingang")

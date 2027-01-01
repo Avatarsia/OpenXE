@@ -39,8 +39,23 @@ def setup(page, dark):
             },
             search: [customer]
         };
+        const candidate = {peer: 'test@example.org', name: 'Testbetrieb', version: 'v1', project: 7,
+            choices: {7: 'Testprojekt'}};
+        window.candidate = {...candidate, signature: {strasse: 'Musterweg 14', plz: '01234', ort: 'Testort',
+            land: 'DE', telefon: '030 23125 001', mobil: '0152 28817386', fax: 'unbekannt'}};
+        for (const [i, proposal] of [window.candidate, {...candidate, existing: true, signature: {mobil: '0152 28817387'}},
+                candidate].entries()) {
+            Object.assign(responses.day.tasks[i + 1], {address: 0, type: 'assign', candidate: proposal,
+                text: 'test@example.org\nAnfrage\nViele Gruesse\nTestbetrieb\nMusterweg 14\n01234 Testort'});
+        }
+        window.submissions = [];
         window.fetch = async (_, options) => {
-            const {op} = JSON.parse(options.body);
+            const payload = JSON.parse(options.body);
+            const {op} = payload;
+            if (op === 'mailCustomer') {
+                window.submissions.push(payload);
+                return Response.json({ok: false, error: 'Testfehler'});
+            }
             return Response.json({ok: op in responses, data: responses[op]});
         };
     }""", dark)
@@ -50,9 +65,11 @@ def setup(page, dark):
 def check_layout(page, width, state):
     root = page.locator("#kommunikation")
     overflow = root.evaluate("""root => [document.documentElement, root, ...root.querySelectorAll(
-        '.kz-panel,.kz-body,.kz-work,.kz-record,.kz-toolbar,.kz-list,.kz-message,.kz-field'
+        '.kz-panel,.kz-body,.kz-work,.kz-record,.kz-toolbar,.kz-list,.kz-message,.kz-field,.kz-signature'
     )].filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName)""")
     assert not overflow, (width, state, overflow)
+    if state == "signature":
+        return
     record = root.locator(".kz-record").bounding_box()
     panel = root.locator(".kz-panel").bounding_box()
     if state == "record":
@@ -89,6 +106,49 @@ def check_layout(page, width, state):
             assert queue["x"] + queue["width"] <= panel["x"]
 
 
+def check_signature(page, width):
+    tasks = page.locator(".kz-items .kz-item")
+    work = page.locator(".kz-work")
+    fields = work.locator(".kz-signature")
+    tasks.nth(1).click()
+    expect(work.get_by_text("Aus der Signatur")).to_be_visible()
+    expect(fields.locator(".kz-field")).to_have_count(6)
+    check_layout(page, width, "signature")
+    expect(fields.get_by_label("PLZ")).to_have_value("01234")
+    expect(fields.get_by_label("Telefon")).to_have_attribute("maxlength", "64")
+    expect(fields.get_by_label("Hausnummer")).to_have_attribute("maxlength", "255")
+    fields.get_by_label("Telefon").fill("")
+    fields.get_by_label("Ort").fill(" Teststadt ")
+    fields.get_by_label("Land").select_option("AT")
+    tasks.nth(2).click()
+    expect(fields.locator(".kz-field")).to_have_count(1)
+    expect(fields.get_by_label("Mobil")).to_have_value("0152 28817387")
+    work.get_by_text("Alle weglassen").click()
+    tasks.nth(3).click()
+    expect(fields).to_have_count(0)
+    expect(work.get_by_text("Alle weglassen")).to_have_count(0)
+    tasks.nth(1).click()
+    expect(fields.get_by_label("Telefon")).to_have_value("")
+    expect(fields.get_by_label("Land")).to_have_value("AT")
+    work.locator(".kz-primary").click()
+    expect(page.locator(".kz-status")).to_have_text("Testfehler")
+    assert page.evaluate("window.submissions") == [{
+        "op": "mailCustomer", "address": 0, "id": 2, "name": "Testbetrieb", "version": "v1",
+        "project": 7, "enableMail": True, "signature": {"strasse": "Musterweg 14", "plz": "01234",
+            "ort": "Teststadt", "land": "AT", "mobil": "0152 28817386"}
+    }]
+    tasks.nth(2).click()
+    expect(fields.get_by_label("Mobil")).to_have_value("")
+    work.locator(".kz-primary").click()
+    expect(page.locator(".kz-status")).to_have_text("Testfehler")
+    assert page.evaluate("window.submissions[1].signature") == {}
+    tasks.nth(1).click()
+    page.evaluate("window.candidate.version = 'v2'")
+    page.get_by_text("Aktualisieren", exact=True).click()
+    expect(fields.get_by_label("Telefon")).to_have_value("030 23125 001")
+    expect(fields.get_by_label("Land")).to_have_value("DE")
+
+
 def run():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
@@ -112,10 +172,11 @@ def run():
                 page.locator(".kz-results button").click()
                 expect(page.locator(".kz-record")).to_be_visible()
                 check_layout(page, width, "record")
+                check_signature(page, width)
                 assert not errors, errors
                 page.close()
         browser.close()
-        print(f"PASS: {len(WIDTHS)} widths x 2 themes x 3 states")
+        print(f"PASS: {len(WIDTHS)} widths x 2 themes x 4 states")
 
 
 if __name__ == "__main__":
