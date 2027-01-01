@@ -11,6 +11,12 @@ class DhlTrackingApi
 {
     private const URL = 'https://api-eu.dhl.com/track/shipments';
     private bool $suspended = false;
+    private ?string $issue = null;
+
+    public function lastIssue(): ?string
+    {
+        return $this->issue;
+    }
 
     public function __construct(private readonly string $apiKey)
     {
@@ -28,6 +34,7 @@ class DhlTrackingApi
 
     public function getStatus(string $tracking): ?ShipmentStatus
     {
+        $this->issue = 'request';
         if ($this->suspended) {
             return null;
         }
@@ -48,9 +55,15 @@ class DhlTrackingApi
             throw new RuntimeException('cURL error ' . curl_errno($ch));
         }
         if ($httpCode === 404) {
+            $this->issue = 'pending';
             return null;
         }
         if ($httpCode !== 200) {
+            $this->issue = match ($httpCode) {
+                401, 403 => 'access',
+                429 => 'limit',
+                default => 'request',
+            };
             throw new RuntimeException('HTTP ' . $httpCode);
         }
 
@@ -62,15 +75,27 @@ class DhlTrackingApi
         $matches = array_values(array_filter($response['shipments'], static function ($shipment) use ($tracking) {
             return ($shipment['id'] ?? null) === $tracking;
         }));
-        if (count($matches) !== 1 || ($matches[0]['returnFlag'] ?? false) !== false) {
+        if (count($matches) !== 1) {
+            $this->issue = !$response['shipments'] ? 'pending' : 'ambiguous';
+            return null;
+        }
+        if (($matches[0]['returnFlag'] ?? false) !== false) {
+            $this->issue = $matches[0]['returnFlag'] === true ? 'return' : 'ambiguous';
             return null;
         }
 
-        return match ($matches[0]['status']['statusCode'] ?? null) {
+        $code = $matches[0]['status']['statusCode'] ?? null;
+        $status = match ($code) {
             'pre-transit' => ShipmentStatus::Announced,
             'transit', 'out-for-delivery' => ShipmentStatus::EnRoute,
             'delivered' => ShipmentStatus::Delivered,
             default => null,
         };
+        $this->issue = $status !== null ? null : match ($code) {
+            'failure' => 'failure',
+            null => 'request',
+            default => 'unknown',
+        };
+        return $status;
     }
 }

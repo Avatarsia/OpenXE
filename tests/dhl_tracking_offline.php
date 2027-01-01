@@ -13,20 +13,38 @@ namespace Xentral\Components\Database {
     {
         public array $rows = [];
         public array $states = [];
+        public array $issues = [];
+        public bool $installed = false;
         public bool $busy = false;
 
-        public function fetchValue($sql, $params)
+        public function fetchValue($sql, $params = [])
         {
             return match (true) {
                 str_contains($sql, 'GET_LOCK') => (string)(int)!$this->busy,
                 str_contains($sql, 'RELEASE_LOCK') => 1,
                 str_contains($sql, 'konfiguration') => $this->states[$params['name']] ?? false,
+                str_contains($sql, 'information_schema.tables') => $this->installed,
                 str_contains($sql, 'versandpakete') => in_array($this->rows[$params['id']], ['neu', 'versendet'], true),
             };
         }
 
-        public function perform($sql, $params)
+        public function perform($sql, $params = [])
         {
+            if (str_starts_with($sql, 'CREATE TABLE IF NOT EXISTS dhl_tracking_issue')) {
+                $this->installed = true;
+                return;
+            }
+            if (str_contains($sql, 'dhl_tracking_issue')) {
+                if (!$this->installed) {
+                    throw new \RuntimeException('missing tracking table');
+                }
+                if (str_starts_with($sql, 'DELETE')) {
+                    unset($this->issues[$params['id']]);
+                } else {
+                    $this->issues[$params['id']] = $params;
+                }
+                return;
+            }
             if (str_contains($sql, 'konfiguration')) {
                 $this->states[$params['name']] = $params['value'];
                 return;
@@ -41,6 +59,7 @@ namespace Xentral\Carrier\DhlRest {
 
     require __DIR__ . '/../classes/Modules/ShippingMethod/Model/ShipmentStatus.php';
     require __DIR__ . '/../classes/Carrier/DhlRest/DhlTrackingApi.php';
+    require __DIR__ . '/../classes/Carrier/DhlRest/DhlTrackingIssues.php';
     require __DIR__ . '/../classes/Carrier/DhlRest/DhlTrackingRun.php';
     require __DIR__ . '/../classes/Carrier/DhlRest/AdditionalInsurance.php';
     require __DIR__ . '/../www/lib/versandarten/dhl_rest.php';
@@ -55,7 +74,7 @@ namespace Xentral\Carrier\DhlRest {
         parse_str(parse_url($url, PHP_URL_QUERY), $query);
         $id = $query['trackingNumber'];
         $GLOBALS['calls'][] = [time(), $id];
-        return json_encode(['shipments' => [['id' => $id, 'status' => ['statusCode' => $GLOBALS['code']]]]]);
+        return $GLOBALS['body'] ?? json_encode(['shipments' => [['id' => $id, 'status' => ['statusCode' => $GLOBALS['code']]]]]);
     }
     function check($condition, $message) {
         if (!$condition) {
@@ -80,6 +99,7 @@ namespace Xentral\Carrier\DhlRest {
         && DhlTrackingRun::slot($clock + 7200) === null, 'summer window');
     check(DhlTrackingRun::slot(strtotime('2026-12-01 17:00 UTC')) === '2026120118', 'winter window');
     $db = new Database();
+    check((new DhlTrackingIssues($db))->hintSql() === 'NULL', 'list before first tracking run');
     $run = new DhlTrackingRun($db);
     $calls = $packets = [];
     foreach (range(300, 1) as $id) {
@@ -100,6 +120,7 @@ namespace Xentral\Carrier\DhlRest {
         $run->run($key, $packets);
     }
     check(count($calls) === 125 && $calls[124][1] === '125', '125 including errors, no restart');
+    check($db->issues[6]['issue'] === 'pending' && $db->rows[6] === 'versendet', '404 is not a delivery failure');
     check(min(array_map(static fn($i) => $calls[$i][0] - $calls[$i-1][0], range(1, 124))) >= 5, 'request spacing');
     $clock = strtotime('2026-07-01 16:00 UTC');
     $db->rows[126] = 'abgeschlossen';
@@ -113,6 +134,7 @@ namespace Xentral\Carrier\DhlRest {
     $before = count($calls);
     $run->run($key, $packets);
     check($module->trackingClient()->isSuspended() && $warnings === ['DHL shipment tracking: HTTP 429'], '429 sanitized');
+    check($db->issues[end($calls)[1]]['issue'] === 'limit', 'quota problem distinct from delivery');
     $fresh = (new \ReflectionClass($module))->newInstanceWithoutConstructor();
     $settings->setValue($fresh, $settings->getValue($module));
     foreach ($packets as $id => $packet) {
@@ -125,4 +147,27 @@ namespace Xentral\Carrier\DhlRest {
     $clock = strtotime('2026-07-02 10:00 UTC');
     $run->run($key, $packets);
     check(count($calls) > $before + 1, 'resume next slot');
+
+    $db = new Database();
+    $run = new DhlTrackingRun($db);
+    $db->rows[1] = 'neu';
+    $packets = [1 => [$fresh, ['tracking' => 'ABC']]];
+    $code = 'failure';
+    $run->run($key, $packets);
+    check($db->rows[1] === 'neu' && $db->issues[1] === ['id' => 1, 'hash' => hash('sha256', 'ABC'), 'issue' => 'failure'],
+        'delivery problem stored without raw response or status change');
+    $clock += 6 * 3600;
+    $code = 'transit';
+    $run->run($key, $packets);
+    check($db->rows[1] === 'versendet' && !$db->issues, 'recovery clears previous problem');
+    $api = $fresh->trackingClient();
+    $body = '{"shipments":[{"id":"ABC","returnFlag":true,"status":{"statusCode":"delivered"}}]}';
+    check($api->getStatus('ABC') === null && $api->lastIssue() === 'return', 'return is not a delivery');
+    $body = '{"shipments":[{"id":"ABC"},{"id":"ABC"}]}';
+    check($api->getStatus('ABC') === null && $api->lastIssue() === 'ambiguous', 'ambiguous tracking');
+    $body = '{"shipments":[{"id":"ABC","status":{"statusCode":"other"}}]}';
+    check($api->getStatus('ABC') === null && $api->lastIssue() === 'unknown', 'unknown status is not a failure');
+    $body = 'invalid';
+    (new \ReflectionProperty($fresh, 'logger'))->setValue($fresh, new \Xentral\Components\Logger\Logger());
+    check($fresh->GetShipmentStatus('ABC') === null && $api->lastIssue() === 'request', 'malformed response is a technical error');
 }

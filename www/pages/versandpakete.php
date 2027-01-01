@@ -4,6 +4,7 @@
  * Copyright (c) 2022 OpenXE project
  */
 
+use Xentral\Carrier\DhlRest\DhlTrackingIssues;
 use Xentral\Components\Database\Exception\QueryFailureException;
 
 class Versandpakete {
@@ -67,6 +68,7 @@ class Versandpakete {
 
     static function TableSearch(&$app, $name, $erlaubtevars) {
         $lieferschein_filter = null;
+        $lieferung_link = $lieferschein_filter_where = '';
         switch ($name) {
             case "lieferung_versandpakete_list":
                 $lieferschein_filter = $app->User->GetParameter('versandpakete_lieferschein_filter');
@@ -132,13 +134,15 @@ class Versandpakete {
                     '</a>'
                 );
 
-                $tracking_link = array(
-                    '<a href="',
-                    ['sql' => 'tracking_link'],
-                    '">',
-                    ['sql' => 'tracking'],
-                    '</a>'
-                );
+                $hint = (new DhlTrackingIssues($app->Container->get('Database')))->hintSql();
+                $dhl = "EXISTS (SELECT 1 FROM versandarten va WHERE va.type = v.versandart
+                                 AND va.modul IN ('".implode("','", DhlTrackingIssues::MODULES)."'))";
+                $trackingText = "REPLACE(REPLACE(REPLACE(tracking, '&', '&amp;'), '<', '&lt;'), '>', '&gt;')";
+                $trackingUrl = "REPLACE(REPLACE(REPLACE(tracking_link, '&', '&amp;'), CHAR(34), '&quot;'), '<', '&lt;')";
+                $trackingLink = "IF(tracking_link REGEXP '^https?://',
+                    CONCAT('<a target=\"_blank\" rel=\"noopener noreferrer\" href=\"', $trackingUrl, '\">',
+                           $trackingText, IFNULL(CONCAT('<br><strong>', tracking_hint, ' &ndash; bei DHL ansehen</strong>'), ''),
+                           '</a>'), $trackingText)";
 
                 $sql_lieferschein_mengen = "
                     SELECT
@@ -190,7 +194,7 @@ class Versandpakete {
                         name,
                         lieferscheine,
                         versandart,
-                        ".$app->erp->ConcatSQL($tracking_link)." AS tracking,
+                        $trackingLink AS tracking,
                         lmenge,
                         vmenge,
                         gewicht,
@@ -208,8 +212,12 @@ class Versandpakete {
                             if(lop.id IS NOT NULL,lop.name,l.name) AS name,
                             if(lop.id IS NOT NULL,".$app->erp->ConcatSQL($lieferung_ohne_pos_link).", GROUP_CONCAT(".$app->erp->ConcatSQL($lieferung_link)." SEPARATOR ', ')) AS lieferscheine,
                             v.versandart,
-                            tracking,
-                            tracking_link,
+                            v.tracking,
+                            IF($dhl,
+                               IF(TRIM(v.tracking) <> '' AND TRIM(v.tracking) NOT REGEXP '[^a-zA-Z0-9._-]',
+                                  CONCAT('".DhlTrackingIssues::URL."', TRIM(v.tracking)), NULL),
+                               v.tracking_link) AS tracking_link,
+                            IF($dhl, $hint, NULL) AS tracking_hint,
                             ".$app->erp->FormatMenge("SUM(l.lmenge)")." AS lmenge,
                             ".$app->erp->FormatMenge("SUM(v.vmenge)")." AS vmenge,
                             v.gewicht,
@@ -858,11 +866,25 @@ class Versandpakete {
         } else {
              $this->app->Tpl->Set('ABSENDEN_HIDDEN', 'hidden');
         }
-        if (empty($result[0]['tracking_link'])) {
-             $this->app->Tpl->Set('TRACKING_LINK_HIDDEN', 'hidden');
-        }
-
         $versandart = $this->app->DB->SelectRow("SELECT va.id, va.modul FROM versandpakete vp INNER JOIN versandarten va ON vp.versandart = va.type WHERE vp.id = ".$id." LIMIT 1");
+        $tracking = trim((string)$result[0]['tracking']);
+        $url = (string)$result[0]['tracking_link'];
+        $this->app->Tpl->Set('TRACKING', htmlspecialchars((string)$result[0]['tracking'], ENT_QUOTES, 'UTF-8'));
+        $this->app->Tpl->Set('TRACKING_LINK', htmlspecialchars($url, ENT_QUOTES, 'UTF-8'));
+        if (in_array($versandart['modul'] ?? '', DhlTrackingIssues::MODULES, true)) {
+            $url = $tracking === '' ? '' : DhlTrackingIssues::URL.rawurlencode($tracking);
+            $db = $this->app->Container->get('Database');
+            $hint = (new DhlTrackingIssues($db))->hintSql();
+            $message = $db->fetchValue("SELECT $hint FROM versandpakete v WHERE v.id = :id", ['id' => (int)$id]);
+            if ($message) {
+                $this->app->Tpl->Set('TRACKING_HINT', '<strong>'.$message.' &ndash; bei DHL ansehen</strong>');
+            }
+        }
+        if (!preg_match('~^https?://~i', $url)) {
+            $this->app->Tpl->Set('TRACKING_LINK_HIDDEN', 'hidden');
+            $url = '';
+        }
+        $this->app->Tpl->Set('TRACKING_URL', htmlspecialchars($url, ENT_QUOTES, 'UTF-8'));
         if (empty($versandart['modul']) || empty($versandart['id'])) {
             $this->app->Tpl->Set('PAKETMARKE_ADD_HIDDEN', 'hidden');
         } else {
@@ -1394,7 +1416,6 @@ class Versandpakete {
      */
     public function GetInput(): array {
         $input = array();
-    	$input['gewicht'] = $this->app->Secure->GetPOST('gewicht');
     	$input['bemerkung'] = $this->app->Secure->GetPOST('bemerkung');
     	$input['tracking'] = $this->app->Secure->GetPOST('tracking');
     	$input['tracking_link'] = $this->app->Secure->GetPOST('tracking_link');
@@ -1402,6 +1423,8 @@ class Versandpakete {
     }
 
     static function versandpakete_lieferstatus_sql($app) {
+
+      $dhlLink = (new DhlTrackingIssues($app->Container->get('Database')))->deliveryLinkSql();
 
       $dropnbox = "'<img src=./themes/new/images/details_open.png class=details>' AS `open`, CONCAT('<input type=\"checkbox\" name=\"auswahl[]\" value=\"',id,'\" />') AS `auswahl`";
 
@@ -1440,10 +1463,10 @@ class Versandpakete {
                         name,
                         SUM(lmenge) lmenge,
                         SUM(COALESCE(vmenge,0)) vmenge,
-                        eins_versendet,
-                        alle_versendet,
-                        eins_abgeschlossen,
-                        alle_abgeschlossen
+                        BIT_OR(eins_versendet) AS eins_versendet,
+                        BIT_AND(alle_versendet) AS alle_versendet,
+                        BIT_OR(eins_abgeschlossen) AS eins_abgeschlossen,
+                        BIT_AND(alle_abgeschlossen) AS alle_abgeschlossen
                     FROM (
                         ".$sql_lieferschein_position."
                     ) lp
@@ -1454,7 +1477,8 @@ class Versandpakete {
                         SELECT SQL_CALC_FOUND_ROWS
                             id,
                             ".$dropnbox.",
-                            CONCAT('<a href=\"index.php?module=lieferschein&action=edit&id=',id,'\">',belegnr,'</a>'),
+                            CONCAT('<a href=\"index.php?module=lieferschein&action=edit&id=',id,'\">',belegnr,'</a>',
+                                   IFNULL($dhlLink, '')) AS lieferschein_link,
                             name,
                             ".$app->erp->FormatMenge("lmenge").",
                             ".$app->erp->FormatMenge("vmenge").",

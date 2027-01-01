@@ -58,6 +58,7 @@ final class DhlTrackingRun
             $raw = $this->db->fetchValue('SELECT wert FROM konfiguration WHERE name = :name', $lock);
             $state = self::plan(array_keys($packets), $raw === false ? [] : json_decode($raw, true, 512, JSON_THROW_ON_ERROR), $slot);
             $deadline = microtime(true) + 21;
+            $issues = new DhlTrackingIssues($this->db);
             while ($state['queue'] && $state['slot'] === $slot && empty($state['blocked'])) {
                 if ($state['next'] > $deadline) {
                     break;
@@ -94,6 +95,7 @@ final class DhlTrackingRun
                 } elseif ($status === ShipmentStatus::EnRoute) {
                     $this->db->perform("UPDATE versandpakete SET status = 'versendet' WHERE $where AND status = 'neu'", $params);
                 }
+                $issues->record($id, $vp['tracking'], $module->trackingClient()->lastIssue());
             }
         } finally {
             $this->db->fetchValue('SELECT RELEASE_LOCK(:name)', $lock);

@@ -49,8 +49,9 @@
                                             <a href="[PAKETMARKE_LINK]" [PAKETMARKE_HIDDEN]>
                                                 <img src="themes/new/images/portogo.png" border="0" title="Zur Paketmarke" style="top:6px; position:relative">
                                             </a>
-                                            <a href="[TRACKING_LINK]" [TRACKING_LINK_HIDDEN]>
+                                            <a href="[TRACKING_URL]" target="_blank" rel="noopener noreferrer" [TRACKING_LINK_HIDDEN]>
                                                 <img src="themes/new/images/forward.svg" border="0" title="Zum Tracking" style="top:6px; position:relative">
+                                                [TRACKING_HINT]
                                             </a>
                                         </td>
                                     </tr>

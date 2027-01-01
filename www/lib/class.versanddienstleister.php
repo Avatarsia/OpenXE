@@ -352,6 +352,8 @@ abstract class Versanddienstleister
         }
         $result = $this->CreateShipment($json);
         if ($result->Success) {
+            $weight = $json->package->weight ?? $json->weight ?? null;
+            $weightKg = is_numeric($weight) ? (float)$weight : '';
             if (empty($versandpaket)) {
                 $sql = "INSERT INTO versandpakete 
                       (
@@ -366,7 +368,7 @@ abstract class Versanddienstleister
                       VALUES 
                       (
                         $lieferscheinId,
-                        '$json->weight',
+                        '$weightKg',
                         '$result->TrackingNumber',
                         '$result->TrackingUrl',
                         'neu',
@@ -378,7 +380,7 @@ abstract class Versanddienstleister
             }
             else {
                 $sql = "UPDATE versandpakete SET 
-                            gewicht = '".$json->weight."',
+                            gewicht = '$weightKg',
                             tracking = '".$result->TrackingNumber."',
                             tracking_link = '".$result->TrackingUrl."'
                         WHERE id = '".$versandpaket."'

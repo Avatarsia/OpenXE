@@ -133,6 +133,62 @@ final class LexwareOfficeApiClient
         return $this->request('POST', 'vouchers', $apiKey, $options);
     }
 
+    /**
+     * Laedt ein PDF in den Belegeingang hoch. Nur eine eindeutige Ablehnung
+     * wird mit HTTP-Code gemeldet, bei unklarem Ausgang bleibt der Code 0.
+     *
+     * @return array{id:string, voucherId:string}
+     */
+    public function uploadIncomingVoucher(
+        #[\SensitiveParameter] string $apiKey,
+        string $filePath,
+        string $filename
+    ): array {
+        if (!str_ends_with(strtolower($filename), '.pdf') || strpbrk($filename, "\"\r\n\0/\\") !== false) {
+            throw new LexwareOfficeException('Ungueltiger PDF-Dateiname fuer den Lexware-Belegeingang.');
+        }
+        $pdf = stream_is_local($filePath) && is_file($filePath)
+            ? @file_get_contents($filePath, false, null, 0, self::MAX_UPLOAD_FILE_BYTES + 1)
+            : false;
+        if ($pdf === false || !str_starts_with($pdf, '%PDF-') || strlen($pdf) > self::MAX_UPLOAD_FILE_BYTES) {
+            throw new LexwareOfficeException('PDF unlesbar, ungueltig oder groesser als 5 MB.');
+        }
+
+        try {
+            $response = $this->request('POST', 'files', $apiKey, [
+                'allow_redirects' => false,
+                'multipart' => [
+                    ['name' => 'type', 'contents' => 'voucher'],
+                    [
+                        'name' => 'file',
+                        'contents' => $pdf,
+                        'filename' => $filename,
+                        'headers' => ['Content-Type' => 'application/pdf'],
+                    ],
+                ],
+            ]);
+        } catch (LexwareOfficeException $exception) {
+            // Fehlertexte und Request-Header koennen Zugangsdaten enthalten.
+            $cause = $exception->getPrevious();
+            $status = $cause instanceof RequestException ? $cause->getResponse()?->getStatusCode() : null;
+            if ($status >= 400 && $status < 500 && $status !== 408) {
+                throw new LexwareOfficeException(
+                    sprintf('Lexware Office hat das PDF abgelehnt (HTTP %d).', $status),
+                    $status
+                );
+            }
+            throw new LexwareOfficeException('Ausgang des Uploads in den Lexware-Belegeingang unklar.');
+        }
+
+        foreach (['id', 'voucherId'] as $field) {
+            if (!is_string($response[$field] ?? null) || trim($response[$field]) === '') {
+                throw new LexwareOfficeException('Lexware-Upload unklar, Datei-ID oder Beleg-ID fehlt.');
+            }
+        }
+
+        return ['id' => $response['id'], 'voucherId' => $response['voucherId']];
+    }
+
     public function uploadXmlToVoucher(string $apiKey, string $voucherId, string $filename, string $xml): void
     {
         $response = $this->request('POST', sprintf('vouchers/%s/files', rawurlencode($voucherId)), $apiKey, [
