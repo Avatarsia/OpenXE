@@ -1,0 +1,90 @@
+{
+  "first": "feature/ci-workflow",
+  "last": "beta114/config/production-remote-override",
+  "requires": {
+    "feature/dhl-abrechnung": ["feature/dhl-rest-tracking", "feature/lexwareoffice-module"],
+    "feature/rechnung-lagerentnahme": ["fix/1.14-beta-xrechnung-359-362"]
+  },
+  "after": {
+    "beta114/feature/network-printer-module": ["themen/php-pdf"],
+    "themen/oberflaeche": ["themen/dark-theme"],
+    "themen/api": ["themen/woocommerce"],
+    "beta114/feature/startseite-arbeitsplatz": ["themen/dark-theme", "feature/repair-integration-clean"],
+    "feature/rechnung-lagerentnahme": ["themen/woocommerce", "themen/zahlungsstatus"],
+    "themen/briefpapier": ["themen/php-pdf", "themen/dark-theme"]
+  },
+  "contains": {
+    "themen/core": [
+      "fix/location-redirect-proxy-port",
+      "mwst_korrektion",
+      "fix/versandarten-foreach-null",
+      "fix/feldaudit-artikel-verkaufspreise",
+      "fix/feldaudit-amainvoice-zahlungsweise",
+      "fix/feldaudit-eu-aufwandskonto",
+      "fix/feldaudit-vorkommissionieren-etiketten",
+      "fix/feldaudit-lieferantengutschrift-nummernkreis",
+      "fix/feldaudit-paketmarke-empfaengerkontakt",
+      "fix/feldaudit-abo-artikelbeschreibung"
+    ],
+    "themen/php-pdf": ["refactor/woocommerce-composer-sdk"],
+    "themen/oberflaeche": [
+      "feature/plz-clean",
+      "feature/row-highlight-clean",
+      "feature/detail-angebote-auftraege-clean",
+      "fix/feldaudit-buchungswaehrung",
+      "fix/feldaudit-projekt-freifeld-sortierung",
+      "fix/feldaudit-abolauf-sammelauswahl",
+      "fix/feldaudit-ticket-prioritaet",
+      "fix/feldaudit-lieferpakete-sammelauswahl",
+      "fix/feldaudit-zahlungsweisen-suche",
+      "fix/feldaudit-hilfe-zendesk"
+    ],
+    "themen/zahlungsstatus": [
+      "feature/paid-marking-clean",
+      "fix/feldaudit-zahlungsverkehr-ausgefuehrte",
+      "fix/feldaudit-verbindlichkeit-zahlungsstatus"
+    ],
+    "feature/verzugskosten-module": ["mahnfenster"],
+    "themen/woocommerce": ["fix/woocommerce-order-import-pagination", "feature/woocommerce-batch-stock-sync", "refactor/woocommerce-composer-sdk"],
+    "themen/api": ["fix/dateien-stichwoerter-245", "fix/versandpakete-247"],
+    "feature/rechnung-lagerentnahme": [
+      "fix/feldaudit-rechnung-automatisch-bezahlt"
+    ],
+    "feature/dhl-rest-tracking": ["feature/dhl-rest-additional-insurance"]
+  },
+  "retained": {
+    "fix/bootstrap-static-cross-check": {"themen/core": "a874e9a9b38d5441294bcd640f83fc966b8a82ec"},
+    "fix/player-custom-module-support": {"themen/core": "fca67d7635b865e0aa9322bd6964fa0d478ed8b7"},
+    "feature/supersearch-enhancement": {"themen/supersearch": "9e99113ac93510b38cb8c050a3d7ad3ed16a92f3"},
+    "fix/supersearch-jsonserialize-returntype": {"themen/supersearch": "851f289681fcaf449acba2ad44eb3a57ea19279e"},
+    "fix/250-wiedervorlage-sidebar-counter": {"themen/oberflaeche": "951c1d6ac6839e3ed6d1739e47ee1db7b26148db"},
+    "fix/rechnung-filter-storniert": {"themen/zahlungsstatus": "5f953178efc6828f4f7336e99f952862e44f51c9"},
+    "feature/woocommerce-functional-parity": {"themen/woocommerce": "e177175636183de9b6a73cbb4ce1a51bdf7cf390"},
+    "fix/woocommerce-digital-order-import": {"themen/woocommerce": "8a6dbae5fcb95e52c98137d7354e80d385ecb0a5"},
+    "feature/woocommerce-artikeldaten": {"themen/woocommerce": "b09609fabc8073d81237ca9f87fa974f6eaba441"},
+    "feature/woocommerce-assignment-hide-inactive": {"themen/woocommerce": "4d4381e55af39f1d4175709b32b22a958d5bd62d"},
+    "feature/api-artikelbaum-onlineshops": {"themen/api": "3c06ee72a75f7cd96bde05f1dc57350937baac1b"},
+    "feature/api-artikel-lagerkorrektur": {"themen/api": "ef808d2cf2b62676e00ecf1a96bd2b253b907434"},
+    "Briefpapier": {"themen/briefpapier": "cfc7b2426a19bfde29220e2e5d625c31015a8534"},
+    "feature/dark-theme": {
+      "themen/dark-theme": "08438cbd8949ffad94ec0af4238a9eee9d4a39d0",
+      "themen/briefpapier": "ec2b5eccaf581cb20e1e5ebfba5b6798d2002d78"
+    },
+    "integration/briefpapier-logo-formate": {
+      "themen/php-pdf": "9bb53762843dbac25f0f8acc242a4c8a90c372ec",
+      "themen/briefpapier": "ec2b5eccaf581cb20e1e5ebfba5b6798d2002d78",
+      "themen/dark-theme": "08438cbd8949ffad94ec0af4238a9eee9d4a39d0"
+    },
+    "feature/api-shop-zuordnung": {
+      "themen/api": "51614ee0afbf4d6f694e5495273b4bcd3042ffe2",
+      "themen/woocommerce": "517099432e53acaad465f5fa59391b815ccdd321"
+    }
+  },
+  "split": {
+    "php85-upgrade": "4d6124da7d4b7510e5b143cd19c99674c8f2bf87",
+    "feature/dark-theme": "ddbf44f7522334d7129eb81d3ae3c97e6f003ecd",
+    "fix/briefpapier-logo-formate": "50f70a51c81a214ffbd6a697708d117ac8d6c994",
+    "integration/briefpapier-logo-formate": "afeb3956b44873364edca72f7a5bb10ef101aa3a",
+    "feature/api-shop-zuordnung": "e31faf2da8588dec147166a9401e19c7bb431c16"
+  }
+}
