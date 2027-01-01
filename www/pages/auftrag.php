@@ -3973,7 +3973,7 @@ class Auftrag extends GenAuftrag
       if($belegnr==='' || $belegnr==='0') {
         $belegnr = $this->app->erp->GetNextNummer('rechnung',$projekt,$newid);
       }
-      $this->app->DB->Update("UPDATE rechnung SET belegnr='$belegnr', status='freigegeben' WHERE id='$newid' LIMIT 1");
+      $this->app->DB->Update("UPDATE rechnung SET ".erpAPI::RECHNUNG_ANZAHLUNG_SQL."belegnr='$belegnr', status='freigegeben' WHERE id='$newid' LIMIT 1");
       $this->app->erp->RechnungProtokoll($newid,'Rechnung freigegeben');
       $this->app->erp->ANABREGSNeuberechnen($newid,"rechnung");
 
@@ -5799,7 +5799,7 @@ Die Gesamtsumme stimmt nicht mehr mit urspr&uuml;nglich festgelegten Betrag '.
 
           $this->app->DB->Update(
             sprintf(
-              "UPDATE rechnung SET belegnr = '%s' WHERE id = %d AND (belegnr = '' OR belegnr = '0')",
+              "UPDATE rechnung SET ".erpAPI::RECHNUNG_ANZAHLUNG_SQL."belegnr = '%s' WHERE id = %d AND (belegnr = '' OR belegnr = '0')",
               $re_belegnr, $rechnung
             )
           );

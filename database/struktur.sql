@@ -11875,6 +11875,7 @@ CREATE TABLE `rechnung` (
   `zahlungsweise` varchar(255) NOT NULL,
   `zahlungsstatus` varchar(255) NOT NULL,
   `ist` decimal(18,2) NOT NULL DEFAULT 0.00,
+  `angezahlt` decimal(18,2) DEFAULT NULL,
   `soll` decimal(18,2) NOT NULL DEFAULT 0.00,
   `skonto_gegeben` decimal(10,2) NOT NULL,
   `zahlungszieltage` int(11) NOT NULL,

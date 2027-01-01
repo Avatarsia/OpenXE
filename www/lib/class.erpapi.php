@@ -15480,7 +15480,7 @@ function Gegenkonto($ust_befreit,$ustid='', $doctype = '', $doctypeId = 0)
       }
       // Alle Anhaenge automatisch mitversenden
       $resultdateien = $this->GetDateiSubjektObjektDateiname('%', 'rechnung', $id, condition: "subjekt != 'rechnung'");
-      foreach ($resultdateien as $resultdatei) {
+      foreach ($resultdateien ?? [] as $resultdatei) {
         $md5arr[] = @md5_file($resultdatei);
         $arrtmpfile[] = $resultdatei;
       }
@@ -29205,6 +29205,23 @@ function Firmendaten($field,$projekt="")
         return $id;
       }
 
+      // BT-113 bei Erstfreigabe festhalten, auch bei 0 oder reservierter Nummer. Vor status setzen.
+      const RECHNUNG_ANZAHLUNG_SQL = "angezahlt = CASE
+        WHEN angezahlt IS NULL AND status = 'angelegt'
+          THEN CASE WHEN ist > 0 THEN ist ELSE 0 END
+        ELSE angezahlt END, ";
+
+      private function BelegZurArchivierungVormerken(string $beleg, int $id): void
+      {
+        // Nur diese Belegtabellen haben eine Spalte zuarchivieren.
+        if (in_array($beleg, [
+          'anfrage', 'angebot', 'auftrag', 'bestellung', 'gutschrift', 'lieferschein',
+          'preisanfrage', 'proformarechnung', 'rechnung', 'retoure'
+        ], true)) {
+          $this->app->DB->Update("UPDATE $beleg SET zuarchivieren = 1 WHERE id='$id' LIMIT 1");
+        }
+      }
+
       function SchnellFreigabe($beleg,$id)
       {
         if($id <= 0 || empty($beleg) || $this->app->erp->Firmendaten('schnellanlegen_ohnefreigabe')!='1') {
@@ -29224,7 +29241,8 @@ function Firmendaten($field,$projekt="")
         if($belegnr === '' || $belegnr === '0') {
           $belegnr = $this->app->erp->GetNextNummer($beleg,$projekt,$id);
         }
-        $this->app->DB->Update("UPDATE $beleg SET datum=NOW(),belegnr='$belegnr', status='freigegeben' WHERE id='$id' LIMIT 1");
+        $anzahlung = $beleg === 'rechnung' ? self::RECHNUNG_ANZAHLUNG_SQL : '';
+        $this->app->DB->Update("UPDATE $beleg SET {$anzahlung}datum=NOW(),belegnr='$belegnr', status='freigegeben' WHERE id='$id' LIMIT 1");
         $methodname = ucfirst($beleg).'Protokoll';
         if(method_exists($this,$methodname) && $status != 'freigegeben') {
           $this->app->erp->$methodname($id,ucfirst($beleg).' freigegeben');
@@ -29243,7 +29261,7 @@ function Firmendaten($field,$projekt="")
             )
           );
         }
-        $this->app->DB->Update("UPDATE $beleg SET zuarchivieren = 1 WHERE id='$id' LIMIT 1");
+        $this->BelegZurArchivierungVormerken($beleg, (int)$id);
       }
 
       function SetXMLRechnung($id)
@@ -29327,12 +29345,13 @@ function Firmendaten($field,$projekt="")
           $belegnr = $this->app->erp->GetNextNummer($beleg,$projekt,$id);
         }
 
+        $anzahlung = $beleg === 'rechnung' ? self::RECHNUNG_ANZAHLUNG_SQL : '';
         if(!empty($this->app->User) && method_exists($this->app->User, 'GetParameter')
           &&  $this->app->User->GetParameter($beleg."_create_entwurfsdatumuebernehmen")=='1'){
-          $this->app->DB->Update("UPDATE $beleg SET belegnr='$belegnr', `status`='freigegeben' WHERE id='$id' LIMIT 1");
+          $this->app->DB->Update("UPDATE $beleg SET {$anzahlung}belegnr='$belegnr', `status`='freigegeben' WHERE id='$id' LIMIT 1");
         }
         else{
-          $this->app->DB->Update("UPDATE $beleg SET datum=NOW(),belegnr='$belegnr', `status`='freigegeben' WHERE id='$id' LIMIT 1");
+          $this->app->DB->Update("UPDATE $beleg SET {$anzahlung}datum=NOW(),belegnr='$belegnr', `status`='freigegeben' WHERE id='$id' LIMIT 1");
         }
 
         // schutzt fals kein Datum gefunden
@@ -29365,7 +29384,7 @@ function Firmendaten($field,$projekt="")
         if ($beleg === 'rechnung') {
           $this->SetXMLRechnung($id);
         }
-        $this->app->DB->Update("UPDATE $beleg SET zuarchivieren = 1 WHERE id='$id' LIMIT 1");
+        $this->BelegZurArchivierungVormerken($beleg, (int)$id);
       }
 
       function CreateWiedervorlage($adresse,$bezeichnung,$beschreibung,$intagen=30,$adresse_mitarbeiter=0,$bearbeiter=0,$typ="",$typid=0)
