@@ -8495,6 +8495,7 @@ XML;
       case 7: $message = "Username exists already"; break;
       case 8: $message = "Data not found"; break;
       case 9: $message = "Wrong or no api_id provided. (https://community.xentral.com/hc/de/articles/360017436919-API-Dokumentation#toc-0)"; break;
+      case 10: $message = "Invoice stock posting failed"; break;
       default: $message = "Unknown message code";
     }
     return $message;
@@ -8968,7 +8969,7 @@ XML;
         break;
 
       case 'rechnung':
-        $id = $this->app->erp->CreateRechnung($adresse);
+        $id = $this->app->erp->createInvoiceForInitialization($adresse);
         $this->app->erp->LoadRechnungStandardwerte($id,$adresse);
         break;
 
@@ -9048,6 +9049,9 @@ XML;
     if ($doctype === 'rechnung' && isset($xmldata['ist'])) {
       $this->app->DB->Update("UPDATE rechnung SET angezahlt = CASE WHEN ist > 0 THEN ist ELSE 0 END
         WHERE id = ".(int)$id." AND status = 'freigegeben' AND belegnr NOT IN ('', '0') LIMIT 1");
+    }
+    if ($doctype === 'rechnung') {
+      $this->app->erp->markInvoicePaidOnRelease((int)$id);
     }
     if($intern){
       return $id;
@@ -9222,6 +9226,13 @@ XML;
         else {
           return 5;
         }
+      }
+      if ($doctype === 'rechnung') {
+        $ok = $this->app->erp->PDFArchivieren('rechnung', (int)$id, true);
+        if (!$intern) {
+          $this->XMLResponse($ok ? 1 : 5, $ok ? '<id>'.$id.'</id>' : '');
+        }
+        return $ok ? 1 : 5;
       }
       $projectId = $this->app->DB->Select(
         sprintf(
@@ -9403,7 +9414,7 @@ XML;
       $ok = false;
     }
     else{
-      $ok = $obj->markInvoiceAsClosed();
+      $ok = $obj->markInvoiceAsClosed($id);
     }
     if(!$intern) {
       if($ok) {
@@ -9528,9 +9539,15 @@ XML;
       if(!$intern) {
         if(!empty($ret)) {
           if(!empty($ret['error'])) {
-            $this->XMLResponse($ret['error']);
+            $detail = isset($ret['detail'])
+              ? '<detail>' . htmlspecialchars($ret['detail'], ENT_XML1 | ENT_QUOTES, 'UTF-8') . '</detail>'
+              : '';
+            $this->XMLResponse($ret['error'], $detail);
           }
-          $this->XMLResponse(1,"<id>$id</id><belegnr>".$ret['belegnr'].'</belegnr>');
+          $warning = isset($ret['warning'])
+            ? '<warning>' . htmlspecialchars($ret['warning'], ENT_XML1 | ENT_QUOTES, 'UTF-8') . '</warning>'
+            : '';
+          $this->XMLResponse(1,"<id>$id</id><belegnr>".$ret['belegnr'].'</belegnr>' . $warning);
         }
       }
 
@@ -9633,9 +9650,23 @@ XML;
     if(in_array($row['status'], ['storniert','abgeschlossen','versendet'])) {
       return ['error' => 8];
     }
-    $this->app->erp->BelegFreigabe($typ, $id);
+    try {
+      $this->app->erp->BelegFreigabe($typ, $id);
+    } catch (DomainException $e) {
+      if ($typ !== 'rechnung') {
+        throw $e;
+      }
+      return ['error' => 10, 'detail' => $e->getMessage()];
+    }
 
-    return ['id' => $id, 'belegnr' => $this->app->DB->Select(sprintf('SELECT belegnr FROM `%s` WHERE id = %d', $typ, $id))];
+    $result = ['id' => $id, 'belegnr' => $this->app->DB->Select(sprintf('SELECT belegnr FROM `%s` WHERE id = %d', $typ, $id))];
+    if ($typ === 'rechnung') {
+      $warning = $this->app->erp->RechnungLagerwarnung((int)$id);
+      if ($warning !== '') {
+        $result['warning'] = $warning;
+      }
+    }
+    return $result;
   }
 
   function ApiEtikettendrucker($intern=false)
@@ -13496,6 +13527,7 @@ XML;
         //Für Belegstatus "angelegt", um die Belegnr entfernen zu können
         $erstelltebelegeids = array();
         $erstelltebelegeNichtAngelegtids = [];
+        $newInvoices = [];
         foreach($belege as $beleg) {
           if(!empty($beleg['art'])) {
             $beleg['art'] = trim(strtolower($beleg['art']));
@@ -13642,7 +13674,12 @@ XML;
                   $methodeLoad = 'Load'.ucfirst($beleg['art']).'Standardwerte';
                   if(method_exists($this->app->erp, $methode))
                   {
-                    $check = $this->app->erp->$methode($beleg['adresse']);
+                    if ($beleg['art'] === 'rechnung') {
+                      $check = $this->app->erp->createInvoiceForInitialization($beleg['adresse']);
+                      $newInvoices[] = $check;
+                    } else {
+                      $check = $this->app->erp->$methode($beleg['adresse']);
+                    }
                     if($uebertragungen)
                     {
                       $beleg['id'] = $check;
@@ -14304,6 +14341,9 @@ XML;
           ){
             $this->app->erp->BelegFreigabe($belegart, $belegid);
           }
+        }
+        foreach ($newInvoices as $invoiceId) {
+          $this->app->erp->markInvoicePaidOnRelease((int)$invoiceId);
         }
         $msg = $this->app->erp->base64_url_encode("<div class=\"info\">Die Belege wurden importiert!</div>");
       }else{

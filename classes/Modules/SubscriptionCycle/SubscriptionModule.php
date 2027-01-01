@@ -80,7 +80,7 @@ class SubscriptionModule implements SubscriptionModuleInterface
     if(empty($positions))
       return;
 
-    $invoice = $this->app->erp->CreateRechnung($address);
+    $invoice = $this->app->erp->createInvoiceForInitialization($address);
     $this->app->erp->LoadRechnungStandardwerte($invoice, $address);
     foreach ($positions as $pos) {
       $beschreibung = $pos['beschreibung'];
@@ -94,7 +94,7 @@ class SubscriptionModule implements SubscriptionModuleInterface
       $this->db->exec("UPDATE abrechnungsartikel SET abgerechnetbis='{$pos['newend']}' WHERE id={$pos['id']}");
     }
     $this->app->erp->RechnungNeuberechnen($invoice);
-    //$this->app->erp->BelegFreigabe('rechnung', $invoice);
+    $this->app->erp->markInvoicePaidOnRelease((int)$invoice);
   }
 
   public function CreateOrder(int $address, ?DateTimeInterface $calculationDate = null) {

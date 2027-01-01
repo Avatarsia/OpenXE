@@ -226,10 +226,21 @@ class DocumentDataService
         // Map payment means code according to UNCL4461
         $zahlungsweise = strtolower(trim($kopf['zahlungsweise'] ?? ''));
         $paymentMethodService = $this->app->Container->get('PaymentMethodService');
-        $zahlungsweiseData = $paymentMethodService->getFromShortname(
-            (string)($kopf['zahlungsweise'] ?? ''),
-            (int)($kopf['projekt'] ?? 0)
-        );
+        try {
+            $zahlungsweiseData = $paymentMethodService->getFromShortname(
+                (string)($kopf['zahlungsweise'] ?? ''),
+                (int)($kopf['projekt'] ?? 0)
+            );
+        } catch (PaymentMethodNotFoundException $e) {
+            // A new PPCP invoice uses the existing PayPal code, independently of its paid amount.
+            if ($doctype !== 'rechnung' || $zahlungsweise !== 'ppcp-gateway' || !isset($kopf['angezahlt'])) {
+                throw $e;
+            }
+            $zahlungsweiseData = $paymentMethodService->getFromShortname('paypal', (int)($kopf['projekt'] ?? 0));
+            if ((string)($zahlungsweiseData['UNTDID4461'] ?? '') !== '68') {
+                throw $e;
+            }
+        }
         $kopf['zahlungsweise'] = array('name' => $kopf['zahlungsweise']);
         $kopf['zahlungsweise']['code'] = $zahlungsweiseData['UNTDID4461'];
 
