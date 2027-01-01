@@ -337,9 +337,10 @@ class erpooSystem extends Application
     public function getSVG($path, $filename){
         $filename = str_replace(' ', '', strtolower($filename));
 
-        $iconPath = $path . $filename . '.svg';
-
-        return file_get_contents($iconPath);
+        if (basename($filename) !== $filename || !is_file($path.$filename.'.svg')) {
+            $filename = 'apps';
+        }
+        return file_get_contents($path.$filename.'.svg');
     }
 
     protected function getCounterFor(string $type)
@@ -356,9 +357,7 @@ class erpooSystem extends Application
       $svgPath = 'themes/new/images/sidebar/';
 
       $activeModule = $this->Secure->GetGET('module');
-      $activeAction = $this->Secure->GetGET('action');
-
-      $navigation = $this->Page->CreateNavigation($this->erp->Navigation(), true, $activeModule, $activeAction);
+      $navigation = $this->Page->getSidebarNavigation();
 
       $activeCategory = $appstore->GetCategoryByModule($activeModule, $this->Secure->GetGET('id'));
 
@@ -459,28 +458,23 @@ class erpooSystem extends Application
 
       foreach($navigation as $key => $listitem){
           if(!empty($listitem)){
-              if (isset($listitem['original_title'])) {
-                  $svg = $this->getSVG($svgPath, $listitem['original_title']);
-              } else {
-                  $svg = $this->getSVG($svgPath, $listitem['title']);
+              $svg = $this->getSVG($svgPath, $listitem['original_title'] ?? $listitem['title']);
+              $active = $listitem['active'] ? 'current-module' : '';
+              $title = htmlspecialchars($listitem['title'], ENT_QUOTES, 'UTF-8', false);
+              $label = $svg.'<span class="title">'.$title.'</span>';
+              if (!empty($listitem['link'])) {
+                  $label = '<a class="sidebar-main-link" href="'.htmlspecialchars($listitem['link'], ENT_QUOTES, 'UTF-8').'">'.$label.'</a>';
               }
-              $active = '';
-              if($listitem['active']) {
-                $active = 'current-module';
-              }
+              $naviHtml .= '<div class="list-item '.$active.'">'.$label;
 
-              $naviHtml .=
-                  '<div class="list-item '. $active .'">'
-                        . $svg .
-                        '<div class="title">'. $listitem['title'] .'</div>';
-
-              if(isset($listitem["sec"])){
+              if (!empty($listitem['sec'])) {
                   $naviHtml .=
                       '<div class="sidebar-submenu">
                             <div>';
 
                   foreach($listitem["sec"] as $subkey => $subitem){
-                      $naviHtml .= '<a href="'. $subitem['link'].'">'. $subitem['title'] .'</a>';
+                      $naviHtml .= '<a href="'.htmlspecialchars($subitem['link'], ENT_QUOTES, 'UTF-8').'">'
+                          .htmlspecialchars($subitem['title'], ENT_QUOTES, 'UTF-8', false).'</a>';
                   }
 
                   $naviHtml .= '</div>
@@ -1056,7 +1050,8 @@ if (typeof document.hidden !== \"undefined\") { // Opera 12.10 and Firefox 18 an
 
     $this->Tpl->SetText('MODUL',ucfirst($module));
 
-    $this->Tpl->Set('HTMLTITLE','{|[MODUL]|} | OpenXE ');
+    $pageTitle = $module === 'hauptmenu' && $action === 'bereich' ? '[UEBERSCHRIFT]' : '{|[MODUL]|}';
+    $this->Tpl->Set('HTMLTITLE', $pageTitle.' | OpenXE ');
 
 
     switch($module)

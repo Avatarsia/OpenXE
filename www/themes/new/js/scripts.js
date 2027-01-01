@@ -117,16 +117,16 @@ $(function() {
     });
     
 
-    mainmenu.menu.find(" > li > a").on("click", function(){
-	    submenu.menu.removeClass("fixed");
-	 	$(this).siblings("ul.submenu").addClass("fixed");
-	 	mainmenu.menu.find(" > li").removeClass("show").addClass("mobilehide");
-	 	$(this).parent().removeClass("mobilehide").addClass("show");
-
+    var expanders = mainmenu.menu.find("> li > .mainmenu-expand");
+    expanders.on("click", function(){
+        var open = this.getAttribute("aria-expanded") !== "true";
+        mainmenu.menu.scrollTop(0);
+        $(this).attr("aria-expanded", String(open)).siblings("ul.submenu").toggleClass("fixed", open);
+        $(this).parent().toggleClass("show", open).siblings().toggleClass("mobilehide", open);
     });
-    
-    
+
     $(".menu-wrapper").on("click", ".close-mobile", function(){
+       expanders.attr("aria-expanded", "false");
 	   mainmenu.menu.removeClass("fixed").find("ul.submenu").removeClass("fixed");
 	   mainmenu.menu.find(" > li").removeClass("mobilehide").removeClass("show");
 	   $(this).removeClass("display");

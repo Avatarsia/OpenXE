@@ -27,8 +27,57 @@ class Hauptmenu {
 
         $this->app->ActionHandler("list", "HauptmenuList");
 
-        $this->app->ActionHandlerListen($app);
+        $this->app->ActionHandler("bereich", "HauptmenuBereich");
         $this->app->Tpl->Set('UEBERSCHRIFT', "Hauptmen&uuml;");
+        $this->app->ActionHandlerListen($app);
+    }
+
+    public function HauptmenuBereich(): void
+    {
+        foreach ($this->app->Page->getSidebarNavigation() as $section) {
+            if (!$section['active'] || empty($section['sec'])) {
+                continue;
+            }
+
+            // A bookmarked section may have lost entries since the last visit.
+            if (count($section['sec']) === 1) {
+                $this->app->Location->execute($section['sec'][0]['link']);
+                return;
+            }
+
+            $title = htmlspecialchars($section['title'], ENT_QUOTES, 'UTF-8', false);
+            $this->app->erp->Headlines($title);
+            $this->app->Tpl->Set('UEBERSCHRIFT', $title);
+            $this->app->Tpl->Set('FAVMENUTOP', '&amp;top='.rawurlencode(base64_encode($section['original_title'])));
+            $icons = $this->getMenuIcons();
+            $html = '<nav class="menu-overview" aria-label="'.$title.'">';
+            foreach ($section['sec'] as $item) {
+                $module = strtolower($item['module']);
+                $action = strtolower(explode('&', $item['action'] ?? '', 2)[0]);
+                $icon = $icons[$module.'--'.$action] ?? $icons[$module] ?? 'fallback';
+                $html .= '<a href="'.htmlspecialchars($item['link'], ENT_QUOTES, 'UTF-8').'">'
+                    .'<svg aria-hidden="true"><use href="./themes/new/images/menu-icons.svg#'.$icon.'"></use></svg>'
+                    .'<span>'.htmlspecialchars($item['title'], ENT_QUOTES, 'UTF-8', false).'</span></a>';
+            }
+            $this->app->Tpl->Set('TAB1', $html.'</nav>');
+            $this->app->Tpl->Parse('PAGE', 'tabview.tpl');
+            return;
+        }
+
+        http_response_code(404);
+        $this->app->Tpl->Add('PAGE', '<div class="info">{|Dieser Men&uuml;bereich ist nicht verf&uuml;gbar.|}</div>');
+    }
+
+    private function getMenuIcons(): array
+    {
+        $sprite = new DOMDocument();
+        $sprite->load(__DIR__.'/../themes/new/images/menu-icons.svg', LIBXML_NONET);
+        $icons = [];
+        foreach ($sprite->getElementsByTagName('symbol') as $symbol) {
+            $id = $symbol->getAttribute('id');
+            $icons[$id] = $id;
+        }
+        return $icons;
     }
 
     function HauptmenuList() {

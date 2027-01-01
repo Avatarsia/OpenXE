@@ -99,6 +99,9 @@ class Appstore {
         }
       }
     }
+    if ($module === 'hauptmenu' && $this->app->Secure->GetGET('action') === 'bereich') {
+      $favModuleName = trim($this->app->Tpl->Get('UEBERSCHRIFT'));
+    }
     $this->app->Tpl->Set('FAVMODULENAME', $favModuleName);
     $this->app->Tpl->Parse('BODYENDE','addfav.tpl');
   }
