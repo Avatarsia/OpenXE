@@ -187,6 +187,7 @@ if (!function_exists('getallheaders')) {
     $this->app->ActionHandler("ArtikelCreate","ApiArtikelCreate");
     $this->app->ActionHandler("ArtikelEdit","ApiArtikelEdit");
     $this->app->ActionHandler("ArtikelGet","ApiArtikelGet");
+    $this->app->ActionHandler("ArtikelLagerKorrektur","ApiArtikelLagerKorrektur");
 
     $this->app->ActionHandler("ArtikelStuecklisteCreate", "ApiArtikelStuecklisteCreate");
     $this->app->ActionHandler("ArtikelStuecklisteEdit", "ApiArtikelStuecklisteEdit");
@@ -489,6 +490,7 @@ if (!function_exists('getallheaders')) {
           'standard_artikelcreate',
           'standard_artikeledit',
           'standard_artikelget',
+          'standard_artikellagerkorrektur',
           'standard_artikellist',
           'standard_artikelstueckliste',
           'standard_artikelstuecklistecreate',
@@ -498,6 +500,7 @@ if (!function_exists('getallheaders')) {
           'standard_preiseedit',
           'list_articles', // /v1/artikel - GET
           'view_article', // /v1/artikel/{id:\d+} - GET
+          'edit_sales_price_validity', // /v1/verkaufspreise/{id}/gueltigkeit - PUT
         ],
         'article_categories' => [
           'standard_artikelkategorienlist',
@@ -505,6 +508,17 @@ if (!function_exists('getallheaders')) {
           'list_article_categories', // /v1/artikelkategorien - GET
           'view_article_category', // /v1/artikelkategorien/{id:\d+} - GET
           'edit_article_category', // /v1/artikelkategorien/{id:\d+} - PUT
+          'list_article_tree_assignments', // /v1/artikelbaum_artikel - GET
+          'view_article_tree_assignment', // /v1/artikelbaum_artikel/{id:\d+} - GET
+          'create_article_tree_assignment', // /v1/artikelbaum_artikel - POST
+          'edit_article_tree_assignment', // /v1/artikelbaum_artikel/{id:\d+} - PUT
+          'delete_article_tree_assignment', // /v1/artikelbaum_artikel/{id:\d+} - DELETE
+          'list_article_onlineshops', // /v1/artikel_onlineshops - GET
+          'view_article_onlineshop', // /v1/artikel_onlineshops/{id:\d+} - GET
+          'create_article_onlineshop', // /v1/artikel_onlineshops - POST
+          'edit_article_onlineshop', // /v1/artikel_onlineshops/{id:\d+} - PUT
+          'delete_article_onlineshop', // /v1/artikel_onlineshops/{id:\d+} - DELETE
+          'list_onlineshops', // /v1/onlineshops - GET
         ],
         'contacts' => [
           'standard_ansprechpartnercreate',
@@ -8339,7 +8353,7 @@ XML;
     return $deXml;
   }
 
-  function XMLPost()
+  function XMLPost(&$articleHtmlEncoded = false)
   {
     if(isset($this->app->Secure->POST['xml'])) {
       $xml = $this->app->Secure->POST['xml'];
@@ -8442,6 +8456,7 @@ XML;
     }
     else if(in_array($action, ['ArtikelEdit', 'ArtikelCreate','ArtikelGet']))
     {
+      $articleHtmlEncoded = $isHtmlTransformation;
       if($api_cleanutf8 == true){
         $this->XMLCleanUTF8($tmp, false, $isHtmlTransformation);
       }
@@ -10261,9 +10276,31 @@ XML;
   }
 
 
+  private function updateArticleFields($id, array $fields, $htmlEncoded)
+  {
+    $id = (int)$id;
+    $columns = $this->app->DB->SelectFirstCols("SHOW COLUMNS FROM artikel");
+    $allowed = array_flip($columns);
+    unset($allowed['id']);
+    foreach ($fields as $key => $value) {
+      if (!isset($allowed[$key])) {
+        continue;
+      }
+      $value = is_array($value) ? '' : (string)$value;
+      if ($htmlEncoded) {
+        $value = html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+      }
+      if ($key === 'internerkommentar') {
+        $value = strip_tags($value);
+      }
+      $value = $this->app->DB->real_escape_string($value);
+      $this->app->DB->Update("UPDATE artikel SET `$key`='$value' WHERE id='$id' LIMIT 1");
+    }
+  }
+
   function ApiArtikelCreate($internal = false)
   {
-    $xmldata = $this->XMLPost();
+    $xmldata = $this->XMLPost($articleHtmlEncoded);
     // anlegen der adresse
     $felder = array();
     if($xmldata['name_de']!="" && !is_array($xmldata['name_de'])) {
@@ -10344,26 +10381,7 @@ XML;
 
     $this->app->DB->Update("UPDATE artikel SET logdatei=now() WHERE id='$id' LIMIT 1");
 
-    foreach($xmldata as $key=>$value)
-    {
-      if(is_array($value))$value="";
-      if(is_array($value))$value="";
-      if($key=="beschreibung_de") $value = html_entity_decode($value);
-      if($key=="beschreibung_en") $value = html_entity_decode($value);
-      if($key=="uebersicht_de") $value = html_entity_decode($value);
-      if($key=="uebersicht_en") $value = html_entity_decode($value);
-      if($key=="links_de") $value = html_entity_decode($value);
-      if($key=="links_en") $value = html_entity_decode($value);
-      if($key=="startseite_de") $value = html_entity_decode($value);
-      if($key=="startseite_en") $value = html_entity_decode($value);
-      if($key=="katalogtext_de") $value = html_entity_decode($value);
-      if($key=="katalogtext_de") $value = html_entity_decode($value);
-      if($key=="internerkommentar") $value = strip_tags(html_entity_decode($value));
-
-
-      if($key!="id")
-        $this->app->DB->Update("UPDATE artikel SET $key='$value' WHERE id='$id' LIMIT 1");
-    }
+    $this->updateArticleFields($id, $xmldata, $articleHtmlEncoded);
     // alle positionen der reihe nach
     if($xmldata['stueckliste_artikel']['artikel']['menge']  > 0)
     {
@@ -10515,7 +10533,7 @@ XML;
     $id = $this->app->Secure->GetGET("id");
     $nummer = $this->app->Secure->GetGET("nummer");
     $projekt = $this->app->Secure->GetGET("projekt");
-    $xmldata = $this->XMLPost();
+    $xmldata = $this->XMLPost($articleHtmlEncoded);
     if($nummer=="" && !empty($xmldata['nummer']))
       $nummer = $xmldata['nummer'];
 
@@ -10617,24 +10635,7 @@ XML;
 
     $this->app->DB->Update("UPDATE artikel SET logdatei=now() WHERE id='$id' LIMIT 1");
 
-    foreach($xmldata as $key=>$value)
-    {
-      if(is_array($value))$value="";
-      if($key=="beschreibung_de") $value = html_entity_decode($value);
-      if($key=="beschreibung_en") $value = html_entity_decode($value);
-      if($key=="uebersicht_de") $value = html_entity_decode($value);
-      if($key=="uebersicht_en") $value = html_entity_decode($value);
-      if($key=="links_de") $value = html_entity_decode($value);
-      if($key=="links_en") $value = html_entity_decode($value);
-      if($key=="startseite_de") $value = html_entity_decode($value);
-      if($key=="startseite_en") $value = html_entity_decode($value);
-      if($key=="katalogtext_de") $value = html_entity_decode($value);
-      if($key=="katalogtext_de") $value = html_entity_decode($value);
-      if($key=="internerkommentar") $value = strip_tags(html_entity_decode($value));
-
-      if($key!="id")
-        $this->app->DB->Update("UPDATE artikel SET $key='$value' WHERE id='$id' LIMIT 1");
-    }
+    $this->updateArticleFields($id, $xmldata, $articleHtmlEncoded);
 
     if($xmldata['stueckliste_artikel']['artikel']['menge']  > 0)
     {
@@ -10779,6 +10780,260 @@ XML;
       return true;
     }
     $this->XMLResponse(1);
+    $this->app->ExitXentral();
+  }
+
+  /**
+   * Absolute Bestandskorrektur eines Lagerartikels (Inventur) ohne Beleg.
+   *
+   * Eingabe: id oder nummer, menge (absolut, >= 0), optional lager_platz (ID oder Kurzbezeichnung),
+   * grund, dry_run. Die Differenz wird ueber LagerEinlagern/LagerAuslagernRegal gebucht, damit
+   * lager_bewegung den Vorgang protokolliert. Reservierungen werden nicht angefasst.
+   */
+  function ApiArtikelLagerKorrektur()
+  {
+    $guard = new PermissionGuard($this->app->Container->get('Database'), (int)$this->api_id);
+    $guard->checkStandardApiAction('ArtikelLagerKorrektur');
+
+    $xmldata = $this->XMLPost();
+    if(!is_array($xmldata)) {
+      $xmldata = [];
+    }
+    $db = $this->app->Container->get('Database');
+    $scalar = static function ($value) {
+      return is_array($value) ? '' : trim((string)$value);
+    };
+    $precision = (int)$this->app->erp->GetLagerNachkommastellen();
+
+    // Artikel ermitteln
+    $articleId = (int)$scalar($xmldata['id'] ?? '');
+    $articleNumber = $scalar($xmldata['nummer'] ?? '');
+    if($articleId <= 0 && $articleNumber === '') {
+      $this->lagerKorrekturResponse(false, 'id oder nummer ist erforderlich');
+    }
+    $articleSql = 'SELECT `id`, `nummer`, `name_de`, `projekt`, `lagerartikel`, `lager_platz`,
+        `chargenverwaltung`, `mindesthaltbarkeitsdatum`, `seriennummern`
+      FROM `artikel` WHERE IFNULL(`geloescht`, 0) = 0 AND ';
+    if($articleId > 0) {
+      $articles = $db->fetchAll($articleSql . '`id` = :id', ['id' => $articleId]);
+    } else {
+      $articles = $db->fetchAll($articleSql . '`nummer` = :nummer', ['nummer' => $articleNumber]);
+    }
+    if(empty($articles)) {
+      $this->lagerKorrekturResponse(
+        false, 'Artikel nicht gefunden: ' . ($articleId > 0 ? 'ID ' . $articleId : $articleNumber), [], 8
+      );
+    }
+    if(count($articles) > 1) {
+      $this->lagerKorrekturResponse(
+        false,
+        'Artikelnummer ' . $articleNumber . ' ist mehrdeutig (IDs: '
+        . implode(', ', array_column($articles, 'id')) . '), bitte id angeben'
+      );
+    }
+    $article = $articles[0];
+    $articleId = (int)$article['id'];
+    if($articleNumber !== '' && (string)$article['nummer'] !== $articleNumber) {
+      $this->lagerKorrekturResponse(
+        false, 'id ' . $articleId . ' gehoert zu Artikelnummer ' . $article['nummer'] . ', nicht ' . $articleNumber
+      );
+    }
+    $articleLabel = 'Artikel ' . $article['nummer'];
+    if((int)$article['lagerartikel'] !== 1) {
+      $this->lagerKorrekturResponse(false, $articleLabel . ' ist kein Lagerartikel (lagerartikel ist nicht 1)');
+    }
+    if(!empty($article['chargenverwaltung']) || !empty($article['mindesthaltbarkeitsdatum'])) {
+      $this->lagerKorrekturResponse(
+        false, $articleLabel . ' hat Chargen-/MHD-Verwaltung; Korrektur ohne Charge/MHD wird nicht unterstuetzt'
+      );
+    }
+    if(!in_array((string)$article['seriennummern'], ['', 'keine', 'vomprodukt'], true)) {
+      $this->lagerKorrekturResponse(
+        false, $articleLabel . ' ist ein Seriennummern-Artikel; Korrektur ohne Seriennummern wird nicht unterstuetzt'
+      );
+    }
+
+    // Zielmenge pruefen
+    $quantityRaw = str_replace(',', '.', $scalar($xmldata['menge'] ?? ''));
+    if($quantityRaw === '' || !is_numeric($quantityRaw)) {
+      $this->lagerKorrekturResponse(false, 'menge fehlt oder ist keine Zahl');
+    }
+    $targetQuantity = (float)$quantityRaw;
+    if($targetQuantity < 0) {
+      $this->lagerKorrekturResponse(false, 'menge darf nicht negativ sein');
+    }
+    if($targetQuantity > 9999999999 || round($targetQuantity, $precision) != $targetQuantity) {
+      $this->lagerKorrekturResponse(
+        false, 'menge ist zu gross oder hat mehr als ' . $precision . ' Nachkommastellen'
+      );
+    }
+
+    $dryRun = in_array(strtolower($scalar($xmldata['dry_run'] ?? '')), ['1', 'true', 'yes', 'ja'], true);
+    $reason = $scalar($xmldata['grund'] ?? '');
+    if($reason === '') {
+      $reason = 'Lagerkorrektur API';
+    }
+    $reason = mb_substr($reason, 0, 200);
+
+    // Lagerplatz ermitteln
+    $stockRows = $db->fetchAll(
+      'SELECT lpi.lager_platz AS `id`, IFNULL(lp.kurzbezeichnung, \'\') AS `kurzbezeichnung`, SUM(lpi.menge) AS `menge`
+      FROM `lager_platz_inhalt` AS `lpi`
+      LEFT JOIN `lager_platz` AS `lp` ON lp.id = lpi.lager_platz
+      WHERE lpi.artikel = :artikel AND lpi.lager_platz > 0
+      GROUP BY lpi.lager_platz, lp.kurzbezeichnung
+      HAVING ROUND(SUM(lpi.menge), 4) <> 0
+      ORDER BY lp.kurzbezeichnung',
+      ['artikel' => $articleId]
+    );
+    $placeInput = $scalar($xmldata['lager_platz'] ?? '');
+    if($placeInput !== '') {
+      $places = $db->fetchAll(
+        'SELECT `id`, `kurzbezeichnung` FROM `lager_platz`
+        WHERE IFNULL(`geloescht`, 0) = 0 AND (`kurzbezeichnung` = :kurzbezeichnung OR `id` = :platzid)',
+        ['kurzbezeichnung' => $placeInput, 'platzid' => ctype_digit($placeInput) ? (int)$placeInput : 0]
+      );
+      if(empty($places)) {
+        $this->lagerKorrekturResponse(false, 'Lagerplatz nicht gefunden: ' . $placeInput, [], 8);
+      }
+      if(count($places) > 1) {
+        $list = [];
+        foreach($places as $place) {
+          $list[] = 'ID ' . $place['id'] . ' (' . $place['kurzbezeichnung'] . ')';
+        }
+        $this->lagerKorrekturResponse(
+          false, 'Lagerplatz ' . $placeInput . ' ist mehrdeutig: ' . implode(', ', $list) . '; bitte ID angeben'
+        );
+      }
+      $place = $places[0];
+    } elseif(count($stockRows) === 1) {
+      $place = $stockRows[0];
+    } elseif(count($stockRows) > 1) {
+      $list = [];
+      foreach($stockRows as $row) {
+        $list[] = $row['kurzbezeichnung'] . ' (ID ' . $row['id'] . '): ' . round((float)$row['menge'], $precision);
+      }
+      $this->lagerKorrekturResponse(
+        false,
+        $articleLabel . ' hat Bestand auf mehreren Lagerplaetzen: ' . implode(', ', $list)
+        . '; bitte lager_platz angeben'
+      );
+    } else {
+      $place = $db->fetchRow(
+        'SELECT `id`, `kurzbezeichnung` FROM `lager_platz` WHERE IFNULL(`geloescht`, 0) = 0 AND `id` = :id',
+        ['id' => (int)$article['lager_platz']]
+      );
+      if(empty($place)) {
+        $this->lagerKorrekturResponse(
+          false,
+          $articleLabel . ' hat keinen Bestand und keinen gueltigen Standard-Lagerplatz; bitte lager_platz angeben'
+        );
+      }
+    }
+    $placeId = (int)$place['id'];
+
+    $stockSql = 'SELECT IFNULL(SUM(`menge`), 0) FROM `lager_platz_inhalt`
+      WHERE `artikel` = :artikel AND `lager_platz` = :lager_platz';
+    $stockParams = ['artikel' => $articleId, 'lager_platz' => $placeId];
+    $quantityBefore = round((float)$db->fetchValue($stockSql, $stockParams), $precision);
+    $difference = round($targetQuantity - $quantityBefore, $precision);
+    $quantityAfter = $quantityBefore;
+    $booked = false;
+    $movementId = null;
+
+    if(!$dryRun && $difference != 0) {
+      $amount = number_format(abs($difference), $precision, '.', '');
+      // Die Lagerfunktionen setzen den Grund unescaped in SQL ein.
+      $escapedReason = $this->app->DB->real_escape_string($reason);
+      $projectId = (int)$article['projekt'];
+      try {
+        if($difference > 0) {
+          $this->app->erp->LagerEinlagern($articleId, $amount, $placeId, $projectId, $escapedReason, 1);
+        } else {
+          $this->app->erp->LagerAuslagernRegal($articleId, $placeId, $amount, $projectId, $escapedReason, 1);
+        }
+      } catch (\Throwable $e) {
+        $this->lagerKorrekturResponse(false, 'Lagerbuchung fehlgeschlagen: ' . $e->getMessage());
+      }
+      $booked = true;
+      $movementId = (int)$db->fetchValue(
+        'SELECT MAX(`id`) FROM `lager_bewegung` WHERE `artikel` = :artikel AND `lager_platz` = :lager_platz',
+        $stockParams
+      );
+      $quantityAfter = round((float)$db->fetchValue($stockSql, $stockParams), $precision);
+    }
+    if($dryRun) {
+      $quantityAfter = $targetQuantity;
+    }
+
+    $result = [
+      'artikel' => [
+        'id' => $articleId,
+        'nummer' => (string)$article['nummer'],
+        'name' => (string)$article['name_de'],
+      ],
+      'lager_platz' => [
+        'id' => $placeId,
+        'kurzbezeichnung' => (string)$place['kurzbezeichnung'],
+      ],
+      'menge_vorher' => $quantityBefore,
+      'menge_nachher' => $quantityAfter,
+      'differenz' => $difference,
+      'dry_run' => $dryRun,
+      'gebucht' => $booked,
+      'lager_bewegung_id' => $movementId,
+      'grund' => $reason,
+    ];
+    if($booked && round($quantityAfter - $targetQuantity, $precision) != 0) {
+      $result['warnung'] = 'Bestand nach Buchung weicht von der Zielmenge ab';
+    }
+    $this->lagerKorrekturResponse(true, 'OK', $result);
+  }
+
+  /**
+   * Gibt das Ergebnis von ArtikelLagerKorrektur mit eigener Fehlermeldung aus und beendet den Request.
+   *
+   * @param bool   $success
+   * @param string $message
+   * @param array  $data
+   * @param int    $errorCode
+   */
+  private function lagerKorrekturResponse($success, $message, array $data = [], $errorCode = 4)
+  {
+    $action = 'ArtikelLagerKorrektur';
+    $messageCode = $success ? '1' : (string)$errorCode;
+    if($this->usejson) {
+      $response = ['status' => ['action' => $action, 'message' => $message, 'messageCode' => $messageCode]];
+      if(!empty($data)) {
+        $response['data'] = $data;
+      }
+      header('Content-Type: application/json; charset=utf-8');
+      echo json_encode($response);
+      $this->app->ExitXentral();
+    }
+
+    $xml = new SimpleXMLElement('<?xml version="1.0" encoding="UTF-8"?><response/>');
+    $status = $xml->addChild('status');
+    $status->action = $action;
+    $status->message = $message;
+    $status->messageCode = $messageCode;
+    if(!empty($data)) {
+      $appendData = static function (SimpleXMLElement $node, array $values) use (&$appendData) {
+        foreach($values as $key => $value) {
+          if(is_array($value)) {
+            $appendData($node->addChild($key), $value);
+            continue;
+          }
+          if(is_bool($value)) {
+            $value = $value ? '1' : '0';
+          }
+          $node->{$key} = (string)$value;
+        }
+      };
+      $appendData($xml->addChild('xml'), $data);
+    }
+    header('Content-Type: application/xml; charset=utf-8');
+    echo $xml->asXML();
     $this->app->ExitXentral();
   }
 
@@ -10948,38 +11203,55 @@ XML;
     $xmldata = $this->XMLPostPlain();
 
     foreach ($xmldata->xml->artikel as $artikel){
-      if($artikel->id > 0)
-        $id = $this->app->DB->Select("SELECT id FROM artikel WHERE id='$artikel->id' LIMIT 1");
-      else if ($artikel->nummer!="")
-        $id = $this->app->DB->Select("SELECT id FROM artikel WHERE nummer='".$artikel->nummer."' LIMIT 1");
+      $id = 0;
+      $artikelId = (int)$artikel->id;
+      $artikelNummer = (string)$artikel->nummer;
+      if($artikelId > 0)
+        $id = (int)$this->app->DB->Select("SELECT id FROM artikel WHERE id='".$artikelId."' LIMIT 1");
+      else if ($artikelNummer !== "")
+        $id = (int)$this->app->DB->Select("SELECT id FROM artikel WHERE nummer='".$this->app->DB->real_escape_string($artikelNummer)."' LIMIT 1");
 
       if($id<=0) continue;
       $this->app->erp->SetzteSperreAPIArtikelPreise($id);
 
       foreach ($artikel->verkaufspreise as $vk) {
         foreach ($vk->staffelpreis as $staffelpreis) {
+          $kundennummer = (string)$staffelpreis->kundennummer;
+          $gruppe       = (int)$staffelpreis->gruppe;
+          $abmenge      = (float)str_replace(',', '.', (string)$staffelpreis->ab_menge);
+          $preis        = (float)str_replace(',', '.', (string)$staffelpreis->preis);
+          $adresse      = (int)$staffelpreis->adresse;
 
-          if($staffelpreis->kundennummer!="")
-            $staffelpreis->adresse = $this->app->DB->Select("SELECT id FROM adresse WHERE kundennummer='".$staffelpreis->kundennummer."' LIMIT 1");
-          if($staffelpreis->gruppe > 0)
-            $this->app->erp->AddVerkaufspreisGruppe($id,$staffelpreis->ab_menge,$staffelpreis->gruppe,$staffelpreis->preis);
-          else if($staffelpreis->adresse > 0)
-            $this->app->erp->AddVerkaufspreis($id,$staffelpreis->ab_menge,$staffelpreis->adresse,$staffelpreis->preis);
-          else if($staffelpreis->kundennummer=="" && $staffelpreis->adresse <= 0)
-            $this->app->erp->AddVerkaufspreis($id,$staffelpreis->ab_menge,0,$staffelpreis->preis);
+          if($kundennummer !== "")
+            $adresse = (int)$this->app->DB->Select("SELECT id FROM adresse WHERE kundennummer='".$this->app->DB->real_escape_string($kundennummer)."' LIMIT 1");
+          if($gruppe > 0)
+            $this->app->erp->AddVerkaufspreisGruppe($id, $abmenge, $gruppe, $preis);
+          else if($adresse > 0)
+            $this->app->erp->AddVerkaufspreis($id, $abmenge, $adresse, $preis);
+          else if($kundennummer === "" && $adresse <= 0)
+            $this->app->erp->AddVerkaufspreis($id, $abmenge, 0, $preis);
         }
       }
 
       // test
       foreach ($artikel->einkaufspreise as $ek) {
         foreach ($ek->staffelpreis as $staffelpreis) {
-
-    $lieferantadresse = $this->app->DB->Select("SELECT id FROM adresse WHERE lieferantennummer='".$staffelpreis->lieferantennummer."' AND lieferantennummer!='' LIMIT 1");
-    if($lieferantadresse > 0)
-    {
-            $this->app->erp->AddEinkaufspreis($id,$staffelpreis->ab_menge,$lieferantadresse,$staffelpreis->bestellnummer,$staffelpreis->bezeichnunglieferant,
-    $staffelpreis->preis,$staffelpreis->waehrung);
-    }
+          $lieferantennummer = (string)$staffelpreis->lieferantennummer;
+          $lieferantadresse = (int)$this->app->DB->Select("SELECT id FROM adresse WHERE lieferantennummer='".$this->app->DB->real_escape_string($lieferantennummer)."' AND lieferantennummer!='' LIMIT 1");
+          if($lieferantadresse > 0)
+          {
+            $abmenge = (float)str_replace(',', '.', (string)$staffelpreis->ab_menge);
+            $preis   = (float)str_replace(',', '.', (string)$staffelpreis->preis);
+            $this->app->erp->AddEinkaufspreis(
+              $id,
+              $abmenge,
+              $lieferantadresse,
+              (string)$staffelpreis->bestellnummer,
+              (string)$staffelpreis->bezeichnunglieferant,
+              $preis,
+              (string)$staffelpreis->waehrung
+            );
+          }
         }
       }
 
